@@ -40,11 +40,11 @@ class Settings(BaseSettings):
     llm_mock_mode: bool = False
     tier1_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     tier1_api_key: str = ""
-    tier1_model: str = "gemini-2.5-flash"
+    tier1_model: str = "gemini-3.5-flash-lite"
 
     tier2_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     tier2_api_key: str = ""
-    tier2_model: str = "gemini-2.5-pro"
+    tier2_model: str = "gemini-3-flash-preview"
 
     fallback_base_url: str = "https://api.siliconflow.cn/v1"
     fallback_api_key: str = ""

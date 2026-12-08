@@ -423,7 +423,8 @@ def build_screening_graph(
                 ungrounded_count += 1
 
         high_inflation = any(
-            isinstance(f, dict) and f.get("severity") == "high" for f in inflation_flags
+            isinstance(f, dict) and str(f.get("severity", "")).lower() == "high"
+            for f in inflation_flags
         )
         # Tiered routing rule: escalate to Tier-2 frontier only for high-scoring (>=65) or
         # borderline high-inflation contested resumes, keeping clear low-tier resumes light_only!

@@ -33,7 +33,7 @@ export function RadarComparePanel({ candidates, onClose }: Props) {
     const row: Record<string, string | number> = { metric: dim.label };
     candidates.forEach((cand, idx) => {
       const raw = Number(cand.sub_scores?.[dim.key] ?? 0);
-      row[`c${idx}`] = Math.round((raw / dim.max) * 100);
+      row[`c${idx}`] = Math.min(100, Math.max(0, Math.round((raw / dim.max) * 100)));
     });
     return row;
   });

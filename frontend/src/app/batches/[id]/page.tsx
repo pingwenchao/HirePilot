@@ -185,7 +185,9 @@ export default function BatchDetailPage() {
           <tbody className="divide-y divide-slate-800/80">
             {visibleTasks.map((t, index) => {
               const flagCount = t.inflation_flags?.length ?? 0;
-              const highFlag = t.inflation_flags?.some((f) => f.severity === "high");
+              const highFlag = t.inflation_flags?.some(
+                (f) => f.severity?.toLowerCase() === "high"
+              );
               return (
                 <tr key={t.id} className="hover:bg-slate-800/30">
                   <td className="px-4 py-3">
