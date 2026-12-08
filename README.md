@@ -66,6 +66,25 @@ Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthet
 
 ---
 
+## Live UI Showcase
+
+### 1. Batch Upload & Real-Time SSE Progress Console (`/`)
+Bulk multi-PDF upload with SHA-256 L1 parse-cache detection, 1-click RAG benchmark seeding, and Redis Pub/Sub → SSE stage streaming (`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`).
+
+![HirePilot Batch Upload & Live SSE Console](docs/screenshots/01_sse_batch_console.png)
+
+### 2. Ranked Leaderboard & Multi-Dimensional Radar Comparison (`/batches/[id]`)
+Candidate ranking sorted by score, tiered model routing visibility (`light_plus_frontier` vs `light_only`), inflation red-flag badges, L1 cache hit rate KPIs, and interactive Recharts 3-candidate radar comparison.
+
+![HirePilot Leaderboard & Recharts Radar Comparison](docs/screenshots/02_leaderboard_radar.png)
+
+### 3. Deep-Dive Evidence Chain, GitHub MCP Verification & Calibration Memory Drawer
+Side-by-side raw resume inspection, verbatim-verified evidence quotes, SSRF-hardened GitHub MCP verification report, tailored technical interview questions, and human score calibration persisted into 1024-dim `pgvector` Memory.
+
+![HirePilot Deep-Dive Evidence & Calibration Memory Drawer](docs/screenshots/03_evidence_drawer.png)
+
+---
+
 ## Quickstart
 
 ### 1. One-Command Docker Launch

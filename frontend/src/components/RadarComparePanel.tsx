@@ -27,12 +27,13 @@ export function RadarComparePanel({ candidates, onClose }: Props) {
     { key: "originality", label: "Originality (15)", max: 15 },
   ];
 
-  // Normalize each dimension to 0–100% for fair visual comparison across different weights
+  // Normalize each dimension to 0–100% for fair visual comparison across different weights.
+  // Use dot-free keys (c0, c1, c2) because Recharts treats '.' in dataKey as nested property paths.
   const chartData = dimensions.map((dim) => {
     const row: Record<string, string | number> = { metric: dim.label };
-    candidates.forEach((cand) => {
+    candidates.forEach((cand, idx) => {
       const raw = Number(cand.sub_scores?.[dim.key] ?? 0);
-      row[cand.filename] = Math.round((raw / dim.max) * 100);
+      row[`c${idx}`] = Math.round((raw / dim.max) * 100);
     });
     return row;
   });
@@ -67,10 +68,12 @@ export function RadarComparePanel({ candidates, onClose }: Props) {
               <Radar
                 key={cand.id}
                 name={`${cand.filename} (${cand.final_score?.toFixed(1) ?? "-"})`}
-                dataKey={cand.filename}
+                dataKey={`c${idx}`}
                 stroke={COLORS[idx % COLORS.length]}
+                strokeWidth={2}
                 fill={COLORS[idx % COLORS.length]}
-                fillOpacity={0.22}
+                fillOpacity={0.28}
+                isAnimationActive={false}
               />
             ))}
             <Tooltip
