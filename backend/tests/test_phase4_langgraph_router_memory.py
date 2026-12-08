@@ -8,13 +8,19 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 
-from app.agent.graph import MAX_REFLECTION_LOOPS, build_screening_graph
+from app.agent.graph import (
+    MAX_REFLECTION_LOOPS,
+    METRIC_EVIDENCE_RE,
+    _detect_inflation_signals,
+    build_screening_graph,
+)
 from app.agent.memory import retrieve_calibration_hints
 from app.config import Settings, get_settings
 from app.db.models import CalibrationMemory
 from app.db.redis_client import close_redis, get_redis
 from app.db.session import close_engine, get_session_factory
 from app.main import create_app
+from app.rag.parser import extract_github_urls
 from app.router.model_router import (
     LLMCallResult,
     SlidingWindowCircuitBreaker,
@@ -63,6 +69,20 @@ class HallucinatingAnalyzerRouter(TieredModelRouter):
             user_prompt=user_prompt,
             mock_payload=mock_payload,
         )
+
+
+def test_metric_regex_matches_percentages_and_comma_numbers() -> None:
+    sample = (
+        "EXPERIENCE\n"
+        "Verified production metrics: 94% Top-10 recall, 65% lower token cost, "
+        "2,800 TPS sustained, P99 latency 38ms.\n"
+        "GitHub: https://github.com/synth-cand-s-02/core-engine"
+    )
+    matches = METRIC_EVIDENCE_RE.findall(sample)
+    assert len(matches) >= 4
+    flags = _detect_inflation_signals(sample, {"experience": sample})
+    assert flags == []
+    assert extract_github_urls(sample) == ["https://github.com/synth-cand-s-02/core-engine"]
 
 
 def test_circuit_breaker_trips_at_40_percent_failure_rate() -> None:

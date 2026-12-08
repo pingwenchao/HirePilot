@@ -186,9 +186,10 @@ def build_50_synthetic_resumes() -> list[dict[str, Any]]:
     ]
     for idx, (proj, stack, metrics) in enumerate(s_specs, start=1):
         cid = f"cand_S_{idx:02d}"
+        gh_handle = f"synth-cand-s-{idx:02d}"
         lines = [
             f"Candidate {cid} | AI & Backend Systems Engineer",
-            f"Email: {cid}@example.invalid | GitHub: https://github.com/synth-{cid}/core-engine",
+            f"Email: {cid}@example.invalid | GitHub: https://github.com/{gh_handle}/core-engine",
             "EDUCATION",
             f"Synthetic Institute of Technology -- BSc Computer Science (GPA 3.{75 + (idx % 20)}/4.00)",
             "EXPERIENCE",
@@ -216,9 +217,10 @@ def build_50_synthetic_resumes() -> list[dict[str, Any]]:
     # 14 A-Tier Strong Resumes
     for idx in range(1, 15):
         cid = f"cand_A_{idx:02d}"
+        gh_handle = f"synth-cand-a-{idx:02d}"
         lines = [
             f"Candidate {cid} | Software Engineering Intern",
-            f"Email: {cid}@example.invalid | GitHub: https://github.com/synth-{cid}/app",
+            f"Email: {cid}@example.invalid | GitHub: https://github.com/{gh_handle}/app",
             "EDUCATION",
             "State Technical University -- BSc Computer Science (GPA 3.60/4.00)",
             "EXPERIENCE",

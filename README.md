@@ -1,5 +1,7 @@
 # HirePilot — Full-Stack Multi-Agent Technical Resume Screening & Anti-Inflation Platform
 
+[![HirePilot CI](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml/badge.svg)](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml)
+
 > Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **DNS-Level SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, and **Human Calibration Memory**.
 
 ---

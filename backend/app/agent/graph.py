@@ -30,7 +30,7 @@ BUZZWORD_INFLATION_PATTERNS = [
 ]
 
 METRIC_EVIDENCE_RE = re.compile(
-    r"(?:\b\d+(?:\.\d+)?\s*(?:%|ms|s|x|tps|qps|rps|mb|gb|k|m)\b|降低\s*\d+|提升\s*\d+|压测|并发)",
+    r"(?:\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|(?:ms|s|x|tps|qps|rps|mb|gb|k|m)\b)|降低\s*\d+|提升\s*\d+|压测|并发)",
     re.IGNORECASE,
 )
 
