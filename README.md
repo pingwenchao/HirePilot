@@ -1,0 +1,137 @@
+# HirePilot — Full-Stack Multi-Agent Technical Resume Screening & Anti-Inflation Platform
+
+> Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **DNS-Level SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, and **Human Calibration Memory**.
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    UI["Next.js 15 Frontend\nBatch Upload · Live SSE · Radar Compare · Calibration Drawer"] -->|"POST /api/v1/batches\nGET /api/v1/batches/{id}/events"| API["FastAPI Gateway"]
+    API -->|"SHA-256 Lookup"| RCache["Redis L1 Parse Cache\nparse:v1:{sha256}"]
+    API -->|"XADD Task"| RStream["Redis Streams\nConsumer Group · PEL · DLQ"]
+    API -->|"Persist Metadata & Memory"| PG["PostgreSQL 16\npgvector(1024) HNSW + tsvector GIN"]
+
+    RStream -->|"XREADGROUP / XAUTOCLAIM\nasyncio.Semaphore(5)"| Worker["Async Worker Cluster"]
+    Worker --> Graph
+
+    subgraph Graph["LangGraph 4-Node Multi-Agent State Machine"]
+        direction TB
+        P["1. Planner\nBatch-Cached JD Rubric & Weights"] --> A["2. Analyzer\nTier-1 Light Model + Hybrid RAG + Memory"]
+        A --> V["3. Verifier (Tool Use)\nSSRF-Hardened GitHub MCP Check"]
+        V --> R["4. Reflector (Critic)\nTier-2 Escalation · Evidence Grounding"]
+        R -->|"Ungrounded / Inflated (loop < 2)"| A
+    end
+
+    A <-->|"BM25 + pgvector RRF(k=60) + Rerank"| PG
+    V -->|"Allowlist + DNS Public-IP Check"| MCP["Local MCP Server\ngithub_server.py"]
+    Graph -->|"Tier-1 / Tier-2 + 40%-Error Circuit Breaker"| Router["Tiered LLM Model Router\nPrimary -> Fallback (OpenAI-Compatible)"]
+    Worker -->|"Redis Pub/Sub -> SSE"| UI
+    Worker -->|"Checkpoint & Final Report"| PG
+```
+
+---
+
+## Key Engineering Highlights
+
+- **Zero-Task-Loss Async Pipeline (`Redis Streams`)**: Consumer Group + `asyncio.Semaphore(5)` concurrency guard, periodic `XAUTOCLAIM` takeover for crashed workers, stage-level DB checkpoint resume, DLQ (`hirepilot:dlq`) after 3 failures, and `POST /api/v1/batches/{id}/retry-failed`.
+- **SHA-256 L1 Parse Cache**: Identical resume uploads reuse cached section-parsed JSON (`parse:v1:{sha256}`), skipping redundant PDF parsing and cutting token usage.
+- **Code-Level Hybrid RAG (`PostgreSQL 16`)**: Section-aware English/Chinese PDF parsing (`pdfplumber` + `pypdf`, never truncating mid-entry) + `tsvector` GIN BM25 + `pgvector(1024)` HNSW cosine search fused with **Reciprocal Rank Fusion (`k=60`)** and **Cross-Encoder Reranking** (`BAAI/bge-reranker-v2-m3`).
+- **4-Node LangGraph Multi-Agent Orchestration**:
+  - `Planner`: Runs once per batch (`screening_batches.rubric_json`) to decompose JD weights & red flags.
+  - `Analyzer`: Grounded scoring using Hybrid RAG benchmarks and retrieved `calibration_memory` rules.
+  - `Verifier`: Official Python `mcp` SDK server (`inspect_github_profile`, `inspect_github_repo`) with strict **DNS-level SSRF protection** (HTTPS-only, `github.com`/`api.github.com` allowlist, rejects private/loopback/link-local/IPv4-mapped IPv6 DNS rebinding, disables redirects, 5s timeout, 1MB response cap).
+  - `Reflector`: Escalates only high-scoring (`>= 65`) or contested resumes to Tier-2 frontier reasoning, programmatically verifies verbatim evidence quotes in resume text, blocks CRUD/buzzword inflation, and enforces a hard `loop_count <= 2` retry cap.
+- **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama); trips open for 60s when failure rate hits `>= 40%` across the last 10 calls.
+- **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) are embedded into `calibration_memory` and semantically retrieved into future evaluations.
+
+---
+
+## 50-Resume Evaluation Benchmark
+
+Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthetic anonymized technical PDF resumes including 10 S-tier golden resumes and 8 deliberately inflated CRUD/tutorial negative samples) with strictly non-overlapping `benchmark_chunks` (zero data leakage), executed via [`eval/run_eval.py`](eval/run_eval.py) against live PostgreSQL 16 `pgvector`:
+
+| Metric | Baseline (Serial Single-LLM) | HirePilot Full (Async + Hybrid RAG + LangGraph + Tiered Router) | Improvement |
+| :--- | :---: | :---: | :---: |
+| **Top-10 Golden Recall** | 100.0% (10/10) | **100.0% (10/10)** | **Stable 100%** |
+| **Unsupported Hallucination Rate** | 30.0% | **0.0%** | **-30.0 pp** |
+| **Inflated CRUD Negatives in Top-10** | 0 / 8 | **0 / 8 (Flagged: 8/8)** | **100% Flagged** |
+| **50-Resume Batch Latency** | 3.74s | **1.76s** | **-52.9%** |
+| **Total Tokens (50 Resumes)** | 107,500 | **49,489** | **-54.0%** |
+| **Estimated Batch Cost (USD)** | $0.2281 | **$0.0433** | **-81.0%** |
+
+- **Tiered Routing Split**: 26 / 50 resumes resolved on **Tier-1 Light Only**; 24 / 50 high-scoring or contested resumes escalated to **Tier-2 Frontier**.
+- Full report output: [`eval/EVAL_REPORT.md`](eval/EVAL_REPORT.md).
+
+---
+
+## Quickstart
+
+### 1. One-Command Docker Launch
+
+```bash
+cp .env.example .env
+# Optional: paste your free Google AI Studio & SiliconFlow keys in .env and set LLM_MOCK_MODE=false
+# (Keep LLM_MOCK_MODE=true for zero-key offline demo!)
+docker compose up --build
+```
+
+- Frontend UI: `http://localhost:3000`
+- FastAPI Swagger Docs: `http://localhost:8000/docs`
+- Health Check (Postgres + pgvector + Redis): `http://localhost:8000/health`
+
+### 2. Local Development & Automated Tests
+
+```bash
+# 1. Start PostgreSQL 16 (pgvector) & Redis 7
+docker compose up -d --wait postgres redis
+
+# 2. Install backend dependencies (Python 3.12 via uv) & run migrations
+cd backend
+uv sync --no-install-project
+uv run alembic upgrade head
+
+# 3. Run full 44-test PyTest suite (Infrastructure, Redis Streams Crash Recovery, Hybrid RAG, SSRF, LangGraph)
+uv run pytest -v
+
+# 4. Run FastAPI server & Worker in separate terminals
+uv run uvicorn app.main:app --reload --port 8000
+uv run python -m app.worker
+
+# 5. Run Next.js 15 Frontend
+cd ../frontend
+npm install
+npm run dev
+```
+
+### 3. Reproduce the 50-Resume Eval Benchmark
+
+```bash
+cd backend
+uv run python ../eval/generate_dataset.py
+uv run python ../eval/run_eval.py
+```
+
+---
+
+## Repository Structure
+
+```text
+HirePilot/
+├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
+├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
+├── backend/
+│   ├── alembic/                  # Async Alembic migrations (4 core tables + HNSW/GIN indexes)
+│   ├── app/
+│   │   ├── api/                  # batches, tasks (+ feedback), benchmarks endpoints & SSE
+│   │   ├── agent/                # LangGraph 4-node state machine & pgvector calibration memory
+│   │   ├── mcp_tools/            # FastMCP GitHub verifier & DNS-level SSRF defense
+│   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, L1 cache
+│   │   ├── rag/                  # Section-aware PDF parser, bge-m3 embeddings, RRF SQL, reranker
+│   │   ├── router/               # Tiered LLM router + sliding-window circuit breaker
+│   │   └── worker.py             # Standalone async Redis Streams consumer worker
+│   └── tests/                    # 44 PyTest unit, security, and live container integration tests
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 3-view UI
+└── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
+```

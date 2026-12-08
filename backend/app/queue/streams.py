@@ -1,0 +1,125 @@
+import json
+from typing import Any
+
+import redis.asyncio as aioredis
+from redis.exceptions import ResponseError
+
+PARSE_CACHE_PREFIX = "parse:v1:"
+PARSE_CACHE_TTL_SECONDS = 7 * 24 * 3600
+BATCH_EVENTS_PREFIX = "hirepilot:events:"
+
+
+def parse_cache_key(file_sha256: str) -> str:
+    return f"{PARSE_CACHE_PREFIX}{file_sha256}"
+
+
+def batch_events_channel(batch_id: str) -> str:
+    return f"{BATCH_EVENTS_PREFIX}{batch_id}"
+
+
+async def ensure_consumer_group(
+    redis: aioredis.Redis,
+    stream_key: str,
+    group_name: str,
+) -> None:
+    """Create the consumer group starting at ID 0 so pre-enqueued messages are never skipped."""
+    try:
+        await redis.xgroup_create(name=stream_key, groupname=group_name, id="0", mkstream=True)
+    except ResponseError as exc:
+        if "BUSYGROUP" not in str(exc):
+            raise
+
+
+async def get_parse_cache(
+    redis: aioredis.Redis,
+    file_sha256: str,
+) -> dict[str, Any] | None:
+    raw = await redis.get(parse_cache_key(file_sha256))
+    if not raw:
+        return None
+    return json.loads(raw)
+
+
+async def set_parse_cache(
+    redis: aioredis.Redis,
+    file_sha256: str,
+    payload: dict[str, Any],
+    ttl_seconds: int = PARSE_CACHE_TTL_SECONDS,
+) -> None:
+    await redis.set(
+        parse_cache_key(file_sha256),
+        json.dumps(payload, ensure_ascii=False),
+        ex=ttl_seconds,
+    )
+
+
+async def enqueue_task(
+    redis: aioredis.Redis,
+    stream_key: str,
+    task_id: str,
+    batch_id: str,
+    file_path: str,
+) -> str:
+    message_id: str = await redis.xadd(
+        stream_key,
+        {
+            "task_id": task_id,
+            "batch_id": batch_id,
+            "file_path": file_path,
+        },
+    )
+    return message_id
+
+
+async def send_to_dlq(
+    redis: aioredis.Redis,
+    dlq_key: str,
+    task_id: str,
+    batch_id: str,
+    error: str,
+    original_message_id: str,
+) -> str:
+    dlq_id: str = await redis.xadd(
+        dlq_key,
+        {
+            "task_id": task_id,
+            "batch_id": batch_id,
+            "error": error[:1000],
+            "original_message_id": original_message_id,
+        },
+    )
+    return dlq_id
+
+
+async def claim_stale_messages(
+    redis: aioredis.Redis,
+    stream_key: str,
+    group_name: str,
+    consumer_name: str,
+    min_idle_ms: int,
+    count: int = 10,
+) -> list[tuple[str, dict[str, str]]]:
+    """Reclaim unacknowledged pending entries whose consumer died or timed out."""
+    result = await redis.xautoclaim(
+        name=stream_key,
+        groupname=group_name,
+        consumername=consumer_name,
+        min_idle_time=min_idle_ms,
+        start_id="0-0",
+        count=count,
+    )
+    # redis-py returns (next_start_id, messages, deleted_ids)
+    if len(result) >= 2:
+        return list(result[1])
+    return []
+
+
+async def publish_batch_event(
+    redis: aioredis.Redis,
+    batch_id: str,
+    event: dict[str, Any],
+) -> None:
+    await redis.publish(
+        batch_events_channel(batch_id),
+        json.dumps(event, ensure_ascii=False),
+    )

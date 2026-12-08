@@ -1,0 +1,70 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ROOT_ENV_FILE = PROJECT_ROOT / ".env"
+BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=(str(ROOT_ENV_FILE), str(BACKEND_ENV_FILE)),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # App
+    app_env: str = "development"
+    log_level: str = "INFO"
+    upload_dir: str = str(PROJECT_ROOT / "data" / "uploads")
+
+    # PostgreSQL 16 (pgvector)
+    database_url: str = (
+        "postgresql+asyncpg://hirepilot:hirepilot_dev_pass@localhost:5432/hirepilot"
+    )
+
+    # Redis 7
+    redis_url: str = "redis://localhost:6379/0"
+    redis_stream_key: str = "hirepilot:tasks"
+    redis_dlq_key: str = "hirepilot:dlq"
+    redis_consumer_group: str = "workers"
+    redis_claim_idle_ms: int = 60000
+    worker_concurrency: int = 5
+    max_task_retries: int = 3
+
+    # LLM Tiered Router (OpenAI-compatible)
+    llm_mock_mode: bool = False
+    tier1_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    tier1_api_key: str = ""
+    tier1_model: str = "gemini-2.5-flash"
+
+    tier2_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    tier2_api_key: str = ""
+    tier2_model: str = "gemini-2.5-pro"
+
+    fallback_base_url: str = "https://api.siliconflow.cn/v1"
+    fallback_api_key: str = ""
+    fallback_model: str = "Qwen/Qwen2.5-7B-Instruct"
+
+    # Hybrid RAG Embedding & Rerank (1024-dim)
+    embedding_base_url: str = "https://api.siliconflow.cn/v1"
+    embedding_api_key: str = ""
+    embedding_model: str = "BAAI/bge-m3"
+    embedding_dim: int = 1024
+
+    rerank_base_url: str = "https://api.siliconflow.cn/v1/rerank"
+    rerank_api_key: str = ""
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rerank_enabled: bool = True
+
+    # GitHub MCP Verifier
+    github_token: str = ""
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

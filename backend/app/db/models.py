@@ -1,0 +1,199 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    CHAR,
+    Computed,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    """Base class for all SQLAlchemy ORM models."""
+
+
+class ScreeningBatch(Base):
+    __tablename__ = "screening_batches"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    job_title: Mapped[str] = mapped_column(String(128), nullable=False)
+    jd_text: Mapped[str] = mapped_column(Text, nullable=False)
+    rubric_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    total_files: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    completed_files: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    failed_files: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    total_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    estimated_cost: Mapped[Decimal] = mapped_column(
+        Numeric(10, 6), nullable=False, default=Decimal(0), server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    tasks: Mapped[list["ResumeTask"]] = relationship(
+        back_populates="batch", cascade="all, delete-orphan"
+    )
+
+
+class ResumeTask(Base):
+    __tablename__ = "resume_tasks"
+    __table_args__ = (
+        Index("idx_resume_tasks_batch", "batch_id"),
+        Index("idx_resume_tasks_sha256", "file_sha256"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    batch_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("screening_batches.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    raw_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parsed_sections: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    retry_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    checkpoint_state: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    github_verification: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    final_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    sub_scores: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    evidence_quotes: Mapped[list[Any] | dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    inflation_flags: Mapped[list[Any] | dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    interview_questions: Mapped[list[Any] | dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    model_tier_used: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    token_usage: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    latency_ms: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    batch: Mapped["ScreeningBatch"] = relationship(back_populates="tasks")
+    calibration_memories: Mapped[list["CalibrationMemory"]] = relationship(
+        back_populates="resume_task"
+    )
+
+
+class BenchmarkChunk(Base):
+    __tablename__ = "benchmark_chunks"
+    __table_args__ = (
+        Index("idx_benchmark_tsv", "tsv", postgresql_using="gin"),
+        Index(
+            "idx_benchmark_vec",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    role_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    section_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    tier_label: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    chunk_metadata: Mapped[dict[str, Any] | None] = mapped_column(
+        "metadata", JSONB, nullable=True
+    )
+    tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('simple', content)", persisted=True),
+        nullable=True,
+    )
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CalibrationMemory(Base):
+    __tablename__ = "calibration_memory"
+    __table_args__ = (
+        Index(
+            "idx_memory_vec",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    role_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    resume_task_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("resume_tasks.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    original_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    adjusted_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    resume_task: Mapped["ResumeTask | None"] = relationship(
+        back_populates="calibration_memories"
+    )

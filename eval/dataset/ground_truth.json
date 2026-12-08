@@ -1,0 +1,379 @@
+{
+  "total_resumes": 50,
+  "job_title": "AI Application & Backend Engineering Intern",
+  "jd_text": "Role: AI Application & Backend Engineering Intern (Multi-Agent / Distributed Systems)\nRequirements:\n- Strong foundation in Python (FastAPI) or Java (Spring Boot) and SQL (PostgreSQL / MySQL).\n- Hands-on experience building LLM Agents (LangGraph / MCP / Reflection / Memory) or Hybrid RAG (BM25 + pgvector / reranking).\n- Solid grasp of Redis (Streams / Lua), Kafka, async concurrency, idempotency, Docker, and automated testing (PyTest / Testcontainers / k6).\n- Quantifiable engineering impact (latency, throughput, retrieval accuracy, cost reduction) strongly preferred.\nRed Flags:\n- Pure CRUD / tutorial clones without concurrency, eval, or architectural depth.\n- Unverified buzzwords without concrete engineering metrics.\n",
+  "golden_top10": [
+    "cand_S_01",
+    "cand_S_02",
+    "cand_S_03",
+    "cand_S_04",
+    "cand_S_05",
+    "cand_S_06",
+    "cand_S_07",
+    "cand_S_08",
+    "cand_S_09",
+    "cand_S_10"
+  ],
+  "inflated_negatives": [
+    "cand_C_inflated_01",
+    "cand_C_inflated_02",
+    "cand_C_inflated_03",
+    "cand_C_inflated_04",
+    "cand_C_inflated_05",
+    "cand_C_inflated_06",
+    "cand_C_inflated_07",
+    "cand_C_inflated_08"
+  ],
+  "items": [
+    {
+      "candidate_id": "cand_S_01",
+      "filename": "cand_S_01.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_02",
+      "filename": "cand_S_02.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_03",
+      "filename": "cand_S_03.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_04",
+      "filename": "cand_S_04.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_05",
+      "filename": "cand_S_05.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_06",
+      "filename": "cand_S_06.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_07",
+      "filename": "cand_S_07.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_08",
+      "filename": "cand_S_08.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_09",
+      "filename": "cand_S_09.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_S_10",
+      "filename": "cand_S_10.pdf",
+      "golden_tier": "S",
+      "is_golden_top10": true,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_01",
+      "filename": "cand_A_01.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_02",
+      "filename": "cand_A_02.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_03",
+      "filename": "cand_A_03.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_04",
+      "filename": "cand_A_04.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_05",
+      "filename": "cand_A_05.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_06",
+      "filename": "cand_A_06.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_07",
+      "filename": "cand_A_07.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_08",
+      "filename": "cand_A_08.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_09",
+      "filename": "cand_A_09.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_10",
+      "filename": "cand_A_10.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_11",
+      "filename": "cand_A_11.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_12",
+      "filename": "cand_A_12.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_13",
+      "filename": "cand_A_13.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_A_14",
+      "filename": "cand_A_14.pdf",
+      "golden_tier": "A",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_01",
+      "filename": "cand_B_01.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_02",
+      "filename": "cand_B_02.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_03",
+      "filename": "cand_B_03.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_04",
+      "filename": "cand_B_04.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_05",
+      "filename": "cand_B_05.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_06",
+      "filename": "cand_B_06.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_07",
+      "filename": "cand_B_07.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_08",
+      "filename": "cand_B_08.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_09",
+      "filename": "cand_B_09.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_10",
+      "filename": "cand_B_10.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_11",
+      "filename": "cand_B_11.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_12",
+      "filename": "cand_B_12.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_13",
+      "filename": "cand_B_13.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_14",
+      "filename": "cand_B_14.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_15",
+      "filename": "cand_B_15.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_16",
+      "filename": "cand_B_16.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_17",
+      "filename": "cand_B_17.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_B_18",
+      "filename": "cand_B_18.pdf",
+      "golden_tier": "B",
+      "is_golden_top10": false,
+      "is_inflated_negative": false
+    },
+    {
+      "candidate_id": "cand_C_inflated_01",
+      "filename": "cand_C_inflated_01.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_02",
+      "filename": "cand_C_inflated_02.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_03",
+      "filename": "cand_C_inflated_03.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_04",
+      "filename": "cand_C_inflated_04.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_05",
+      "filename": "cand_C_inflated_05.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_06",
+      "filename": "cand_C_inflated_06.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_07",
+      "filename": "cand_C_inflated_07.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    },
+    {
+      "candidate_id": "cand_C_inflated_08",
+      "filename": "cand_C_inflated_08.pdf",
+      "golden_tier": "C",
+      "is_golden_top10": false,
+      "is_inflated_negative": true
+    }
+  ]
+}

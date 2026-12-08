@@ -1,0 +1,74 @@
+[
+  {
+    "role_category": "agent",
+    "section_type": "project",
+    "tier_label": "S",
+    "content": "Designed a LangGraph multi-agent orchestration service with Planner, Analyzer, SSRF-hardened MCP tool verification, and Reflector loop cap <= 2; combined PostgreSQL pgvector HNSW with BM25 RRF fusion and reranking to lift Top-10 recall to 92%.",
+    "metadata": {
+      "origin": "non_overlapping_seed_1"
+    }
+  },
+  {
+    "role_category": "agent",
+    "section_type": "experience",
+    "tier_label": "S",
+    "content": "Built Redis Streams consumer-group pipeline with XAUTOCLAIM crash recovery and content-hash L1 caching; handled 50 concurrent document tasks with zero loss, 62% lower end-to-end latency, and 65% lower token spend via tiered routing.",
+    "metadata": {
+      "origin": "non_overlapping_seed_2"
+    }
+  },
+  {
+    "role_category": "agent",
+    "section_type": "experience",
+    "tier_label": "A",
+    "content": "Developed custom Python Dify plugins with streaming error recovery and context trimming (-25% token usage), and tuned RAGFlow section-aware chunking lifting Top-5 retrieval from 68% to 84%.",
+    "metadata": {
+      "origin": "non_overlapping_seed_3"
+    }
+  },
+  {
+    "role_category": "agent",
+    "section_type": "project",
+    "tier_label": "A",
+    "content": "Implemented a read-only local MCP server for Text2SQL analytics with query guardrails, row limits, and automated PyTest security assertions across 40+ schemas.",
+    "metadata": {
+      "origin": "non_overlapping_seed_4"
+    }
+  },
+  {
+    "role_category": "agent",
+    "section_type": "project",
+    "tier_label": "B",
+    "content": "Created a FastAPI chatbot wrapper connected to an LLM API with basic prompt templates and a React UI for university course Q&A.",
+    "metadata": {
+      "origin": "non_overlapping_seed_5"
+    }
+  },
+  {
+    "role_category": "agent",
+    "section_type": "project",
+    "tier_label": "C",
+    "content": "Built a revolutionary 100x Todo App and Library CRUD management system following an online video tutorial with basic login forms and no performance tests.",
+    "metadata": {
+      "origin": "non_overlapping_seed_6"
+    }
+  },
+  {
+    "role_category": "backend",
+    "section_type": "project",
+    "tier_label": "S",
+    "content": "Engineered a Java 17 Spring Boot 3 double-entry ledger engine with Redis Lua atomic pre-deduction and Kafka batched persistence, passing 50+ Testcontainers race tests at 2,500+ TPS and P99 < 45ms.",
+    "metadata": {
+      "origin": "non_overlapping_seed_7"
+    }
+  },
+  {
+    "role_category": "backend",
+    "section_type": "experience",
+    "tier_label": "A",
+    "content": "Optimized high-concurrency PostgreSQL queries and added Redis caching, reducing API P95 latency from 850ms to 120ms under 800 QPS production traffic.",
+    "metadata": {
+      "origin": "non_overlapping_seed_8"
+    }
+  }
+]
