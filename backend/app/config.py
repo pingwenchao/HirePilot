@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,6 +22,25 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
     upload_dir: str = str(PROJECT_ROOT / "data" / "uploads")
+    cors_origins: str = "http://localhost:3000"
+    max_upload_file_bytes: int = 10 * 1024 * 1024  # 10 MB per file
+    max_batch_files: int = 50
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        raw = self.cors_origins.strip()
+        if not raw:
+            return ["http://localhost:3000"]
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    origins = [str(item).strip() for item in parsed if str(item).strip()]
+                    return origins or ["http://localhost:3000"]
+            except json.JSONDecodeError:
+                pass
+        origins = [part.strip() for part in raw.split(",") if part.strip()]
+        return origins or ["http://localhost:3000"]
 
     # PostgreSQL 16 (pgvector)
     database_url: str = (

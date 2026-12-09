@@ -1,7 +1,10 @@
+import asyncio
 import ipaddress
+import json
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -35,41 +38,36 @@ def _default_dns_resolve(host: str, port: int) -> list[str]:
     return ips
 
 
+async def _async_dns_resolve(host: str, port: int) -> list[str]:
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips: list[str] = []
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr and sockaddr[0] not in ips:
+            ips.append(str(sockaddr[0]))
+    return ips
+
+
 def _is_forbidden_ip(ip_str: str) -> bool:
     ip_obj = ipaddress.ip_address(ip_str)
-    if (
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_reserved
-        or ip_obj.is_multicast
-        or ip_obj.is_unspecified
-    ):
-        return True
     if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        mapped = ip_obj.ipv4_mapped
-        return (
-            mapped.is_private
-            or mapped.is_loopback
-            or mapped.is_link_local
-            or mapped.is_reserved
-            or mapped.is_multicast
-            or mapped.is_unspecified
-        )
-    return False
+        ip_obj = ip_obj.ipv4_mapped
+    # `not is_global` blocks loopback, RFC1918 private, link-local (169.254.0.0/16),
+    # RFC6598 CGNAT (100.64.0.0/10, e.g. Alibaba metadata 100.100.100.200), reserved,
+    # and unspecified addresses. Also explicitly block multicast.
+    return (not ip_obj.is_global) or ip_obj.is_multicast
 
 
-def validate_github_url(
+def _validate_url_syntax_and_host(
     url: str,
-    *,
-    allowed_hosts: frozenset[str] = ALLOWED_GITHUB_HOSTS,
-    resolver: ResolverFn = _default_dns_resolve,
-) -> ValidatedTarget:
-    """Enforce HTTPS, strict hostname allowlist, and DNS-resolved public IP validation."""
+    allowed_hosts: frozenset[str],
+) -> tuple[str, str]:
     if not url or not isinstance(url, str):
         raise SSRFBlockedError("Empty URL is not allowed.")
 
-    parsed = urlparse(url.strip())
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
     if parsed.scheme.lower() != "https":
         raise SSRFBlockedError(f"Blocked non-HTTPS scheme: '{parsed.scheme}'.")
 
@@ -93,11 +91,10 @@ def validate_github_url(
     if host not in allowed_hosts:
         raise SSRFBlockedError(f"Blocked host outside GitHub allowlist: '{host}'.")
 
-    try:
-        resolved_ips = resolver(host, 443)
-    except OSError as exc:
-        raise SSRFBlockedError(f"DNS resolution failed for '{host}': {exc}") from exc
+    return cleaned, host
 
+
+def _verify_resolved_ips(host: str, resolved_ips: list[str]) -> None:
     if not resolved_ips:
         raise SSRFBlockedError(f"No IP addresses resolved for '{host}'.")
 
@@ -107,20 +104,57 @@ def validate_github_url(
                 f"Blocked DNS resolution to private/reserved IP '{ip_str}' for '{host}'."
             )
 
-    return ValidatedTarget(url=url.strip(), host=host, resolved_ips=tuple(resolved_ips))
+
+def validate_github_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] = ALLOWED_GITHUB_HOSTS,
+    resolver: ResolverFn = _default_dns_resolve,
+) -> ValidatedTarget:
+    """Enforce HTTPS, strict hostname allowlist, and DNS-resolved public IP validation."""
+    cleaned, host = _validate_url_syntax_and_host(url, allowed_hosts)
+
+    try:
+        resolved_ips = resolver(host, 443)
+    except OSError as exc:
+        raise SSRFBlockedError(f"DNS resolution failed for '{host}': {exc}") from exc
+
+    _verify_resolved_ips(host, resolved_ips)
+    return ValidatedTarget(url=cleaned, host=host, resolved_ips=tuple(resolved_ips))
+
+
+async def validate_github_url_async(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] = ALLOWED_GITHUB_HOSTS,
+    resolver: ResolverFn | None = None,
+) -> ValidatedTarget:
+    """Async variant using non-blocking `loop.getaddrinfo` for DNS resolution."""
+    cleaned, host = _validate_url_syntax_and_host(url, allowed_hosts)
+
+    try:
+        if resolver is None or resolver is _default_dns_resolve:
+            resolved_ips = await _async_dns_resolve(host, 443)
+        else:
+            resolved_ips = resolver(host, 443)
+    except OSError as exc:
+        raise SSRFBlockedError(f"DNS resolution failed for '{host}': {exc}") from exc
+
+    _verify_resolved_ips(host, resolved_ips)
+    return ValidatedTarget(url=cleaned, host=host, resolved_ips=tuple(resolved_ips))
 
 
 async def safe_github_get_json(
     url: str,
     *,
     headers: dict[str, str] | None = None,
-    resolver: ResolverFn = _default_dns_resolve,
+    resolver: ResolverFn | None = None,
     timeout: float = HTTP_TIMEOUT_SECONDS,
     max_bytes: int = MAX_RESPONSE_BYTES,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> dict:
+) -> Any:
     """Perform an SSRF-hardened GET with redirects disabled, 5s timeout, and 1MB size cap."""
-    validate_github_url(url, resolver=resolver)
+    await validate_github_url_async(url, resolver=resolver)
 
     req_headers = {
         "Accept": "application/vnd.github+json",
@@ -153,7 +187,5 @@ async def safe_github_get_json(
                     f"Response exceeded hard safety limit of {max_bytes} bytes."
                 )
             chunks.append(chunk)
-
-    import json
 
     return json.loads(b"".join(chunks).decode("utf-8"))

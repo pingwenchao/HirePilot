@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import logging
 import math
 import re
 
@@ -6,7 +8,10 @@ import httpx
 
 from app.config import get_settings
 
+logger = logging.getLogger("hirepilot.rag.embeddings")
+
 TOKEN_RE = re.compile(r"[A-Za-z0-9_+#.]+|[\u4e00-\u9fff]{1,2}")
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 def deterministic_local_embedding(text: str, dim: int = 1024) -> list[float]:
@@ -70,10 +75,38 @@ class EmbeddingClient:
             "model": self.model,
             "input": texts,
         }
+        max_attempts = 3
+        data: dict[str, object] | None = None
+        last_exc: Exception | None = None
+
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+            for attempt in range(max_attempts):
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code in RETRYABLE_STATUS_CODES:
+                        resp.raise_for_status()
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except (httpx.HTTPStatusError, httpx.TransportError, TimeoutError, ValueError) as exc:
+                    last_exc = exc
+                    is_retryable_status = (
+                        isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code in RETRYABLE_STATUS_CODES
+                    )
+                    is_transport = isinstance(exc, (httpx.TransportError, TimeoutError))
+                    if attempt < max_attempts - 1 and (is_retryable_status or is_transport):
+                        await asyncio.sleep(0.5 * (2**attempt))
+                        continue
+                    break
+
+        if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+            logger.warning(
+                "Embedding API call failed (%s); falling back to deterministic local embedding.",
+                last_exc,
+            )
+            return [deterministic_local_embedding(t, self.dim) for t in texts]
+
         ordered = sorted(data["data"], key=lambda item: item["index"])
         vectors: list[list[float]] = []
         for item in ordered:

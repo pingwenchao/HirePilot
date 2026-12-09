@@ -61,6 +61,9 @@ export default function HomePage() {
     cachedFiles: number;
   } | null>(null);
   const [liveTasks, setLiveTasks] = useState<Record<string, LiveTaskState>>({});
+  const [sseConnection, setSseConnection] = useState<
+    "connecting" | "live" | "reconnecting" | "done" | null
+  >(null);
   const [recentBatches, setRecentBatches] = useState<BatchListItem[]>([]);
 
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -92,12 +95,27 @@ export default function HomePage() {
       cachedFiles,
     });
     setLiveTasks({});
+    setSseConnection("connecting");
 
     const es = new EventSource(batchEventsUrl(batchId));
     eventSourceRef.current = es;
 
+    const parseSSEPayload = (ev: Event): SSEProgressEvent | null => {
+      try {
+        return JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
+      } catch {
+        return null;
+      }
+    };
+
+    es.onopen = () => {
+      setSseConnection("live");
+    };
+
     es.addEventListener("snapshot", (ev) => {
-      const data: SSEProgressEvent = JSON.parse((ev as MessageEvent).data);
+      const data = parseSSEPayload(ev);
+      if (!data) return;
+      setSseConnection("live");
       setBatchProgress((prev) => ({
         completed: data.completed,
         failed: data.failed,
@@ -108,7 +126,9 @@ export default function HomePage() {
     });
 
     es.addEventListener("progress", (ev) => {
-      const data: SSEProgressEvent = JSON.parse((ev as MessageEvent).data);
+      const data = parseSSEPayload(ev);
+      if (!data) return;
+      setSseConnection("live");
       setBatchProgress((prev) => ({
         completed: data.completed,
         failed: data.failed,
@@ -132,20 +152,27 @@ export default function HomePage() {
     });
 
     es.addEventListener("done", (ev) => {
-      const data: SSEProgressEvent = JSON.parse((ev as MessageEvent).data);
-      setBatchProgress((prev) => ({
-        completed: data.completed,
-        failed: data.failed,
-        total: data.total,
-        status: data.batch_status || data.status || "COMPLETED",
-        cachedFiles: prev?.cachedFiles ?? cachedFiles,
-      }));
+      const data = parseSSEPayload(ev);
+      if (data) {
+        setBatchProgress((prev) => ({
+          completed: data.completed,
+          failed: data.failed,
+          total: data.total,
+          status: data.batch_status || data.status || "COMPLETED",
+          cachedFiles: prev?.cachedFiles ?? cachedFiles,
+        }));
+      }
+      setSseConnection("done");
       es.close();
+      if (eventSourceRef.current === es) {
+        eventSourceRef.current = null;
+      }
       refreshBatches();
     });
 
     es.onerror = () => {
-      es.close();
+      // Do NOT call es.close() on transient errors; allow browser EventSource auto-reconnect.
+      setSseConnection("reconnecting");
       refreshBatches();
     };
   };
@@ -304,6 +331,7 @@ export default function HomePage() {
                 onChange={(e) => {
                   const picked = Array.from(e.target.files || []);
                   if (picked.length > 0) setFiles((prev) => [...prev, ...picked]);
+                  e.target.value = "";
                 }}
               />
             </div>
@@ -363,8 +391,18 @@ export default function HomePage() {
             <div className="flex items-center gap-2.5">
               <Activity className="h-5 w-5 text-indigo-400" />
               <div>
-                <h3 className="text-sm font-semibold text-white">
-                  Live SSE Execution Stream · {batchProgress.status}
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <span>Live SSE Execution Stream · {batchProgress.status}</span>
+                  {sseConnection === "reconnecting" && (
+                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                      Reconnecting...
+                    </span>
+                  )}
+                  {sseConnection === "live" && (
+                    <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                      Live
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-400">
                   Completed {batchProgress.completed}/{batchProgress.total} · Failed{" "}

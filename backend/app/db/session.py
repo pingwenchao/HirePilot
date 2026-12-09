@@ -64,6 +64,12 @@ async def check_postgres_health() -> dict[str, Any]:
                 text("SELECT extname FROM pg_extension WHERE extname IN ('vector', 'pg_trgm')")
             )
             extensions = sorted(row[0] for row in ext_result.fetchall())
+        if "vector" not in extensions:
+            return {
+                "status": "error",
+                "error": "Required PostgreSQL extension 'vector' is not installed.",
+                "extensions": extensions,
+            }
         return {
             "status": "ok",
             "extensions": extensions,

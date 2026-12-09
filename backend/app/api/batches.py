@@ -1,11 +1,22 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.redis_client import get_redis
-from app.db.session import get_db
+from app.db.session import get_db, get_session_factory
 from app.queue.streams import (
     batch_events_channel,
     enqueue_task,
@@ -23,42 +34,103 @@ from app.queue.streams import (
 from app.schemas import (
     BatchCreateResponse,
     BatchDetailResponse,
+    BatchListItem,
+    BatchListResponse,
     RetryFailedResponse,
     TaskSummary,
 )
-from app.services.storage import compute_sha256, sanitize_filename, save_uploaded_file
+from app.services.storage import (
+    compute_sha256,
+    remove_uploaded_files,
+    sanitize_filename,
+    save_uploaded_file,
+)
+
+logger = logging.getLogger("hirepilot.api.batches")
 
 router = APIRouter(prefix="/api/v1/batches", tags=["batches"])
 
+ALLOWED_UPLOAD_EXTENSIONS = frozenset({".pdf", ".txt", ".md"})
+TERMINAL_BATCH_STATUSES = frozenset({"COMPLETED", "PARTIAL_FAILED"})
 
-@router.get("")
+
+async def _safe_close_pubsub(pubsub: Any, channel: str) -> None:
+    try:
+        await pubsub.unsubscribe(channel)
+    except Exception:
+        logger.debug("Ignoring error unsubscribing SSE pubsub channel %s", channel, exc_info=True)
+    try:
+        await pubsub.aclose()
+    except Exception:
+        logger.debug("Ignoring error closing SSE pubsub for channel %s", channel, exc_info=True)
+
+
+def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) -> None:
+    if len(raw_bytes) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Uploaded file '{filename}' is empty.",
+        )
+    if len(raw_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Uploaded file '{filename}' exceeds max allowed size of {max_bytes // (1024 * 1024)}MB.",
+        )
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type '{ext or 'none'}' for '{filename}'. Allowed: .pdf, .txt, .md.",
+        )
+    if ext == ".pdf":
+        if not raw_bytes.lstrip().startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{filename}' is not a valid PDF (missing %PDF- header).",
+            )
+    else:
+        if b"\x00" in raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{filename}' contains binary null bytes.",
+            )
+        try:
+            raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{filename}' is not valid UTF-8 text.",
+            ) from exc
+
+
+@router.get("", response_model=BatchListResponse)
 async def list_batches(
     db: Annotated[AsyncSession, Depends(get_db)],
-    limit: int = 20,
-) -> dict[str, object]:
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> BatchListResponse:
     result = await db.execute(
         select(ScreeningBatch)
         .order_by(desc(ScreeningBatch.created_at))
-        .limit(min(limit, 100))
+        .limit(limit)
     )
     batches = result.scalars().all()
-    return {
-        "count": len(batches),
-        "items": [
-            {
-                "id": str(b.id),
-                "job_title": b.job_title,
-                "status": b.status,
-                "total_files": b.total_files,
-                "completed_files": b.completed_files,
-                "failed_files": b.failed_files,
-                "total_tokens": b.total_tokens,
-                "estimated_cost": float(b.estimated_cost),
-                "created_at": b.created_at.isoformat(),
-            }
+    return BatchListResponse(
+        count=len(batches),
+        items=[
+            BatchListItem(
+                id=str(b.id),
+                job_title=b.job_title,
+                status=b.status,
+                total_files=b.total_files,
+                completed_files=b.completed_files,
+                failed_files=b.failed_files,
+                total_tokens=b.total_tokens,
+                estimated_cost=float(b.estimated_cost),
+                created_at=b.created_at.isoformat(),
+            )
             for b in batches
         ],
-    }
+    )
 
 
 @router.post(
@@ -72,72 +144,116 @@ async def create_batch(
     files: Annotated[list[UploadFile], File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchCreateResponse:
+    clean_title = job_title.strip()
+    if not clean_title or len(clean_title) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="job_title must be between 1 and 128 characters.",
+        )
+
+    clean_jd = jd_text.strip()
+    if not clean_jd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="jd_text must not be empty.",
+        )
+
+    settings = get_settings()
     if not files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one resume file must be uploaded.",
         )
+    if len(files) > settings.max_batch_files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"At most {settings.max_batch_files} files may be uploaded per batch.",
+        )
 
-    settings = get_settings()
+    staged_uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        raw_name = (upload.filename or "resume.pdf").strip()
+        if not raw_name or len(raw_name) > 255:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded filename must be between 1 and 255 characters.",
+            )
+        filename = Path(raw_name).name.strip() or "resume.pdf"
+        if len(filename) > 255:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded filename must not exceed 255 characters.",
+            )
+        raw_bytes = await upload.read(settings.max_upload_file_bytes + 1)
+        _validate_upload_content(filename, raw_bytes, settings.max_upload_file_bytes)
+        staged_uploads.append((filename, raw_bytes))
+
     redis = get_redis()
     await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
 
     batch_id = uuid4()
     batch = ScreeningBatch(
         id=batch_id,
-        job_title=job_title.strip(),
-        jd_text=jd_text.strip(),
+        job_title=clean_title,
+        jd_text=clean_jd,
         status="PENDING",
-        total_files=len(files),
+        total_files=len(staged_uploads),
     )
     db.add(batch)
 
     enqueued_payloads: list[tuple[UUID, str]] = []
+    saved_paths: list[Path] = []
     cached_files = 0
 
-    for upload in files:
-        raw_bytes = await upload.read()
-        filename = upload.filename or "resume.pdf"
-        file_sha256 = compute_sha256(raw_bytes)
-        task_id = uuid4()
+    try:
+        for filename, raw_bytes in staged_uploads:
+            file_sha256 = compute_sha256(raw_bytes)
+            task_id = uuid4()
 
-        saved_path = save_uploaded_file(
-            settings.upload_dir,
-            batch_id=batch_id,
-            task_id=task_id,
-            filename=filename,
-            content=raw_bytes,
-        )
+            saved_path = await asyncio.to_thread(
+                save_uploaded_file,
+                settings.upload_dir,
+                batch_id,
+                task_id,
+                filename,
+                raw_bytes,
+            )
+            saved_paths.append(saved_path)
 
-        cached_parse = await get_parse_cache(redis, file_sha256)
-        raw_text = None
-        parsed_sections = None
-        checkpoint_state = None
-        if cached_parse is not None:
-            cached_files += 1
-            raw_text = cached_parse.get("raw_text")
-            parsed_sections = cached_parse.get("parsed_sections")
-            checkpoint_state = {
-                "cache_hit": True,
-                "completed_stages": ["PARSING"],
-                "raw_text": raw_text,
-                "parsed_sections": parsed_sections,
-            }
+            cached_parse = await get_parse_cache(redis, file_sha256)
+            raw_text = None
+            parsed_sections = None
+            checkpoint_state = None
+            if cached_parse is not None:
+                cached_files += 1
+                raw_text = cached_parse.get("raw_text")
+                parsed_sections = cached_parse.get("parsed_sections")
+                checkpoint_state = {
+                    "cache_hit": True,
+                    "completed_stages": ["PARSING"],
+                    "raw_text": raw_text,
+                    "parsed_sections": parsed_sections,
+                }
 
-        task = ResumeTask(
-            id=task_id,
-            batch_id=batch_id,
-            filename=filename,
-            file_sha256=file_sha256,
-            raw_text=raw_text,
-            parsed_sections=parsed_sections,
-            status="PENDING",
-            checkpoint_state=checkpoint_state,
-        )
-        db.add(task)
-        enqueued_payloads.append((task_id, str(saved_path)))
+            task = ResumeTask(
+                id=task_id,
+                batch_id=batch_id,
+                filename=filename,
+                file_sha256=file_sha256,
+                raw_text=raw_text,
+                parsed_sections=parsed_sections,
+                status="PENDING",
+                checkpoint_state=checkpoint_state,
+            )
+            db.add(task)
+            enqueued_payloads.append((task_id, str(saved_path)))
 
-    await db.commit()
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        if saved_paths:
+            await asyncio.to_thread(remove_uploaded_files, saved_paths)
+        raise
 
     for task_id, saved_path in enqueued_payloads:
         await enqueue_task(
@@ -152,7 +268,7 @@ async def create_batch(
         batch_id=batch_id,
         job_title=batch.job_title,
         status=batch.status,
-        total_files=len(files),
+        total_files=len(staged_uploads),
         cached_files=cached_files,
         task_ids=[tid for tid, _ in enqueued_payloads],
     )
@@ -200,38 +316,75 @@ async def get_batch(
 @router.get("/{batch_id}/events")
 async def stream_batch_events(
     batch_id: UUID,
-    db: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StreamingResponse:
-    batch = await db.get(ScreeningBatch, batch_id)
-    if batch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    session_factory = get_session_factory()
+    channel = batch_events_channel(str(batch_id))
 
-    initial_snapshot = {
-        "batch_id": str(batch.id),
-        "status": batch.status,
-        "completed": batch.completed_files,
-        "failed": batch.failed_files,
-        "total": batch.total_files,
-    }
-    already_done = batch.status in {"COMPLETED", "PARTIAL_FAILED"}
+    # Subscribe to Redis Pub/Sub BEFORE taking the initial DB snapshot to prevent race conditions
+    # where a batch completes between snapshot read and subscribe.
+    redis = get_redis()
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(channel)
+
+    try:
+        async with session_factory() as db:
+            batch = await db.get(ScreeningBatch, batch_id)
+            if batch is None:
+                await _safe_close_pubsub(pubsub, channel)
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+
+            initial_snapshot = {
+                "batch_id": str(batch.id),
+                "status": batch.status,
+                "batch_status": batch.status,
+                "completed": batch.completed_files,
+                "failed": batch.failed_files,
+                "total": batch.total_files,
+            }
+            already_done = batch.status in TERMINAL_BATCH_STATUSES
+    except Exception:
+        await _safe_close_pubsub(pubsub, channel)
+        raise
+
+    if already_done:
+        await _safe_close_pubsub(pubsub, channel)
 
     async def event_generator() -> AsyncIterator[str]:
-        yield f"event: snapshot\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
-        if already_done:
-            yield f"event: done\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
-            return
-
-        redis = get_redis()
-        pubsub = redis.pubsub()
-        channel = batch_events_channel(str(batch_id))
-        await pubsub.subscribe(channel)
         try:
+            yield f"event: snapshot\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
+            if already_done:
+                yield f"event: done\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
+                return
+
             while True:
+                if await request.is_disconnected():
+                    break
+
                 message = await pubsub.get_message(
                     ignore_subscribe_messages=True,
                     timeout=1.0,
                 )
                 if message is None:
+                    if await request.is_disconnected():
+                        break
+                    # Periodically re-check DB terminal status via a short-lived session so
+                    # streams never hang forever if a pub/sub event was missed.
+                    async with session_factory() as db:
+                        latest = await db.get(ScreeningBatch, batch_id)
+                    if latest is None:
+                        break
+                    if latest.status in TERMINAL_BATCH_STATUSES:
+                        final_payload = {
+                            "batch_id": str(latest.id),
+                            "status": latest.status,
+                            "batch_status": latest.status,
+                            "completed": latest.completed_files,
+                            "failed": latest.failed_files,
+                            "total": latest.total_files,
+                        }
+                        yield f"event: done\ndata: {json.dumps(final_payload, ensure_ascii=False)}\n\n"
+                        break
                     yield ": keepalive\n\n"
                     await asyncio.sleep(0.05)
                     continue
@@ -243,14 +396,14 @@ async def stream_batch_events(
 
                 try:
                     payload = json.loads(raw_data)
-                    if payload.get("batch_status") in {"COMPLETED", "PARTIAL_FAILED"}:
+                    if payload.get("batch_status") in TERMINAL_BATCH_STATUSES:
                         yield f"event: done\ndata: {raw_data}\n\n"
                         break
                 except json.JSONDecodeError:
                     pass
         finally:
-            await pubsub.unsubscribe(channel)
-            await pubsub.aclose()
+            if not already_done:
+                await _safe_close_pubsub(pubsub, channel)
 
     return StreamingResponse(
         event_generator(),

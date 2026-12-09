@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -10,7 +10,7 @@ from app.agent.graph import infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.session import get_db
-from app.schemas import TaskDetailResponse
+from app.schemas import TaskDetailResponse, TaskFeedbackItem, TaskFeedbackListResponse
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 
@@ -82,23 +82,23 @@ async def submit_task_feedback(
     )
 
 
-@router.get("/{task_id}/feedback")
+@router.get("/{task_id}/feedback", response_model=TaskFeedbackListResponse)
 async def get_task_feedback(
     task_id: UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> dict[str, Any]:
+) -> TaskFeedbackListResponse:
     items = await list_task_feedback(db, task_id)
-    return {
-        "count": len(items),
-        "items": [
-            {
-                "id": str(m.id),
-                "role_category": m.role_category,
-                "original_score": float(m.original_score),
-                "adjusted_score": float(m.adjusted_score),
-                "reason": m.reason,
-                "created_at": m.created_at.isoformat(),
-            }
+    return TaskFeedbackListResponse(
+        count=len(items),
+        items=[
+            TaskFeedbackItem(
+                id=str(m.id),
+                role_category=m.role_category,
+                original_score=float(m.original_score),
+                adjusted_score=float(m.adjusted_score),
+                reason=m.reason,
+                created_at=m.created_at.isoformat(),
+            )
             for m in items
         ],
-    }
+    )

@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import time
 from collections import deque
@@ -10,6 +11,8 @@ import httpx
 from openai import APIError, APITimeoutError, AsyncOpenAI, RateLimitError
 
 from app.config import get_settings
+
+logger = logging.getLogger("hirepilot.router")
 
 ModelTier = Literal["light", "frontier"]
 
@@ -65,6 +68,10 @@ class SlidingWindowCircuitBreaker:
             self._opened_until = time.monotonic() + self.cooldown_seconds
 
 
+class EmptyLLMResponseError(ValueError):
+    """Raised when an OpenAI-compatible provider returns no completion choices."""
+
+
 def _extract_json_block(text: str) -> dict[str, Any] | None:
     stripped = text.strip()
     if stripped.startswith("```"):
@@ -74,14 +81,21 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
         loaded = json.loads(stripped)
         return loaded if isinstance(loaded, dict) else None
     except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", stripped, flags=re.DOTALL)
-        if not match:
+        pass
+
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        idx = stripped.find("{", pos)
+        if idx == -1:
             return None
         try:
-            loaded = json.loads(match.group(0))
-            return loaded if isinstance(loaded, dict) else None
+            obj, _end = decoder.raw_decode(stripped, idx)
+            if isinstance(obj, dict):
+                return obj
         except json.JSONDecodeError:
-            return None
+            pass
+        pos = idx + 1
 
 
 def _estimate_cost(tier: str, prompt_tokens: int, completion_tokens: int) -> Decimal:
@@ -111,9 +125,32 @@ class TieredModelRouter:
         self.settings = settings
         self.mock_mode = settings.llm_mock_mode if mock_mode is None else mock_mode
         self.circuit_breaker = circuit_breaker or SlidingWindowCircuitBreaker()
+        self._clients: dict[tuple[str, str], AsyncOpenAI] = {}
 
     def _has_real_key(self, api_key: str) -> bool:
         return bool(api_key) and not api_key.startswith("your_")
+
+    def _get_client(self, base_url: str, api_key: str) -> AsyncOpenAI:
+        key = (base_url, api_key)
+        client = self._clients.get(key)
+        if client is None:
+            client = AsyncOpenAI(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=30.0,
+                max_retries=0,
+            )
+            self._clients[key] = client
+        return client
+
+    async def aclose(self) -> None:
+        clients = list(self._clients.values())
+        self._clients.clear()
+        for client in clients:
+            try:
+                await client.close()
+            except Exception:
+                logger.debug("Ignoring error while closing AsyncOpenAI client", exc_info=True)
 
     async def _invoke_openai_compatible(
         self,
@@ -125,20 +162,18 @@ class TieredModelRouter:
         user_prompt: str,
         timeout: float = 30.0,
     ) -> tuple[str, int, int]:
-        client = AsyncOpenAI(
-            base_url=base_url,
-            api_key=api_key,
-            timeout=timeout,
-            max_retries=0,
-        )
+        client = self._get_client(base_url, api_key)
         response = await client.chat.completions.create(
             model=model,
             temperature=0.1,
+            timeout=timeout,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         )
+        if not response.choices or response.choices[0].message is None:
+            raise EmptyLLMResponseError(f"Provider returned empty choices for model '{model}'.")
         content = (response.choices[0].message.content or "").strip()
         usage = response.usage
         p_tok = int(usage.prompt_tokens) if usage else max(50, len(user_prompt) // 4)
@@ -205,29 +240,46 @@ class TieredModelRouter:
                     estimated_cost=_estimate_cost(tier, p_tok, c_tok),
                     used_fallback=False,
                 )
-            except (APIError, APITimeoutError, RateLimitError, httpx.HTTPError, TimeoutError):
+            except (
+                APIError,
+                APITimeoutError,
+                RateLimitError,
+                EmptyLLMResponseError,
+                httpx.HTTPError,
+                TimeoutError,
+            ):
                 self.circuit_breaker.record_failure()
 
         # Circuit open or primary failed -> failover to fallback provider
         if self._has_real_key(fallback_key):
-            content, p_tok, c_tok = await self._invoke_openai_compatible(
-                base_url=fallback_url,
-                api_key=fallback_key,
-                model=fallback_model,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-            )
-            return LLMCallResult(
-                content=content,
-                parsed_json=_extract_json_block(content),
-                model_used=fallback_model,
-                tier_used="fallback",
-                prompt_tokens=p_tok,
-                completion_tokens=c_tok,
-                total_tokens=p_tok + c_tok,
-                estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
-                used_fallback=True,
-            )
+            try:
+                content, p_tok, c_tok = await self._invoke_openai_compatible(
+                    base_url=fallback_url,
+                    api_key=fallback_key,
+                    model=fallback_model,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                )
+                return LLMCallResult(
+                    content=content,
+                    parsed_json=_extract_json_block(content),
+                    model_used=fallback_model,
+                    tier_used="fallback",
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    total_tokens=p_tok + c_tok,
+                    estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
+                    used_fallback=True,
+                )
+            except (
+                APIError,
+                APITimeoutError,
+                RateLimitError,
+                EmptyLLMResponseError,
+                httpx.HTTPError,
+                TimeoutError,
+            ):
+                pass
 
         # Last-resort graceful degradation if no keys configured at all
         content = json.dumps(mock_payload, ensure_ascii=False)

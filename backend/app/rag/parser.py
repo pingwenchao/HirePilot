@@ -93,13 +93,13 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
     if combined:
         return combined
 
-    # Fallback to pypdf if pdfplumber returned empty text
+    # Fallback to pypdf if pdfplumber returned empty text; never decode raw %PDF binary as UTF-8
     try:
         reader = PdfReader(io.BytesIO(data))
         pypdf_pages = [(page.extract_text() or "").strip() for page in reader.pages]
         return "\n\n".join(p for p in pypdf_pages if p).strip()
     except Exception:  # noqa: BLE001
-        return data.decode("utf-8", errors="ignore").strip()
+        return ""
 
 
 def extract_text_from_file(file_path: str | Path) -> str:
@@ -149,13 +149,29 @@ def parse_resume_sections(raw_text: str) -> dict[str, Any]:
         if not line:
             continue
         matched_section: str | None = None
-        if len(line) <= 64:
-            for sec_name, pattern in SECTION_PATTERNS:
-                if pattern.match(line):
-                    matched_section = sec_name
-                    break
+        inline_remainder = ""
+        for sec_name, pattern in SECTION_PATTERNS:
+            match = pattern.match(line)
+            if not match:
+                continue
+            trailing = line[match.end() :]
+            stripped_trailing = trailing.lstrip()
+            has_colon = stripped_trailing.startswith((":", "："))
+            if not stripped_trailing:
+                matched_section = sec_name
+                break
+            if has_colon:
+                matched_section = sec_name
+                inline_remainder = stripped_trailing[1:].strip()
+                break
+            if len(line) <= 64 and stripped_trailing[0] in {"-", "—", "|", "·"}:
+                matched_section = sec_name
+                inline_remainder = stripped_trailing[1:].strip()
+                break
         if matched_section is not None:
             current_section = matched_section
+            if inline_remainder:
+                buckets[current_section].append(inline_remainder)
             continue
         buckets[current_section].append(line)
 

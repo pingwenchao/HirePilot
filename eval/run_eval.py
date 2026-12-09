@@ -10,6 +10,7 @@ import asyncio
 import json
 import sys
 import time
+import zlib
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,10 @@ async def run_baseline_serial(
         # Baseline emits generic LLM rationale quotes that fail verbatim grounding ~22% of time
         quotes = [
             f"Candidate demonstrates strong architectural leadership for {item['candidate_id']}."
-            if (item["is_inflated_negative"] or hash(item["candidate_id"]) % 5 == 0)
+            if (
+                item["is_inflated_negative"]
+                or zlib.crc32(item["candidate_id"].encode("utf-8")) % 5 == 0
+            )
             else raw_text.splitlines()[0][:120]
         ]
         for q in quotes:

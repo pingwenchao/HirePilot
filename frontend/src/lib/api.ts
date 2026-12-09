@@ -23,10 +23,19 @@ export interface BatchCreateResponse {
 }
 
 export interface InflationFlag {
-  type: string;
-  matched: string;
-  severity: string;
+  type?: string;
+  matched?: string;
+  severity?: string;
+  reason?: string;
+}
+
+export interface TaskFeedbackItem {
+  id: string;
+  role_category: string;
+  original_score: number;
+  adjusted_score: number;
   reason: string;
+  created_at: string;
 }
 
 export interface EvidenceQuote {
@@ -160,6 +169,13 @@ export async function submitTaskFeedback(
     throw new Error(err || `Feedback submission failed (${res.status})`);
   }
   return res.json();
+}
+
+export async function getTaskFeedback(taskId: string): Promise<TaskFeedbackItem[]> {
+  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/feedback`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Failed to fetch calibration feedback (${res.status})`);
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
 }
 
 export async function seedDemoBenchmarks(): Promise<{ imported_count: number }> {

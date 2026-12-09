@@ -1,3 +1,4 @@
+import asyncio
 import time
 from decimal import Decimal
 from typing import Any
@@ -60,7 +61,7 @@ class LangGraphResumeProcessor:
                 cache_hit = True
             else:
                 await on_stage("PARSING", {"cached": False})
-                raw_text = extract_text_from_file(file_path)
+                raw_text = await asyncio.to_thread(extract_text_from_file, file_path)
                 parsed_sections = parse_resume_sections(raw_text)
                 await set_parse_cache(
                     redis,
@@ -72,16 +73,20 @@ class LangGraphResumeProcessor:
             checkpoint.update(
                 {
                     "cache_hit": cache_hit,
-                    "completed_stages": completed_stages,
+                    "completed_stages": list(completed_stages),
                     "raw_text": raw_text,
                     "parsed_sections": parsed_sections,
                 }
             )
-            await on_stage("PARSING", {"cached": cache_hit, "checkpoint": checkpoint})
+            await on_stage("PARSING", {"cached": cache_hit, "checkpoint": dict(checkpoint)})
 
         # Step 2: Retrieve Hybrid RAG benchmarks + Calibration Memory hints from PostgreSQL
         role_category = infer_role_category(batch.job_title, batch.jd_text)
-        query_text = f"{batch.job_title} {parsed_sections.get('projects', '')} {parsed_sections.get('experience', '')}"[:1200]
+        skills_text = " ".join(str(s) for s in parsed_sections.get("skills", [])[:12])
+        query_text = (
+            f"{batch.job_title} {skills_text} "
+            f"{parsed_sections.get('projects', '')} {parsed_sections.get('experience', '')}"
+        )[:1200]
         if not query_text.strip():
             query_text = raw_text[:800]
 
@@ -104,13 +109,21 @@ class LangGraphResumeProcessor:
             )
         memory_hints = [m["prompt_hint"] for m in memory_records]
 
-        # Step 3: Execute 4-node LangGraph state machine
+        # Step 3: Execute 4-node LangGraph state machine with ANALYZING/VERIFYING checkpoints
         async def stage_notifier(stage: str) -> None:
             await on_stage(stage, {"cached": cache_hit})
+
+        async def checkpoint_notifier(stage: str, stage_data: dict[str, Any]) -> None:
+            if stage not in completed_stages:
+                completed_stages.append(stage)
+            checkpoint.update(stage_data)
+            checkpoint["completed_stages"] = list(completed_stages)
+            await on_stage(stage, {"cached": cache_hit, "checkpoint": dict(checkpoint)})
 
         graph = build_screening_graph(
             self.router,
             stage_notifier=stage_notifier,
+            checkpoint_notifier=checkpoint_notifier,
             github_live_enabled=self.github_live_enabled,
         )
         initial_state: dict[str, Any] = {
@@ -118,14 +131,18 @@ class LangGraphResumeProcessor:
             "job_title": batch.job_title,
             "role_category": role_category,
             "jd_text": batch.jd_text,
-            "rubric": dict(batch.rubric_json) if batch.rubric_json else {},
+            "rubric": dict(batch.rubric_json or checkpoint.get("rubric") or {}),
             "raw_text": raw_text,
             "parsed_resume": parsed_sections,
             "rag_benchmarks": rag_benchmarks,
             "memory_hints": memory_hints,
+            "draft_eval": dict(checkpoint["draft_eval"]) if isinstance(checkpoint.get("draft_eval"), dict) else {},
+            "github_report": dict(checkpoint["github_report"]) if isinstance(checkpoint.get("github_report"), dict) else {},
+            "completed_stages": list(completed_stages),
             "loop_count": 0,
-            "token_usage": 0,
-            "estimated_cost": "0",
+            "token_usage": int(checkpoint.get("token_usage", 0)),
+            "estimated_cost": str(checkpoint.get("estimated_cost", "0")),
+            "model_tier_used": str(checkpoint.get("model_tier_used", "light_only")),
         }
         final_state = await graph.ainvoke(initial_state)
 

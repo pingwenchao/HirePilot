@@ -1,16 +1,50 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
 from app.api.tasks import router as tasks_router
+from app.config import get_settings
 from app.db.redis_client import check_redis_health, close_redis
 from app.db.session import check_postgres_health, close_engine
+
+
+class RequestIDMiddleware:
+    """Pure ASGI middleware that attaches X-Request-ID without buffering SSE streams."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        incoming_id = ""
+        for header_name, header_val in scope.get("headers", []):
+            if header_name.lower() == b"x-request-id":
+                incoming_id = header_val.decode("latin-1").strip()[:128]
+                break
+
+        request_id = incoming_id or uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
+        encoded_id = request_id.encode("latin-1")
+
+        async def send_with_request_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-request-id", encoded_id))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_request_id)
 
 
 @asynccontextmanager
@@ -21,6 +55,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
+    settings = get_settings()
     app = FastAPI(
         title="HirePilot API",
         description=(
@@ -31,13 +66,16 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    cors_origins = settings.cors_origins_list
+    allow_wildcard = "*" in cors_origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=not allow_wildcard,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(RequestIDMiddleware)
 
     app.include_router(batches_router)
     app.include_router(benchmarks_router)

@@ -9,9 +9,8 @@ from app.config import get_settings
 from app.mcp_tools.ssrf import (
     ResolverFn,
     SSRFBlockedError,
-    _default_dns_resolve,
     safe_github_get_json,
-    validate_github_url,
+    validate_github_url_async,
 )
 
 GITHUB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
@@ -30,7 +29,7 @@ def _auth_headers() -> dict[str, str]:
 async def inspect_github_profile_impl(
     username: str,
     *,
-    resolver: ResolverFn = _default_dns_resolve,
+    resolver: ResolverFn | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     clean_user = username.strip()
@@ -88,11 +87,11 @@ async def inspect_github_profile_impl(
 async def inspect_github_repo_impl(
     repo_url: str,
     *,
-    resolver: ResolverFn = _default_dns_resolve,
+    resolver: ResolverFn | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     # Validate caller-provided URL first (blocks non-github hosts, private IPs, HTTP, etc.)
-    validate_github_url(repo_url, resolver=resolver)
+    await validate_github_url_async(repo_url, resolver=resolver)
 
     parsed = urlparse(repo_url.strip())
     parts = [p for p in parsed.path.strip("/").split("/") if p]
@@ -100,7 +99,12 @@ async def inspect_github_repo_impl(
         raise SSRFBlockedError(f"Expected 'https://github.com/<owner>/<repo>', got: '{repo_url}'.")
 
     owner, repo = parts[0], parts[1].removesuffix(".git")
-    if not GITHUB_USERNAME_RE.match(owner) or not GITHUB_REPO_SEGMENT_RE.match(repo):
+    if (
+        owner in {".", ".."}
+        or repo in {".", ".."}
+        or not GITHUB_USERNAME_RE.match(owner)
+        or not GITHUB_REPO_SEGMENT_RE.match(repo)
+    ):
         raise SSRFBlockedError(f"Invalid GitHub owner/repo segments in URL: '{repo_url}'.")
 
     api_url = f"https://api.github.com/repos/{owner}/{repo}"

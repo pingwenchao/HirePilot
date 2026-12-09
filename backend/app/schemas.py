@@ -82,3 +82,48 @@ class RetryFailedResponse(BaseModel):
     batch_id: UUID
     requeued_count: int
     task_ids: list[UUID]
+
+
+class BatchListItem(BaseModel):
+    id: str
+    job_title: str
+    status: str
+    total_files: int
+    completed_files: int
+    failed_files: int
+    total_tokens: int
+    estimated_cost: float
+    created_at: str
+
+
+class BatchListResponse(BaseModel):
+    count: int
+    items: list[BatchListItem]
+
+
+class BenchmarkItemOut(BaseModel):
+    id: str
+    role_category: str
+    section_type: str
+    tier_label: str
+    content: str
+    metadata: dict[str, Any] | None = None
+
+
+class BenchmarkListResponse(BaseModel):
+    count: int
+    items: list[BenchmarkItemOut]
+
+
+class TaskFeedbackItem(BaseModel):
+    id: str
+    role_category: str
+    original_score: float
+    adjusted_score: float
+    reason: str
+    created_at: str
+
+
+class TaskFeedbackListResponse(BaseModel):
+    count: int
+    items: list[TaskFeedbackItem]

@@ -16,15 +16,26 @@ const COLORS = ["#6366f1", "#10b981", "#f59e0b"];
 
 interface Props {
   candidates: TaskSummary[];
+  weights?: Record<string, number> | null;
   onClose: () => void;
 }
 
-export function RadarComparePanel({ candidates, onClose }: Props) {
+function resolveWeight(weights: Record<string, number> | null | undefined, key: string, fallback: number): number {
+  const val = Number(weights?.[key]);
+  return Number.isFinite(val) && val > 0 ? val : fallback;
+}
+
+export function RadarComparePanel({ candidates, weights, onClose }: Props) {
+  const expMax = resolveWeight(weights, "experience", 30);
+  const projMax = resolveWeight(weights, "project_depth", 30);
+  const impactMax = resolveWeight(weights, "impact", 25);
+  const origMax = resolveWeight(weights, "originality", 15);
+
   const dimensions = [
-    { key: "experience", label: "Experience (30)", max: 30 },
-    { key: "project_depth", label: "Project Depth (30)", max: 30 },
-    { key: "impact", label: "Impact (25)", max: 25 },
-    { key: "originality", label: "Originality (15)", max: 15 },
+    { key: "experience", label: `Experience (${expMax})`, max: expMax },
+    { key: "project_depth", label: `Project Depth (${projMax})`, max: projMax },
+    { key: "impact", label: `Impact (${impactMax})`, max: impactMax },
+    { key: "originality", label: `Originality (${origMax})`, max: origMax },
   ];
 
   // Normalize each dimension to 0–100% for fair visual comparison across different weights.

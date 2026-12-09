@@ -28,6 +28,7 @@ from app.router.model_router import (
 )
 from app.services.langgraph_processor import LangGraphResumeProcessor
 from app.worker import ResumeWorker
+from tests.conftest import make_minimal_pdf_bytes
 
 
 class HallucinatingAnalyzerRouter(TieredModelRouter):
@@ -249,17 +250,17 @@ async def test_full_langgraph_pipeline_and_calibration_memory_loop(
     redis = get_redis()
     session_factory = get_session_factory()
 
-    strong_resume = (
+    strong_resume = make_minimal_pdf_bytes(
         "EXPERIENCE\n"
-        "AI Backend Intern — Built LangGraph multi-agent orchestration, PostgreSQL pgvector HNSW "
+        "AI Backend Intern - Built LangGraph multi-agent orchestration, PostgreSQL pgvector HNSW "
         "and BM25 RRF hybrid search, cutting token cost by 65% and latency by 62%.\n"
         "PROJECTS\n"
-        "HirePilot — FastAPI, Redis Streams XAUTOCLAIM, Docker, PyTest, SSRF-hardened MCP server.\n"
+        "HirePilot - FastAPI, Redis Streams XAUTOCLAIM, Docker, PyTest, SSRF-hardened MCP server.\n"
         "GitHub: https://github.com/strong-dev/hirepilot\n"
-    ).encode()
-    inflated_crud = (
-        b"PROJECTS\n"
-        b"Revolutionary 100x world-class Todo App and Library CRUD management system built from tutorial.\n"
+    )
+    inflated_crud = make_minimal_pdf_bytes(
+        "PROJECTS\n"
+        "Revolutionary 100x world-class Todo App and Library CRUD management system built from tutorial.\n"
     )
 
     try:

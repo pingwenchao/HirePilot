@@ -29,3 +29,21 @@ def save_uploaded_file(
     dest = batch_dir / f"{task_id}_{safe_name}"
     dest.write_bytes(content)
     return dest
+
+
+def remove_uploaded_files(paths: list[Path]) -> None:
+    """Best-effort cleanup of uploaded files and empty parent batch directories."""
+    parent_dirs: set[Path] = set()
+    for path in paths:
+        parent_dirs.add(path.parent)
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
+    for directory in parent_dirs:
+        try:
+            if directory.exists() and not any(directory.iterdir()):
+                directory.rmdir()
+        except OSError:
+            pass

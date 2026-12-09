@@ -4,9 +4,11 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    UV_CACHE_DIR=/tmp/uv-cache
 
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir uv==0.6.14 \
+    && useradd --create-home --uid 1001 --shell /bin/sh appuser
 
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
@@ -14,6 +16,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+
+RUN mkdir -p /app/data/uploads \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8000
 

@@ -15,6 +15,7 @@ from app.main import create_app
 from app.queue.streams import parse_cache_key
 from app.services.processor import MockResumeProcessor, ProcessingResult
 from app.worker import ResumeWorker
+from tests.conftest import make_minimal_pdf_bytes
 
 
 class FailingProcessor:
@@ -108,9 +109,9 @@ async def test_1_create_batch_enqueues_to_redis_streams_and_persists_db(isolated
     stream_key: str = isolated_env["stream_key"]
 
     files = [
-        ("files", ("alice_backend.pdf", b"Alice Java Spring Boot Kafka Redis", "application/pdf")),
-        ("files", ("bob_ai.pdf", b"Bob Python LangGraph FastAPI pgvector", "application/pdf")),
-        ("files", ("carol_fs.pdf", b"Carol Next.js TypeScript Docker", "application/pdf")),
+        ("files", ("alice_backend.pdf", make_minimal_pdf_bytes("Alice Java Spring Boot Kafka Redis"), "application/pdf")),
+        ("files", ("bob_ai.pdf", make_minimal_pdf_bytes("Bob Python LangGraph FastAPI pgvector"), "application/pdf")),
+        ("files", ("carol_fs.pdf", make_minimal_pdf_bytes("Carol Next.js TypeScript Docker"), "application/pdf")),
     ]
     resp = await client.post(
         "/api/v1/batches",
@@ -139,7 +140,7 @@ async def test_2_worker_processes_batch_end_to_end_and_ranks_candidates(isolated
     session_factory = isolated_env["session_factory"]
 
     files = [
-        ("files", (f"cand_{i}.pdf", f"Unique resume content {i} {uuid4()}".encode(), "application/pdf"))
+        ("files", (f"cand_{i}.pdf", make_minimal_pdf_bytes(f"Unique resume content {i} {uuid4()}"), "application/pdf"))
         for i in range(4)
     ]
     create_resp = await client.post(
@@ -183,7 +184,7 @@ async def test_3_sha256_l1_parse_cache_reuses_parsed_resume_and_skips_parsing(is
     redis: aioredis.Redis = isolated_env["redis"]
     session_factory = isolated_env["session_factory"]
 
-    unique_bytes = f"Duplicate resume payload {uuid4()} with Redis & Kafka".encode()
+    unique_bytes = make_minimal_pdf_bytes(f"Duplicate resume payload {uuid4()} with Redis & Kafka")
 
     # Batch 1: cold cache
     r1 = await client.post(
@@ -242,7 +243,7 @@ async def test_4_worker_crash_mid_flight_recovered_by_xautoclaim_zero_task_loss(
         files=[
             (
                 "files",
-                ("crash_victim.pdf", f"Crash test resume {uuid4()}".encode(), "application/pdf"),
+                ("crash_victim.pdf", make_minimal_pdf_bytes(f"Crash test resume {uuid4()}"), "application/pdf"),
             )
         ],
     )
@@ -306,7 +307,7 @@ async def test_5_worker_semaphore_enforces_concurrency_limit(isolated_env) -> No
     session_factory = isolated_env["session_factory"]
 
     files = [
-        ("files", (f"conc_{i}.pdf", f"Concurrency test {i} {uuid4()}".encode(), "application/pdf"))
+        ("files", (f"conc_{i}.pdf", make_minimal_pdf_bytes(f"Concurrency test {i} {uuid4()}"), "application/pdf"))
         for i in range(8)
     ]
     resp = await client.post(
@@ -345,8 +346,8 @@ async def test_6_poison_task_moves_to_dlq_after_max_retries_and_retry_failed_rec
         "/api/v1/batches",
         data={"job_title": "DLQ Recovery", "jd_text": "Reliability"},
         files=[
-            ("files", ("good.pdf", f"Good resume {uuid4()}".encode(), "application/pdf")),
-            ("files", ("poison.pdf", f"Poison resume {uuid4()}".encode(), "application/pdf")),
+            ("files", ("good.pdf", make_minimal_pdf_bytes(f"Good resume {uuid4()}"), "application/pdf")),
+            ("files", ("poison.pdf", make_minimal_pdf_bytes(f"Poison resume {uuid4()}"), "application/pdf")),
         ],
     )
     batch_id = resp.json()["batch_id"]
@@ -403,7 +404,7 @@ async def test_7_worker_idempotency_skips_already_succeeded_task(isolated_env) -
     resp = await client.post(
         "/api/v1/batches",
         data={"job_title": "Idempotency Role", "jd_text": "Idempotent"},
-        files=[("files", ("idem.pdf", f"Idem resume {uuid4()}".encode(), "application/pdf"))],
+        files=[("files", ("idem.pdf", make_minimal_pdf_bytes(f"Idem resume {uuid4()}"), "application/pdf"))],
     )
     batch_id = resp.json()["batch_id"]
     task_id = resp.json()["task_ids"][0]
@@ -447,8 +448,8 @@ async def test_8_sse_events_endpoint_streams_live_progress_and_done(isolated_env
         "/api/v1/batches",
         data={"job_title": "SSE Stream Role", "jd_text": "Real-time SSE"},
         files=[
-            ("files", ("sse_1.pdf", f"SSE one {uuid4()}".encode(), "application/pdf")),
-            ("files", ("sse_2.pdf", f"SSE two {uuid4()}".encode(), "application/pdf")),
+            ("files", ("sse_1.pdf", make_minimal_pdf_bytes(f"SSE one {uuid4()}"), "application/pdf")),
+            ("files", ("sse_2.pdf", make_minimal_pdf_bytes(f"SSE two {uuid4()}"), "application/pdf")),
         ],
     )
     batch_id = resp.json()["batch_id"]

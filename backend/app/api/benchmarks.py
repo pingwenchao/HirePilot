@@ -1,7 +1,7 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import BenchmarkChunk
 from app.db.session import get_db
 from app.rag.retriever import import_benchmark_chunks
+from app.schemas import BenchmarkItemOut, BenchmarkListResponse
 
 router = APIRouter(prefix="/api/v1/benchmarks", tags=["benchmarks"])
 
@@ -51,28 +52,28 @@ async def import_benchmarks(
     return BenchmarkImportResponse(imported_count=len(ids), ids=ids)
 
 
-@router.get("")
+@router.get("", response_model=BenchmarkListResponse)
 async def list_benchmarks(
     db: Annotated[AsyncSession, Depends(get_db)],
     role_category: str | None = None,
-    limit: int = 50,
-) -> dict[str, Any]:
-    stmt = select(BenchmarkChunk).limit(min(limit, 200))
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> BenchmarkListResponse:
+    stmt = select(BenchmarkChunk).limit(limit)
     if role_category:
         stmt = stmt.where(BenchmarkChunk.role_category == role_category)
     result = await db.execute(stmt)
     rows = result.scalars().all()
-    return {
-        "count": len(rows),
-        "items": [
-            {
-                "id": str(r.id),
-                "role_category": r.role_category,
-                "section_type": r.section_type,
-                "tier_label": r.tier_label,
-                "content": r.content,
-                "metadata": r.chunk_metadata,
-            }
+    return BenchmarkListResponse(
+        count=len(rows),
+        items=[
+            BenchmarkItemOut(
+                id=str(r.id),
+                role_category=r.role_category,
+                section_type=r.section_type,
+                tier_label=r.tier_label,
+                content=r.content,
+                metadata=r.chunk_metadata,
+            )
             for r in rows
         ],
-    }
+    )

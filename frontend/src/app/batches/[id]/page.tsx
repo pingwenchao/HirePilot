@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { RadarComparePanel } from "@/components/RadarComparePanel";
-import { BatchDetail, getBatch, retryFailedBatch } from "@/lib/api";
+import {
+  BatchDetail,
+  batchEventsUrl,
+  getBatch,
+  retryFailedBatch,
+} from "@/lib/api";
 
 export default function BatchDetailPage() {
   const params = useParams<{ id: string }>();
@@ -21,6 +26,7 @@ export default function BatchDetailPage() {
 
   const [batch, setBatch] = useState<BatchDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -29,22 +35,64 @@ export default function BatchDetailPage() {
 
   const loadBatch = useCallback(async () => {
     try {
+      setError(null);
       const data = await getBatch(batchId);
       setBatch(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load batch details.");
     } finally {
       setLoading(false);
     }
   }, [batchId]);
 
   useEffect(() => {
+    setLoading(true);
     loadBatch();
   }, [loadBatch]);
 
+  // Subscribe to SSE (plus lightweight fallback polling) whenever batch is active (PENDING/RUNNING),
+  // including immediately after Retry Failed re-queues tasks.
+  const batchStatus = batch?.status;
+  useEffect(() => {
+    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") {
+      return;
+    }
+
+    const es = new EventSource(batchEventsUrl(batchId));
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        loadBatch();
+      }, 250);
+    };
+
+    es.addEventListener("progress", scheduleRefresh);
+    es.addEventListener("done", () => {
+      es.close();
+      loadBatch();
+    });
+
+    const pollInterval = setInterval(() => {
+      loadBatch();
+    }, 5000);
+
+    return () => {
+      es.close();
+      clearInterval(pollInterval);
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [batchId, batchStatus, loadBatch]);
+
   const handleRetryFailed = async () => {
     setRetrying(true);
+    setError(null);
     try {
       await retryFailedBatch(batchId);
       await loadBatch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to requeue failed tasks.");
     } finally {
       setRetrying(false);
     }
@@ -58,7 +106,7 @@ export default function BatchDetailPage() {
     });
   };
 
-  if (loading || !batch) {
+  if (loading && !batch) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
@@ -66,14 +114,66 @@ export default function BatchDetailPage() {
     );
   }
 
+  if (error && !batch) {
+    return (
+      <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-center">
+        <AlertTriangle className="mx-auto h-8 w-8 text-rose-400" />
+        <h2 className="text-base font-semibold text-white">Failed to load screening batch</h2>
+        <p className="text-xs text-rose-200">{error}</p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              loadBatch();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Console
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!batch) {
+    return null;
+  }
+
   const visibleTasks = onlyFlagged
-    ? batch.tasks.filter((t) => (t.inflation_flags?.length ?? 0) > 0)
+    ? batch.tasks.filter((t) => Array.isArray(t.inflation_flags) && t.inflation_flags.length > 0)
     : batch.tasks;
 
   const selectedCandidates = batch.tasks.filter((t) => selectedIds.includes(t.id));
+  const rawWeights = batch.rubric_json?.weights;
+  const rubricWeights =
+    rawWeights && typeof rawWeights === "object" && !Array.isArray(rawWeights)
+      ? (rawWeights as Record<string, number>)
+      : null;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="flex items-center justify-between rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => loadBatch()}
+            className="font-semibold text-rose-100 underline hover:text-white"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <Link
@@ -114,7 +214,12 @@ export default function BatchDetailPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="text-xs text-slate-400">Batch Status</div>
-          <div className="mt-1 text-lg font-bold text-white">{batch.status}</div>
+          <div className="mt-1 flex items-center gap-2 text-lg font-bold text-white">
+            <span>{batch.status}</span>
+            {(batch.status === "PENDING" || batch.status === "RUNNING") && (
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+            )}
+          </div>
           <div className="text-[11px] text-slate-400">
             {batch.completed_files}/{batch.total_files} succeeded · {batch.failed_files} failed
           </div>
@@ -148,6 +253,7 @@ export default function BatchDetailPage() {
       {showRadar && selectedCandidates.length >= 2 && (
         <RadarComparePanel
           candidates={selectedCandidates}
+          weights={rubricWeights}
           onClose={() => setShowRadar(false)}
         />
       )}
@@ -184,10 +290,9 @@ export default function BatchDetailPage() {
           </thead>
           <tbody className="divide-y divide-slate-800/80">
             {visibleTasks.map((t, index) => {
-              const flagCount = t.inflation_flags?.length ?? 0;
-              const highFlag = t.inflation_flags?.some(
-                (f) => f.severity?.toLowerCase() === "high"
-              );
+              const flags = Array.isArray(t.inflation_flags) ? t.inflation_flags : [];
+              const flagCount = flags.length;
+              const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
               return (
                 <tr key={t.id} className="hover:bg-slate-800/30">
                   <td className="px-4 py-3">

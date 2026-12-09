@@ -1,14 +1,14 @@
 import asyncio
 import logging
 import os
+import signal
 import socket
 from collections.abc import Awaitable, Callable
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import redis.asyncio as aioredis
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
@@ -56,13 +56,15 @@ class ResumeWorker:
         self.consumer_name = (
             consumer_name or f"worker-{socket.gethostname()}-{os.getpid()}"
         )
-        self.concurrency = concurrency or settings.worker_concurrency
+        raw_concurrency = concurrency if concurrency is not None else settings.worker_concurrency
+        self.concurrency = max(1, raw_concurrency)
         self.semaphore = asyncio.Semaphore(self.concurrency)
         self.claim_idle_ms = (
             claim_idle_ms if claim_idle_ms is not None else settings.redis_claim_idle_ms
         )
         self.reclaim_interval_sec = reclaim_interval_sec
-        self.max_retries = max_retries or settings.max_task_retries
+        raw_retries = max_retries if max_retries is not None else settings.max_task_retries
+        self.max_retries = max(1, raw_retries)
         self.processor: ResumeProcessor = processor or MockResumeProcessor()
         self.stage_hook = stage_hook
         self.active_count = 0
@@ -76,7 +78,15 @@ class ResumeWorker:
         session: AsyncSession,
         batch_id: UUID,
     ) -> tuple[int, int, int, str]:
-        batch = await session.get(ScreeningBatch, batch_id)
+        # Lock the ScreeningBatch row (SELECT ... FOR UPDATE) so concurrent task completions
+        # serialize status transitions and never overwrite COMPLETED back to RUNNING.
+        batch_res = await session.execute(
+            select(ScreeningBatch)
+            .where(ScreeningBatch.id == batch_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        batch = batch_res.scalar_one_or_none()
         if batch is None:
             return (0, 0, 0, "FAILED")
 
@@ -130,8 +140,23 @@ class ResumeWorker:
         message_id: str,
         fields: dict[str, str],
     ) -> None:
-        task_id = UUID(fields["task_id"])
-        batch_id = UUID(fields["batch_id"])
+        try:
+            task_id = UUID(fields["task_id"])
+            batch_id = UUID(fields["batch_id"])
+        except (KeyError, ValueError, TypeError) as exc:
+            error_msg = f"Malformed stream message {message_id}: {exc}"
+            logger.error(error_msg)
+            await send_to_dlq(
+                self.redis,
+                self.dlq_key,
+                task_id=str(fields.get("task_id", "unknown")),
+                batch_id=str(fields.get("batch_id", "unknown")),
+                error=error_msg,
+                original_message_id=message_id,
+            )
+            await self.redis.xack(self.stream_key, self.group_name, message_id)
+            return
+
         file_path = fields.get("file_path", "")
 
         async with self.session_factory() as session:
@@ -147,14 +172,14 @@ class ResumeWorker:
                 return
 
             if batch.status == "PENDING":
-                batch.status = "RUNNING"
+                await self._recompute_batch_stats(session, batch_id)
                 await session.commit()
 
             async def on_stage(stage: str, extra: dict[str, Any]) -> None:
                 task.status = stage
                 if "checkpoint" in extra:
                     task.checkpoint_state = extra["checkpoint"]
-                await session.commit()
+                await session.flush()
                 completed, failed, total, batch_status = await self._recompute_batch_stats(
                     session, batch_id
                 )
@@ -202,8 +227,18 @@ class ResumeWorker:
                 task.error_message = None
                 task.status = "SUCCEEDED"
 
-                batch.estimated_cost = (batch.estimated_cost or Decimal(0)) + result.estimated_cost
+                # Flush task updates (and batch.rubric_json if populated by Planner) first,
+                # then atomically increment estimated_cost in SQL and lock ScreeningBatch via
+                # SELECT ... FOR UPDATE inside _recompute_batch_stats.
                 await session.flush()
+                await session.execute(
+                    text(
+                        "UPDATE screening_batches "
+                        "SET estimated_cost = COALESCE(estimated_cost, 0) + :delta "
+                        "WHERE id = :id"
+                    ),
+                    {"delta": result.estimated_cost, "id": batch_id},
+                )
 
                 completed, failed, total, batch_status = await self._recompute_batch_stats(
                     session, batch_id
@@ -228,67 +263,74 @@ class ResumeWorker:
                     },
                 )
                 await self.redis.xack(self.stream_key, self.group_name, message_id)
-            except BaseException as exc:
-                if isinstance(exc, asyncio.CancelledError):
-                    # Worker aborted/killed mid-flight: DO NOT XACK so XAUTOCLAIM recovers it!
-                    raise
+            except Exception as exc:  # noqa: BLE001
+                # Note: BaseException (CancelledError, KeyboardInterrupt, SystemExit) is
+                # intentionally NOT caught so aborted tasks stay unacknowledged in PEL
+                # for XAUTOCLAIM recovery.
                 error_msg = str(exc) or exc.__class__.__name__
-                task.retry_count = (task.retry_count or 0) + 1
-                task.error_message = error_msg
+                await session.rollback()
 
-                if task.retry_count >= self.max_retries:
-                    task.status = "FAILED"
-                    await session.flush()
-                    completed, failed, total, batch_status = await self._recompute_batch_stats(
-                        session, batch_id
-                    )
-                    await session.commit()
+                async with self.session_factory() as err_session:
+                    err_task = await err_session.get(ResumeTask, task_id)
+                    if err_task is None:
+                        return
+                    err_task.retry_count = (err_task.retry_count or 0) + 1
+                    err_task.error_message = error_msg
 
-                    await send_to_dlq(
-                        self.redis,
-                        self.dlq_key,
-                        task_id=str(task_id),
-                        batch_id=str(batch_id),
-                        error=error_msg,
-                        original_message_id=message_id,
-                    )
-                    await publish_batch_event(
-                        self.redis,
-                        str(batch_id),
-                        {
-                            "task_id": str(task_id),
-                            "batch_id": str(batch_id),
-                            "filename": task.filename,
-                            "stage": "FAILED",
-                            "status": "FAILED",
-                            "score": None,
-                            "completed": completed,
-                            "failed": failed,
-                            "total": total,
-                            "batch_status": batch_status,
-                            "error": error_msg,
-                        },
-                    )
-                    await self.redis.xack(self.stream_key, self.group_name, message_id)
-                else:
-                    # Leave message unacknowledged in PEL so XAUTOCLAIM retries it safely
-                    await session.commit()
-                    logger.warning(
-                        "Task %s failed attempt %d/%d; left in PEL for XAUTOCLAIM: %s",
-                        task_id,
-                        task.retry_count,
-                        self.max_retries,
-                        error_msg,
-                    )
+                    if err_task.retry_count >= self.max_retries:
+                        err_task.status = "FAILED"
+                        await err_session.flush()
+                        completed, failed, total, batch_status = await self._recompute_batch_stats(
+                            err_session, batch_id
+                        )
+                        await err_session.commit()
 
-    async def read_once(self, count: int = 4, block_ms: int = 1000) -> int:
+                        await send_to_dlq(
+                            self.redis,
+                            self.dlq_key,
+                            task_id=str(task_id),
+                            batch_id=str(batch_id),
+                            error=error_msg,
+                            original_message_id=message_id,
+                        )
+                        await publish_batch_event(
+                            self.redis,
+                            str(batch_id),
+                            {
+                                "task_id": str(task_id),
+                                "batch_id": str(batch_id),
+                                "filename": err_task.filename,
+                                "stage": "FAILED",
+                                "status": "FAILED",
+                                "score": None,
+                                "completed": completed,
+                                "failed": failed,
+                                "total": total,
+                                "batch_status": batch_status,
+                                "error": error_msg,
+                            },
+                        )
+                        await self.redis.xack(self.stream_key, self.group_name, message_id)
+                    else:
+                        # Leave message unacknowledged in PEL so XAUTOCLAIM retries it safely
+                        await err_session.commit()
+                        logger.warning(
+                            "Task %s failed attempt %d/%d; left in PEL for XAUTOCLAIM: %s",
+                            task_id,
+                            err_task.retry_count,
+                            self.max_retries,
+                            error_msg,
+                        )
+
+    async def read_once(self, count: int | None = None, block_ms: int = 1000) -> int:
         """Read a batch of new messages from Redis Streams and process them concurrently."""
         await self.ensure_group()
+        fetch_count = count if count is not None else self.concurrency
         entries = await self.redis.xreadgroup(
             groupname=self.group_name,
             consumername=self.consumer_name,
             streams={self.stream_key: ">"},
-            count=count,
+            count=fetch_count,
             block=block_ms,
         )
         if not entries:
@@ -326,6 +368,24 @@ class ResumeWorker:
     async def run_forever(self, stop_event: asyncio.Event | None = None) -> None:
         stop = stop_event or asyncio.Event()
         await self.ensure_group()
+        in_flight: set[asyncio.Task[None]] = set()
+
+        def _spawn_message(message_id: str, fields: dict[str, str]) -> None:
+            task = asyncio.create_task(self.process_message(message_id, fields))
+            in_flight.add(task)
+
+            def _on_done(done_task: asyncio.Task[None]) -> None:
+                in_flight.discard(done_task)
+                if not done_task.cancelled():
+                    exc = done_task.exception()
+                    if exc is not None:
+                        logger.error(
+                            "Unhandled exception in worker message %s",
+                            message_id,
+                            exc_info=exc,
+                        )
+
+            task.add_done_callback(_on_done)
 
         async def _reclaim_loop() -> None:
             while not stop.is_set():
@@ -333,29 +393,93 @@ class ResumeWorker:
                     await asyncio.wait_for(stop.wait(), timeout=self.reclaim_interval_sec)
                 except TimeoutError:
                     try:
-                        reclaimed = await self.reclaim_once()
-                        if reclaimed:
+                        available = self.concurrency - len(in_flight)
+                        if available <= 0:
+                            continue
+                        reclaimed = await claim_stale_messages(
+                            self.redis,
+                            stream_key=self.stream_key,
+                            group_name=self.group_name,
+                            consumer_name=self.consumer_name,
+                            min_idle_ms=self.claim_idle_ms,
+                            count=available,
+                        )
+                        reclaimed_count = 0
+                        for message_id, fields in reclaimed:
+                            if fields:
+                                _spawn_message(message_id, fields)
+                                reclaimed_count += 1
+                        if reclaimed_count:
                             logger.info(
-                                "Reclaimed %d stale message(s) via XAUTOCLAIM", reclaimed
+                                "Reclaimed %d stale message(s) via XAUTOCLAIM", reclaimed_count
                             )
+                    except asyncio.CancelledError:
+                        raise
                     except Exception:
                         logger.exception("Error during XAUTOCLAIM reclaim loop")
 
         reclaim_task = asyncio.create_task(_reclaim_loop())
         try:
             while not stop.is_set():
-                await self.read_once(count=4, block_ms=2000)
+                try:
+                    available = self.concurrency - len(in_flight)
+                    if available <= 0:
+                        await asyncio.wait(
+                            in_flight,
+                            timeout=0.5,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        continue
+
+                    entries = await self.redis.xreadgroup(
+                        groupname=self.group_name,
+                        consumername=self.consumer_name,
+                        streams={self.stream_key: ">"},
+                        count=available,
+                        block=1000,
+                    )
+                    if not entries:
+                        continue
+                    for _stream, messages in entries:
+                        for message_id, fields in messages:
+                            _spawn_message(message_id, fields)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("Transient error in worker main loop; backing off 1s")
+                    try:
+                        await asyncio.wait_for(stop.wait(), timeout=1.0)
+                    except TimeoutError:
+                        pass
         finally:
             stop.set()
             reclaim_task.cancel()
             await asyncio.gather(reclaim_task, return_exceptions=True)
+            if in_flight:
+                logger.info("Draining %d in-flight worker task(s) before shutdown", len(in_flight))
+                await asyncio.gather(*in_flight, return_exceptions=True)
 
 
 async def main() -> None:
     from app.services.langgraph_processor import LangGraphResumeProcessor
 
-    logging.basicConfig(level=logging.INFO)
     settings = get_settings()
+    log_level = getattr(logging, settings.log_level.upper(), logging.INFO)
+    logging.basicConfig(level=log_level)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _request_shutdown(sig_name: str) -> None:
+        logger.info("Received %s; initiating graceful worker shutdown", sig_name)
+        stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown, sig.name)
+        except (NotImplementedError, RuntimeError):
+            signal.signal(sig, lambda _signum, _frame, s=sig.name: loop.call_soon_threadsafe(_request_shutdown, s))
+
     redis = get_redis()
     session_factory = get_session_factory()
     processor = LangGraphResumeProcessor(
@@ -375,8 +499,9 @@ async def main() -> None:
         worker.concurrency,
     )
     try:
-        await worker.run_forever()
+        await worker.run_forever(stop_event=stop_event)
     finally:
+        await processor.router.aclose()
         await close_redis()
         await close_engine()
 
