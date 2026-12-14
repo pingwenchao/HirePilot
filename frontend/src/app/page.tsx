@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -9,19 +9,27 @@ import {
   Database,
   FileText,
   Loader2,
-  Sparkles,
+  Play,
+  Search,
+  Trash2,
   UploadCloud,
+  X,
   XCircle,
 } from "lucide-react";
+import { useToast } from "@/components/ToastProvider";
 import {
   BatchListItem,
   SSEProgressEvent,
+  SystemMetricsResponse,
   batchEventsUrl,
   createBatch,
+  createDemoBatch,
+  deleteBatch,
+  getSystemMetrics,
   listBatches,
   seedDemoBenchmarks,
 } from "@/lib/api";
-import { Locale, MESSAGES, useI18n } from "@/lib/i18n";
+import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
 
 interface LiveTaskState {
   task_id: string;
@@ -33,23 +41,39 @@ interface LiveTaskState {
 }
 
 const STAGE_ORDER = ["PARSING", "ANALYZING", "VERIFYING", "REFLECTING", "SUCCEEDED"];
+const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+const PRESET_KEYS: JdPresetKey[] = [
+  "ai_fullstack",
+  "backend_distributed",
+  "rag_llm",
+  "frontend_ts",
+];
+
+function getFileBadge(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".pdf")) return "PDF";
+  if (lower.endsWith(".docx")) return "DOCX";
+  if (lower.endsWith(".md")) return "MD";
+  return "TXT";
+}
 
 export default function HomePage() {
   const { locale, t, formatStage, formatBatchStatus } = useI18n();
-  const [jobTitle, setJobTitle] = useState<string>(MESSAGES.en.sampleJobTitle);
-  const [jdText, setJdText] = useState<string>(MESSAGES.en.sampleJd);
+  const { toast } = useToast();
 
-  useEffect(() => {
-    const other: Locale = locale === "en" ? "zh" : "en";
-    setJobTitle((prev) =>
-      prev === MESSAGES[other].sampleJobTitle ? MESSAGES[locale].sampleJobTitle : prev
-    );
-    setJdText((prev) => (prev === MESSAGES[other].sampleJd ? MESSAGES[locale].sampleJd : prev));
-  }, [locale]);
+  const [selectedPreset, setSelectedPreset] = useState<JdPresetKey>("ai_fullstack");
+  const [jobTitle, setJobTitle] = useState<string>(JD_PRESETS.en.ai_fullstack.title);
+  const [jdText, setJdText] = useState<string>(JD_PRESETS.en.ai_fullstack.jd);
+
+  const [inputMode, setInputMode] = useState<"files" | "paste">("files");
   const [files, setFiles] = useState<File[]>([]);
+  const [pasteFilename, setPasteFilename] = useState("candidate_resume.txt");
+  const [pasteContent, setPasteContent] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
+  const [runningDemo, setRunningDemo] = useState(false);
   const [seeding, setSeeding] = useState(false);
-  const [seedMessage, setSeedMessage] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
@@ -64,117 +88,158 @@ export default function HomePage() {
   const [sseConnection, setSseConnection] = useState<
     "connecting" | "live" | "reconnecting" | "done" | null
   >(null);
+
   const [recentBatches, setRecentBatches] = useState<BatchListItem[]>([]);
+  const [batchSearch, setBatchSearch] = useState("");
+  const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const refreshBatches = useCallback(async () => {
-    try {
-      const items = await listBatches();
-      setRecentBatches(items);
-    } catch {
-      // Backend might still be booting
+  // Synchronize untouched preset JD text when toggling EN <-> ZH
+  useEffect(() => {
+    const other: Locale = locale === "en" ? "zh" : "en";
+    const otherPreset = JD_PRESETS[other][selectedPreset];
+    const nextPreset = JD_PRESETS[locale][selectedPreset];
+    setJobTitle((prev) => (prev === otherPreset.title ? nextPreset.title : prev));
+    setJdText((prev) => (prev === otherPreset.jd ? nextPreset.jd : prev));
+  }, [locale, selectedPreset]);
+
+  const refreshDashboard = useCallback(async () => {
+    const [batchesRes, metricsRes] = await Promise.allSettled([
+      listBatches(),
+      getSystemMetrics(),
+    ]);
+    if (batchesRes.status === "fulfilled") {
+      setRecentBatches(batchesRes.value);
+    }
+    if (metricsRes.status === "fulfilled") {
+      setMetrics(metricsRes.value);
     }
   }, []);
 
   useEffect(() => {
-    refreshBatches();
+    refreshDashboard();
     return () => {
       eventSourceRef.current?.close();
     };
-  }, [refreshBatches]);
+  }, [refreshDashboard]);
 
-  const subscribeToSSE = (batchId: string, cachedFiles: number, totalFiles: number) => {
-    eventSourceRef.current?.close();
-    setBatchProgress({
-      completed: 0,
-      failed: 0,
-      total: totalFiles,
-      status: "RUNNING",
-      cachedFiles,
-    });
-    setLiveTasks({});
-    setSseConnection("connecting");
+  const subscribeToSSE = useCallback(
+    (batchId: string, cachedFiles: number, totalFiles: number) => {
+      eventSourceRef.current?.close();
+      setBatchProgress({
+        completed: 0,
+        failed: 0,
+        total: totalFiles,
+        status: "RUNNING",
+        cachedFiles,
+      });
+      setLiveTasks({});
+      setSseConnection("connecting");
 
-    const es = new EventSource(batchEventsUrl(batchId));
-    eventSourceRef.current = es;
+      const es = new EventSource(batchEventsUrl(batchId));
+      eventSourceRef.current = es;
 
-    const parseSSEPayload = (ev: Event): SSEProgressEvent | null => {
-      try {
-        return JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
-      } catch {
-        return null;
-      }
-    };
+      const parseSSEPayload = (ev: Event): SSEProgressEvent | null => {
+        try {
+          return JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
+        } catch {
+          return null;
+        }
+      };
 
-    es.onopen = () => {
-      setSseConnection("live");
-    };
+      es.onopen = () => {
+        setSseConnection("live");
+      };
 
-    es.addEventListener("snapshot", (ev) => {
-      const data = parseSSEPayload(ev);
-      if (!data) return;
-      setSseConnection("live");
-      setBatchProgress((prev) => ({
-        completed: data.completed,
-        failed: data.failed,
-        total: data.total,
-        status: data.status,
-        cachedFiles: prev?.cachedFiles ?? cachedFiles,
-      }));
-    });
-
-    es.addEventListener("progress", (ev) => {
-      const data = parseSSEPayload(ev);
-      if (!data) return;
-      setSseConnection("live");
-      setBatchProgress((prev) => ({
-        completed: data.completed,
-        failed: data.failed,
-        total: data.total,
-        status: data.batch_status || "RUNNING",
-        cachedFiles: prev?.cachedFiles ?? cachedFiles,
-      }));
-      if (data.task_id) {
-        setLiveTasks((prev) => ({
-          ...prev,
-          [data.task_id!]: {
-            task_id: data.task_id!,
-            filename: data.filename || data.task_id!,
-            stage: data.stage || data.status,
-            score: data.score ?? prev[data.task_id!]?.score ?? null,
-            cached: Boolean(data.cached || prev[data.task_id!]?.cached),
-            error: data.error,
-          },
-        }));
-      }
-    });
-
-    es.addEventListener("done", (ev) => {
-      const data = parseSSEPayload(ev);
-      if (data) {
+      es.addEventListener("snapshot", (ev) => {
+        const data = parseSSEPayload(ev);
+        if (!data) return;
+        setSseConnection("live");
         setBatchProgress((prev) => ({
           completed: data.completed,
           failed: data.failed,
           total: data.total,
-          status: data.batch_status || data.status || "COMPLETED",
+          status: data.status,
           cachedFiles: prev?.cachedFiles ?? cachedFiles,
         }));
-      }
-      setSseConnection("done");
-      es.close();
-      if (eventSourceRef.current === es) {
-        eventSourceRef.current = null;
-      }
-      refreshBatches();
-    });
+      });
 
-    es.onerror = () => {
-      // Do NOT call es.close() on transient errors; allow browser EventSource auto-reconnect.
-      setSseConnection("reconnecting");
-      refreshBatches();
-    };
+      es.addEventListener("progress", (ev) => {
+        const data = parseSSEPayload(ev);
+        if (!data) return;
+        setSseConnection("live");
+        setBatchProgress((prev) => ({
+          completed: data.completed,
+          failed: data.failed,
+          total: data.total,
+          status: data.batch_status || "RUNNING",
+          cachedFiles: prev?.cachedFiles ?? cachedFiles,
+        }));
+        if (data.task_id) {
+          setLiveTasks((prev) => ({
+            ...prev,
+            [data.task_id!]: {
+              task_id: data.task_id!,
+              filename: data.filename || data.task_id!,
+              stage: data.stage || data.status,
+              score: data.score ?? prev[data.task_id!]?.score ?? null,
+              cached: Boolean(data.cached || prev[data.task_id!]?.cached),
+              error: data.error,
+            },
+          }));
+        }
+      });
+
+      es.addEventListener("done", (ev) => {
+        const data = parseSSEPayload(ev);
+        if (data) {
+          setBatchProgress((prev) => ({
+            completed: data.completed,
+            failed: data.failed,
+            total: data.total,
+            status: data.batch_status || data.status || "COMPLETED",
+            cachedFiles: prev?.cachedFiles ?? cachedFiles,
+          }));
+        }
+        setSseConnection("done");
+        es.close();
+        if (eventSourceRef.current === es) {
+          eventSourceRef.current = null;
+        }
+        refreshDashboard();
+      });
+
+      es.onerror = () => {
+        setSseConnection("reconnecting");
+        refreshDashboard();
+      };
+    },
+    [refreshDashboard]
+  );
+
+  const handleSelectPreset = (key: JdPresetKey) => {
+    setSelectedPreset(key);
+    setJobTitle(JD_PRESETS[locale][key].title);
+    setJdText(JD_PRESETS[locale][key].jd);
+  };
+
+  const handleRunDemo = async () => {
+    setError(null);
+    setRunningDemo(true);
+    try {
+      const created = await createDemoBatch(locale);
+      setActiveBatchId(created.batch_id);
+      subscribeToSSE(created.batch_id, created.cached_files, created.total_files);
+      refreshDashboard();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to start demo batch.";
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setRunningDemo(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -184,20 +249,38 @@ export default function HomePage() {
       setError(t.submitMissingFields);
       return;
     }
-    if (files.length === 0) {
+
+    let uploadFiles: File[] = files;
+    if (inputMode === "paste") {
+      const cleanText = pasteContent.trim();
+      if (!cleanText) {
+        setError(t.submitMissingPasteText);
+        return;
+      }
+      const rawName = (pasteFilename || "candidate_resume.txt").trim();
+      const safeName =
+        rawName.endsWith(".txt") || rawName.endsWith(".md") ? rawName : `${rawName}.txt`;
+      uploadFiles = [new File([cleanText], safeName, { type: "text/plain" })];
+    } else if (uploadFiles.length === 0) {
       setError(t.submitMissingFiles);
       return;
     }
 
     setSubmitting(true);
     try {
-      const created = await createBatch(jobTitle, jdText, files);
+      const created = await createBatch(jobTitle, jdText, uploadFiles);
       setActiveBatchId(created.batch_id);
       subscribeToSSE(created.batch_id, created.cached_files, created.total_files);
-      setFiles([]);
-      refreshBatches();
+      if (inputMode === "files") {
+        setFiles([]);
+      } else {
+        setPasteContent("");
+      }
+      refreshDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.submitDefaultError);
+      const msg = err instanceof Error ? err.message : "Failed to create screening batch.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -205,26 +288,53 @@ export default function HomePage() {
 
   const handleSeedBenchmarks = async () => {
     setSeeding(true);
-    setSeedMessage(null);
     try {
       const res = await seedDemoBenchmarks();
-      setSeedMessage(t.seedSuccessMsg(res.imported_count));
+      toast.success(t.seedSuccessMsg(res.imported_count, res.skipped_duplicates ?? 0));
+      refreshDashboard();
     } catch (err) {
-      setSeedMessage(err instanceof Error ? err.message : t.seedFailedDefault);
+      toast.error(err instanceof Error ? err.message : "Failed to seed benchmarks.");
     } finally {
       setSeeding(false);
     }
   };
 
+  const handleDeleteBatch = async (batchId: string) => {
+    if (!window.confirm(t.confirmDeleteBatch)) return;
+    setDeletingId(batchId);
+    try {
+      await deleteBatch(batchId);
+      if (activeBatchId === batchId) {
+        eventSourceRef.current?.close();
+        setActiveBatchId(null);
+        setBatchProgress(null);
+      }
+      toast.success(t.batchDeletedMsg);
+      refreshDashboard();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete batch.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    const dropped = Array.from(e.dataTransfer.files).filter((f) =>
-      f.name.toLowerCase().endsWith(".pdf")
-    );
+    const dropped = Array.from(e.dataTransfer.files).filter((f) => {
+      const lower = f.name.toLowerCase();
+      return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
+    });
     if (dropped.length > 0) {
+      setInputMode("files");
       setFiles((prev) => [...prev, ...dropped]);
     }
   };
+
+  const filteredBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    if (!q) return recentBatches;
+    return recentBatches.filter((b) => b.job_title.toLowerCase().includes(q));
+  }, [recentBatches, batchSearch]);
 
   const pct =
     batchProgress && batchProgress.total > 0
@@ -232,127 +342,292 @@ export default function HomePage() {
       : 0;
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">{t.consoleTitle}</h1>
-          <p className="mt-1 text-sm text-slate-400">{t.consoleSubtitle}</p>
+          <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 sm:text-2xl">
+            {t.heroTitle}
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm text-zinc-500 dark:text-zinc-400">
+            {t.heroSubtitle}
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={handleSeedBenchmarks}
-          disabled={seeding}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white disabled:opacity-50"
-        >
-          {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5 text-indigo-400" />}
-          {t.seedBenchmarksBtn}
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleSeedBenchmarks}
+            disabled={seeding}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            {seeding ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Database className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
+            )}
+            <span>{t.seedBenchmarksBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRunDemo}
+            disabled={runningDemo}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+          >
+            {runningDemo ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current" />
+            )}
+            <span>{runningDemo ? t.tryDemoRunning : t.tryDemoBtn}</span>
+          </button>
+        </div>
       </div>
 
-      {seedMessage && (
-        <div className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
-          {seedMessage}
+      {/* Telemetry Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            {t.statResumes}
+          </div>
+          <div className="tabular-nums mt-1 text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            {metrics ? metrics.counts.tasks.toLocaleString() : "—"}
+          </div>
         </div>
-      )}
+        <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            {t.statBatches}
+          </div>
+          <div className="tabular-nums mt-1 text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            {metrics ? metrics.counts.batches.toLocaleString() : "—"}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            {t.statBenchmarks}
+          </div>
+          <div className="tabular-nums mt-1 text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            {metrics ? metrics.counts.benchmarks.toLocaleString() : "—"}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            <span>{t.statMemory}</span>
+            {metrics && (
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] ${
+                  metrics.queue.worker_alive
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-amber-600 dark:text-amber-400"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    metrics.queue.worker_alive ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                />
+                {metrics.queue.worker_alive ? t.workerOnline : t.workerOffline}
+              </span>
+            )}
+          </div>
+          <div className="tabular-nums mt-1 text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            {metrics ? metrics.counts.memory_rules.toLocaleString() : "—"}
+          </div>
+        </div>
+      </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
           {error}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
-        {/* Left: JD Input */}
-        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">{t.sectionRoleJd}</h2>
-            <button
-              type="button"
-              onClick={() => {
-                setJobTitle(t.sampleJobTitle);
-                setJdText(t.sampleJd);
-              }}
-              className="text-xs text-indigo-400 hover:text-indigo-300"
-            >
-              {t.resetSampleJd}
-            </button>
+      {/* Main Screening Composer */}
+      <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-12">
+        {/* Left: Role & JD */}
+        <div className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {t.sectionRoleJd}
+            </h2>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[11px] text-zinc-400">{t.templatesLabel}:</span>
+              {PRESET_KEYS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPreset(key)}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                    selectedPreset === key
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                      : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {JD_PRESETS[locale][key].label}
+                </button>
+              ))}
+            </div>
           </div>
+
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
               {t.labelJobTitle}
             </label>
             <input
               type="text"
               value={jobTitle}
               onChange={(e) => setJobTitle(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-indigo-500"
               placeholder={t.placeholderJobTitle}
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-400"
             />
           </div>
+
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
               {t.labelJdAndRedFlags}
             </label>
             <textarea
               rows={9}
               value={jdText}
               onChange={(e) => setJdText(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs leading-relaxed text-slate-200 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2.5 text-xs leading-relaxed text-zinc-800 outline-none transition focus:border-zinc-900 focus:bg-white dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:focus:border-zinc-400"
             />
           </div>
         </div>
 
-        {/* Right: Multi-PDF Uploader */}
-        <div className="flex flex-col justify-between space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
+        {/* Right: Candidate Input (Files or Paste Text) */}
+        <div className="flex flex-col justify-between space-y-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-6">
           <div className="space-y-4">
-            <h2 className="text-sm font-semibold text-white">{t.sectionBatchPdfs}</h2>
-            <div
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700 bg-slate-950/60 px-6 py-10 text-center transition hover:border-indigo-500 hover:bg-slate-950"
-            >
-              <UploadCloud className="mb-3 h-10 w-10 text-indigo-400" />
-              <p className="text-sm font-medium text-slate-200">{t.dropzonePrimary}</p>
-              <p className="mt-1 text-xs text-slate-400">{t.dropzoneSecondary}</p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  const picked = Array.from(e.target.files || []);
-                  if (picked.length > 0) setFiles((prev) => [...prev, ...picked]);
-                  e.target.value = "";
-                }}
-              />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t.sectionCandidateInput}
+              </h2>
+              <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-950">
+                <button
+                  type="button"
+                  onClick={() => setInputMode("files")}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    inputMode === "files"
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  {t.tabUploadFiles}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode("paste")}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    inputMode === "paste"
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
+                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  {t.tabPasteText}
+                </button>
+              </div>
             </div>
 
-            {files.length > 0 && (
-              <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-3">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>{t.filesStaged(files.length)}</span>
-                  <button
-                    type="button"
-                    onClick={() => setFiles([])}
-                    className="text-rose-400 hover:text-rose-300"
-                  >
-                    {t.clearBtn}
-                  </button>
+            {inputMode === "files" ? (
+              <>
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50/70 px-6 py-9 text-center transition hover:border-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950/60 dark:hover:border-zinc-500"
+                >
+                  <UploadCloud className="mb-2.5 h-8 w-8 text-zinc-400 dark:text-zinc-500" />
+                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                    {t.dropzonePrimary}
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {t.dropzoneSecondary}
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.txt,.md"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = Array.from(e.target.files || []);
+                      if (picked.length > 0) setFiles((prev) => [...prev, ...picked]);
+                      e.target.value = "";
+                    }}
+                  />
                 </div>
-                {files.map((f, idx) => (
-                  <div
-                    key={`${f.name}-${idx}`}
-                    className="flex items-center justify-between rounded bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <FileText className="h-3.5 w-3.5 text-indigo-400" />
-                      {f.name}
-                    </span>
-                    <span className="text-slate-500">{(f.size / 1024).toFixed(1)} KB</span>
+
+                {files.length > 0 && (
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950">
+                    <div className="flex items-center justify-between px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <span>{t.filesStaged(files.length)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFiles([])}
+                        className="font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                      >
+                        {t.clearBtn}
+                      </button>
+                    </div>
+                    {files.map((f, idx) => (
+                      <div
+                        key={`${f.name}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-800 dark:bg-zinc-900"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">
+                            {f.name}
+                          </span>
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                            {getFileBadge(f.name)}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="tabular-nums text-[11px] text-zinc-400">
+                            {(f.size / 1024).toFixed(1)} KB
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label="Remove file"
+                            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    {t.pasteNameLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={pasteFilename}
+                    onChange={(e) => setPasteFilename(e.target.value)}
+                    placeholder={t.pasteNamePlaceholder}
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-1.5 font-mono text-xs text-zinc-900 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-zinc-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    {t.pasteTextLabel}
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={pasteContent}
+                    onChange={(e) => setPasteContent(e.target.value)}
+                    placeholder={t.pasteTextPlaceholder}
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-800 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:focus:border-zinc-400"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -360,44 +635,44 @@ export default function HomePage() {
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow transition hover:bg-indigo-500 disabled:opacity-50"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
             {submitting ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t.submittingBtn}
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{t.submittingBtn}</span>
               </>
             ) : (
               <>
-                <Sparkles className="h-4 w-4" />
-                {t.startBatchBtn}
+                <ArrowRight className="h-3.5 w-3.5" />
+                <span>{t.startBatchBtn}</span>
               </>
             )}
           </button>
         </div>
       </form>
 
-      {/* Live SSE Progress Section */}
+      {/* Live SSE Pipeline Section */}
       {activeBatchId && batchProgress && (
-        <section className="space-y-4 rounded-xl border border-indigo-500/30 bg-slate-900/90 p-5">
+        <section className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <Activity className="h-5 w-5 text-indigo-400" />
+              <Activity className="h-4 w-4 text-teal-600 dark:text-teal-400" />
               <div>
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                   <span>{t.liveStreamTitle(formatBatchStatus(batchProgress.status))}</span>
                   {sseConnection === "reconnecting" && (
-                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                       {t.sseReconnecting}
                     </span>
                   )}
                   {sseConnection === "live" && (
-                    <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                       {t.sseLive}
                     </span>
                   )}
-                </h3>
-                <p className="text-xs text-slate-400">
+                </div>
+                <p className="tabular-nums text-xs text-zinc-500 dark:text-zinc-400">
                   {t.liveStats(
                     batchProgress.completed,
                     batchProgress.total,
@@ -409,63 +684,67 @@ export default function HomePage() {
             </div>
             <Link
               href={`/batches/${activeBatchId}`}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
-              {t.openLeaderboardBtn}
+              <span>{t.openLeaderboardBtn}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
             <div
-              className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+              className="h-full rounded-full bg-teal-600 transition-all duration-300 dark:bg-teal-400"
               style={{ width: `${pct}%` }}
             />
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {Object.values(liveTasks).map((tItem) => {
-              const stageIdx = STAGE_ORDER.indexOf(tItem.stage);
+            {Object.values(liveTasks).map((item) => {
+              const stageIdx = STAGE_ORDER.indexOf(item.stage);
               return (
                 <div
-                  key={tItem.task_id}
-                  className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
+                  key={item.task_id}
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium text-slate-100">{tItem.filename}</span>
-                    {tItem.stage === "SUCCEEDED" ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+                    <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">
+                      {item.filename}
+                    </span>
+                    {item.stage === "SUCCEEDED" ? (
+                      <span className="tabular-nums inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                         <CheckCircle2 className="h-3 w-3" />
-                        {tItem.score?.toFixed(1)}
+                        {item.score?.toFixed(1)}
                       </span>
-                    ) : tItem.stage === "FAILED" ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-rose-300">
+                    ) : item.stage === "FAILED" ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-2 py-0.5 font-medium text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                         <XCircle className="h-3 w-3" />
                         {formatStage("FAILED")}
                       </span>
                     ) : (
-                      <span className="rounded bg-indigo-500/15 px-2 py-0.5 text-indigo-300">
-                        {formatStage(tItem.stage)}
+                      <span className="rounded bg-zinc-200/80 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                        {formatStage(item.stage)}
                       </span>
                     )}
                   </div>
-                  <div className="mt-2 flex items-center gap-1">
+                  <div className="mt-2.5 flex items-center gap-1">
                     {STAGE_ORDER.map((s, idx) => (
                       <div
                         key={s}
-                        className={`h-1.5 flex-1 rounded-full ${
-                          tItem.stage === "FAILED"
-                            ? "bg-rose-500/50"
+                        className={`h-1 flex-1 rounded-full ${
+                          item.stage === "FAILED"
+                            ? "bg-rose-500/60"
                             : idx <= stageIdx
-                              ? "bg-indigo-500"
-                              : "bg-slate-800"
+                              ? "bg-teal-600 dark:bg-teal-400"
+                              : "bg-zinc-200 dark:bg-zinc-800"
                         }`}
                         title={formatStage(s)}
                       />
                     ))}
                   </div>
-                  {tItem.cached && (
-                    <div className="mt-1.5 text-[10px] text-amber-300">{t.l1CacheHitBadge}</div>
+                  {item.cached && (
+                    <div className="mt-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                      {t.l1CacheHitBadge}
+                    </div>
                   )}
                 </div>
               );
@@ -474,65 +753,121 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Recent Screening Batches */}
+      {/* Screening History Table */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-slate-200">{t.recentBatchesTitle}</h2>
-        {recentBatches.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
-            {t.emptyBatchesBefore}
-            <code className="text-slate-300">eval/dataset/resumes/</code>
-            {t.emptyBatchesAfter}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t.recentBatchesTitle}
+          </h2>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-400" />
+            <input
+              type="text"
+              value={batchSearch}
+              onChange={(e) => setBatchSearch(e.target.value)}
+              placeholder={t.searchBatchesPlaceholder}
+              className="h-8 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-3 text-xs text-zinc-800 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:focus:border-zinc-400"
+            />
+          </div>
+        </div>
+
+        {filteredBatches.length === 0 ? (
+          <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+            {t.emptyBatches}
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+          <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 bg-slate-950/70 text-slate-400">
+              <thead className="border-b border-zinc-200 bg-zinc-50/80 text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
                 <tr>
-                  <th className="px-4 py-3 font-medium">{t.colJobTitle}</th>
-                  <th className="px-4 py-3 font-medium">{t.colStatus}</th>
-                  <th className="px-4 py-3 font-medium">{t.colProgress}</th>
-                  <th className="px-4 py-3 font-medium">{t.colTokensCost}</th>
-                  <th className="px-4 py-3 text-right font-medium">{t.colAction}</th>
+                  <th className="px-4 py-2.5">{t.colJobTitle}</th>
+                  <th className="px-4 py-2.5">{t.colStatus}</th>
+                  <th className="px-4 py-2.5">{t.colProgress}</th>
+                  <th className="px-4 py-2.5">{t.colTokensCost}</th>
+                  <th className="px-4 py-2.5 text-right">{t.colAction}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/80">
-                {recentBatches.map((b) => (
-                  <tr key={b.id} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-3 font-medium text-white">{b.job_title}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          b.status === "COMPLETED"
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : b.status === "PARTIAL_FAILED"
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-indigo-500/15 text-indigo-300"
-                        }`}
-                      >
-                        {formatBatchStatus(b.status)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-300">
-                      {b.completed_files}/{b.total_files}
-                      {b.failed_files > 0 && (
-                        <span className="ml-1.5 text-rose-400">
-                          {t.failedCount(b.failed_files)}
+              <tbody className="divide-y divide-zinc-200/80 dark:divide-zinc-800">
+                {filteredBatches.map((b) => {
+                  const doneRatio =
+                    b.total_files > 0
+                      ? Math.round(((b.completed_files + b.failed_files) / b.total_files) * 100)
+                      : 0;
+                  return (
+                    <tr
+                      key={b.id}
+                      className="transition hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40"
+                    >
+                      <td className="px-4 py-3">
+                        <Link
+                          href={`/batches/${b.id}`}
+                          className="font-medium text-zinc-900 hover:underline dark:text-zinc-100"
+                        >
+                          {b.job_title}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            b.status === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : b.status === "PARTIAL_FAILED"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                          }`}
+                        >
+                          {formatBatchStatus(b.status)}
                         </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-400">
-                      {b.total_tokens.toLocaleString()} {t.tokUnit} · ${b.estimated_cost.toFixed(4)}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <Link
-                        href={`/batches/${b.id}`}
-                        className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300"
-                      >
-                        {t.viewRankingBtn} <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="tabular-nums px-4 py-3 text-zinc-700 dark:text-zinc-300">
+                        <div className="flex items-center gap-2.5">
+                          <span>
+                            {b.completed_files}/{b.total_files}
+                          </span>
+                          <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800 sm:block">
+                            <div
+                              className="h-full rounded-full bg-zinc-800 dark:bg-zinc-300"
+                              style={{ width: `${doneRatio}%` }}
+                            />
+                          </div>
+                          {b.failed_files > 0 && (
+                            <span className="text-[11px] text-rose-600 dark:text-rose-400">
+                              {t.failedCount(b.failed_files)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="tabular-nums px-4 py-3 text-zinc-500 dark:text-zinc-400">
+                        {b.total_tokens.toLocaleString()} · ${b.estimated_cost.toFixed(4)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-3">
+                          <Link
+                            href={`/batches/${b.id}`}
+                            className="inline-flex items-center gap-1 font-medium text-teal-700 hover:text-teal-800 dark:text-teal-400 dark:hover:text-teal-300"
+                          >
+                            <span>{t.viewRankingBtn}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBatch(b.id)}
+                            disabled={deletingId === b.id}
+                            aria-label={t.deleteBtn}
+                            title={t.deleteBtn}
+                            className="rounded p-1 text-zinc-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                          >
+                            {deletingId === b.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

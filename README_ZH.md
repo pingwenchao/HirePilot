@@ -90,20 +90,20 @@ flowchart LR
 
 ---
 
-## 实时 UI 界面展示（支持 EN / 中文 一键切换）
+## 实时 UI 界面展示（支持 EN / 中文 与 浅色/深色主题切换）
 
-### 1. 批量上传与 SSE 实时执行进度控制台（`/`）
-支持多 PDF 批量拖入、SHA-256 L1 解析缓存命中检测、一键导入示例 RAG 基准库，以及基于 Redis Pub/Sub → SSE 的节点级实时状态流（`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`）。
+### 1. 批量上传、一键体验与 SSE 实时执行进度控制台（`/`）
+支持 `.pdf` / `.docx` / `.txt` / `.md` 批量上传与纯文本粘贴、4 套岗位 JD 模板、SHA-256 L1 缓存命中检测、**一键体验 4 份示例评估**，以及基于 Redis Pub/Sub → SSE 的节点级实时状态流（`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`）。
 
 ![HirePilot Batch Upload & Live SSE Console](docs/screenshots/01_sse_batch_console.png)
 
-### 2. 候选人排行榜与多维度能力雷达图对比（`/batches/[id]`）
-展示综合得分排名、分层路由标识（`light_plus_frontier` vs `light_only`）、反灌水红牌告警、L1 缓存命中率指标与 Recharts 多候选人并排雷达对比图。
+### 2. 候选人排行榜、Planner 评分准则与能力雷达图（`/batches/[id]`）
+展示 `S`/`A`/`B`/`C` 梯队徽章与推荐结论、可折叠 Planner 权重与红线准则、搜索/筛选/排序工具栏、防公式注入 CSV 导出、分层路由占比与 Recharts 多候选人雷达对比图。
 
 ![HirePilot Leaderboard & Recharts Radar Comparison](docs/screenshots/02_leaderboard_radar.png)
 
-### 3. 深度证据链、GitHub MCP 核验与人工校准抽屉
-左右分栏对比简历原文、逐字核验的证据链引用（`Verbatim Verified` vs `Unverified / Degraded`）、SSRF 防护 GitHub MCP 报告、定制化深挖面试题，并将人工纠偏记录持久化至 1024 维 `pgvector` 记忆库。
+### 3. 证据链原文高亮、GitHub MCP、面试追问 Copilot 与知识库中心（`/knowledge`）
+左右分栏对比简历全文/分节结构，支持点击证据引用自动定位高亮原文、可读化 GitHub MCP 核验报告、交互式 AI 面试追问 Copilot、Markdown 简报复制/下载，并在 `/knowledge` 页面集中管理 RAG 基准切片与校准记忆。
 
 ![HirePilot Deep-Dive Evidence & Calibration Memory Drawer](docs/screenshots/03_evidence_drawer.png)
 
@@ -135,7 +135,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 82 项 PyTest 测试（71 项单元与安全测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（81 项单元/安全/新特性测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -172,14 +172,14 @@ HirePilot/
 ├── backend/
 │   ├── alembic/                  # 异步 Alembic 数据库迁移（4 张核心表 + HNSW/GIN/B-Tree 索引与加固字段）
 │   ├── app/
-│   │   ├── api/                  # batches、tasks (+ feedback)、benchmarks 接口与 SSE 流
+│   │   ├── api/                  # batches (+ demo/delete)、tasks (+ copilot/feedback)、benchmarks、memory 接口与 SSE
 │   │   ├── agent/                # LangGraph 四节点状态机与 pgvector 校准记忆
 │   │   ├── mcp_tools/            # FastMCP GitHub 核验器与 IP 绑定级 SSRF 防护
 │   │   ├── queue/                # Redis Streams、消费组、XAUTOCLAIM、DLQ 与 L1 解析缓存
-│   │   ├── rag/                  # 中英分节 PDF 解析、bge-m3 向量化、RRF 混合检索与重排
+│   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由 + 滑动窗口单探针熔断器
 │   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 82 项 PyTest 单元、安全、回归与真容器集成测试
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 三视图控制台（内置 EN/中文 i18n）
+│   └── tests/                    # 92 项 PyTest 单元、安全、回归、v2 新特性与真容器集成测试
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/knowledge）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

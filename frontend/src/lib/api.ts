@@ -105,9 +105,103 @@ export interface SSEProgressEvent {
   error?: string;
 }
 
+export interface BenchmarkItem {
+  id: string;
+  role_category: string;
+  section_type: string;
+  tier_label: "S" | "A" | "B" | "C" | string;
+  content: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface BenchmarkCreateItem {
+  role_category: string;
+  section_type: string;
+  tier_label: "S" | "A" | "B" | "C";
+  content: string;
+}
+
+export interface MemoryRuleItem {
+  id: string;
+  resume_task_id: string | null;
+  role_category: string;
+  original_score: number;
+  adjusted_score: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface CopilotQuestion {
+  question: string;
+  rationale: string;
+  strong_signal: string;
+  red_flag: string;
+}
+
+export interface CopilotResponse {
+  task_id: string;
+  focus: string;
+  questions: CopilotQuestion[];
+  model_used: string;
+  degraded: boolean;
+}
+
+export interface SystemHealthResponse {
+  status: "ok" | "degraded" | string;
+  services: {
+    postgres: { status: string; extensions?: string[] };
+    redis: { status: string };
+  };
+}
+
+export interface SystemMetricsResponse {
+  runtime: {
+    llm_mock_mode: boolean;
+    worker_concurrency: number;
+    tier1_model: string;
+    tier2_model: string;
+    fallback_model: string;
+    embedding_model: string;
+    rerank_enabled: boolean;
+  };
+  counts: {
+    batches: number;
+    tasks: number;
+    succeeded_tasks: number;
+    failed_tasks: number;
+    benchmarks: number;
+    memory_rules: number;
+    total_tokens: number;
+    estimated_cost: number;
+  };
+  tier_distribution: {
+    light_only: number;
+    light_plus_frontier: number;
+    fallback: number;
+    other: number;
+  };
+  queue: {
+    stream_length: number;
+    dlq_length: number;
+    worker_alive: boolean;
+    worker_heartbeat_age_sec: number | null;
+  };
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `${fallback} (${res.status})`;
+    const parsed = JSON.parse(text) as { detail?: string };
+    return parsed?.detail || text;
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
+}
+
 export async function listBatches(): Promise<BatchListItem[]> {
   const res = await fetch(`${API_BASE}/api/v1/batches`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to list batches (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to list batches"));
   const data = await res.json();
   return data.items || [];
 }
@@ -127,30 +221,40 @@ export async function createBatch(
     method: "POST",
     body: form,
   });
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(err || `Upload failed (${res.status})`);
-  }
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Upload failed"));
+  return res.json();
+}
+
+export async function createDemoBatch(lang: "en" | "zh"): Promise<BatchCreateResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/batches/demo?lang=${lang}`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to start demo batch"));
   return res.json();
 }
 
 export async function getBatch(batchId: string): Promise<BatchDetail> {
   const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to fetch batch (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch batch"));
   return res.json();
+}
+
+export async function deleteBatch(batchId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete batch"));
 }
 
 export async function retryFailedBatch(batchId: string): Promise<{ requeued_count: number }> {
   const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/retry-failed`, {
     method: "POST",
   });
-  if (!res.ok) throw new Error(`Retry failed (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Retry failed"));
   return res.json();
 }
 
 export async function getTaskDetail(taskId: string): Promise<TaskDetail> {
   const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to fetch task (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch task"));
   return res.json();
 }
 
@@ -164,51 +268,106 @@ export async function submitTaskFeedback(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ adjusted_score: adjustedScore, reason }),
   });
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(err || `Feedback submission failed (${res.status})`);
-  }
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Feedback submission failed"));
   return res.json();
 }
 
 export async function getTaskFeedback(taskId: string): Promise<TaskFeedbackItem[]> {
   const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/feedback`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to fetch calibration feedback (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch feedback"));
   const data = await res.json();
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-export async function seedDemoBenchmarks(): Promise<{ imported_count: number }> {
+export async function askTaskCopilot(
+  taskId: string,
+  focus: string,
+  locale: "en" | "zh"
+): Promise<CopilotResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/copilot`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ focus, locale }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Copilot request failed"));
+  return res.json();
+}
+
+export async function listBenchmarks(roleCategory?: string): Promise<BenchmarkItem[]> {
+  const q = roleCategory ? `?role_category=${encodeURIComponent(roleCategory)}&limit=100` : "?limit=100";
+  const res = await fetch(`${API_BASE}/api/v1/benchmarks${q}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load benchmarks"));
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function importBenchmarks(
+  items: BenchmarkCreateItem[]
+): Promise<{ imported_count: number; skipped_duplicates: number }> {
   const res = await fetch(`${API_BASE}/api/v1/benchmarks/import`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      items: [
-        {
-          role_category: "agent",
-          section_type: "project",
-          tier_label: "S",
-          content:
-            "Built LangGraph multi-agent state machine with PostgreSQL pgvector HNSW + BM25 RRF hybrid search, Redis Streams XAUTOCLAIM zero task loss, and SSRF-hardened MCP tool verification.",
-        },
-        {
-          role_category: "agent",
-          section_type: "experience",
-          tier_label: "A",
-          content:
-            "Optimized RAGFlow semantic chunking across 50+ tabular documents, improving Top-5 retrieval accuracy from 68% to 84% and reducing token spend by 25%.",
-        },
-        {
-          role_category: "agent",
-          section_type: "project",
-          tier_label: "C",
-          content:
-            "Built a basic Library CRUD and Todo App website following a tutorial without concurrency testing or benchmarks.",
-        },
-      ],
-    }),
+    body: JSON.stringify({ items }),
   });
-  if (!res.ok) throw new Error(`Seed benchmarks failed (${res.status})`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Import benchmarks failed"));
+  return res.json();
+}
+
+export async function deleteBenchmark(chunkId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/benchmarks/${chunkId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete benchmark"));
+}
+
+export async function seedDemoBenchmarks(): Promise<{
+  imported_count: number;
+  skipped_duplicates?: number;
+}> {
+  return importBenchmarks([
+    {
+      role_category: "agent",
+      section_type: "project",
+      tier_label: "S",
+      content:
+        "Built LangGraph multi-agent state machine with PostgreSQL pgvector HNSW + BM25 RRF hybrid search, Redis Streams XAUTOCLAIM zero task loss, and IP-pinned SSRF-hardened MCP tool verification.",
+    },
+    {
+      role_category: "agent",
+      section_type: "experience",
+      tier_label: "A",
+      content:
+        "Optimized RAGFlow semantic chunking across 50+ tabular documents, improving Top-5 retrieval accuracy from 68% to 84% and reducing token spend by 25%.",
+    },
+    {
+      role_category: "agent",
+      section_type: "project",
+      tier_label: "C",
+      content:
+        "Built a basic Library CRUD and Todo App website following a tutorial without concurrency testing or benchmarks.",
+    },
+  ]);
+}
+
+export async function listMemoryRules(roleCategory?: string): Promise<MemoryRuleItem[]> {
+  const q = roleCategory ? `?role_category=${encodeURIComponent(roleCategory)}&limit=100` : "?limit=100";
+  const res = await fetch(`${API_BASE}/api/v1/memory${q}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load calibration memory"));
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function deleteMemoryRule(memoryId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/memory/${memoryId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete memory rule"));
+}
+
+export async function getSystemHealth(): Promise<SystemHealthResponse> {
+  const res = await fetch(`${API_BASE}/health`, { cache: "no-store" });
+  return res.json();
+}
+
+export async function getSystemMetrics(): Promise<SystemMetricsResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/system/metrics`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch system metrics"));
   return res.json();
 }
 

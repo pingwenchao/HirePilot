@@ -1,9 +1,12 @@
 import asyncio
+import io
 import json
 import logging
+import shutil
+import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import (
@@ -14,6 +17,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
     status,
 )
@@ -50,8 +54,145 @@ logger = logging.getLogger("hirepilot.api.batches")
 
 router = APIRouter(prefix="/api/v1/batches", tags=["batches"])
 
-ALLOWED_UPLOAD_EXTENSIONS = frozenset({".pdf", ".txt", ".md"})
+ALLOWED_UPLOAD_EXTENSIONS = frozenset({".pdf", ".docx", ".txt", ".md"})
 TERMINAL_BATCH_STATUSES = frozenset({"COMPLETED", "PARTIAL_FAILED"})
+
+DEMO_PRESETS: dict[str, dict[str, Any]] = {
+    "en": {
+        "job_title": "AI Full-Stack & Distributed Backend Engineer",
+        "jd_text": (
+            "Requirements:\n"
+            "- Strong Python (FastAPI) or Java (Spring Boot) and SQL (PostgreSQL / MySQL) depth.\n"
+            "- Production experience with LangGraph Agents, Hybrid RAG (BM25 + pgvector), MCP, and eval harnesses.\n"
+            "- Distributed systems: Redis Streams/Lua, Kafka, concurrency control, idempotency, Docker & automated testing.\n"
+            "- Quantifiable impact (latency, throughput, recall, cost reduction) strongly preferred.\n"
+            "Red Flags:\n"
+            "- Pure CRUD / tutorial clones without concurrency, benchmarks, or production depth."
+        ),
+        "resumes": [
+            (
+                "01_chen_lin_S_ai_fullstack.txt",
+                (
+                    "Chen Lin\nEmail: chen.lin@example.com\nGitHub: https://github.com/octocat\n\n"
+                    "Experience\n"
+                    "CloudScale AI (2025.06 - 2026.02) — Backend & AI Infrastructure Intern\n"
+                    "- Architected LangGraph 4-node agent workflow with BM25 + pgvector HNSW RRF hybrid search and cross-encoder reranking.\n"
+                    "- Cut unsupported hallucination rate from 30% to 0% across a 50-resume regression harness and reduced batch latency by 52.9% via SHA-256 caching and tiered routing.\n"
+                    "- Built Redis Streams async worker with XAUTOCLAIM task leases, DLQ isolation, and FastAPI SSE progress streaming.\n\n"
+                    "Projects\n"
+                    "LedgerFlow High-Concurrency Billing Engine\n"
+                    "- Built double-entry ledger with Java 17, Spring Boot 3, Redis Lua pre-deduction, Kafka sync ack batching, and 84 Testcontainers tests.\n"
+                    "- Achieved 8,023 TPS and 38.14ms P99 micro-charge latency under k6 200-VU load with 0 double-charges.\n\n"
+                    "Skills\nPython, Java, FastAPI, Spring Boot, Next.js, TypeScript, LangGraph, PostgreSQL, pgvector, Redis, Kafka, Docker, PyTest, k6"
+                ),
+            ),
+            (
+                "02_wang_rui_A_rag_backend.txt",
+                (
+                    "Wang Rui\nEmail: wang.rui@example.com\n\n"
+                    "Experience\n"
+                    "DataBridge Tech (2025.07 - 2025.12) — Backend & RAG Intern\n"
+                    "- Built FastAPI document ingestion pipeline and RAGFlow semantic chunking over 120+ multi-column PDFs, lifting Top-5 retrieval accuracy from 68% to 84%.\n"
+                    "- Implemented PostgreSQL + Redis caching layer cutting P95 query latency by 41% and reducing token spend by 25%.\n\n"
+                    "Projects\n"
+                    "Enterprise Knowledge Assistant\n"
+                    "- Implemented MCP read-only schema server, async PyTest integration tests, and Docker Compose deployment.\n\n"
+                    "Skills\nPython, FastAPI, PostgreSQL, pgvector, Redis, RAGFlow, Dify, MCP, Docker, PyTest, SQL"
+                ),
+            ),
+            (
+                "03_zhao_ming_B_mid_backend.txt",
+                (
+                    "Zhao Ming\nEmail: zhao.ming@example.com\n\n"
+                    "Experience\n"
+                    "Campus Studio (2025.03 - 2025.08) — Junior Software Developer\n"
+                    "- Maintained REST APIs in Python and PostgreSQL for internal course scheduling portal serving 400 students.\n"
+                    "- Built frontend tables with React and Tailwind CSS and containerized local dev stack with Docker.\n\n"
+                    "Skills\nPython, JavaScript, React, PostgreSQL, Docker, Git"
+                ),
+            ),
+            (
+                "04_li_wei_C_inflated_crud.txt",
+                (
+                    "Li Wei\nEmail: li.wei@example.com\n\n"
+                    "Summary\n"
+                    "10x world-class revolutionary full-stack architect mastering all languages at billion-scale.\n\n"
+                    "Projects\n"
+                    "- Built a Library CRUD and Todo App following an online tutorial.\n"
+                    "- Created a ChatGPT Wrapper mall CRUD website with basic login forms.\n\n"
+                    "Skills\nHTML, CSS, MySQL"
+                ),
+            ),
+        ],
+    },
+    "zh": {
+        "job_title": "AI 全栈与高并发后端研发工程师",
+        "jd_text": (
+            "岗位要求：\n"
+            "- 扎实的 Python (FastAPI) 或 Java (Spring Boot) 及 PostgreSQL / MySQL 工程能力。\n"
+            "- 具备 LangGraph 多 Agent 编排、混合检索 RAG（BM25 + pgvector HNSW）、MCP 与评测闭环实战经验。\n"
+            "- 熟悉分布式核心组件（Redis Streams/Lua、Kafka、并发控制、幂等性、Docker 与自动化测试）。\n"
+            "- 具备可量化的性能优化与工程指标收益（延迟、吞吐、召回率、成本下降）优先。\n"
+            "扣分红线：\n"
+            "- 无并发、评测或架构深度的纯 CRUD / 图书管理系统 / 教程套壳项目。"
+        ),
+        "resumes": [
+            (
+                "01_林晨_S级_AI全栈与高并发.txt",
+                (
+                    "林晨\n邮箱：chen.lin@example.com\nGitHub: https://github.com/octocat\n\n"
+                    "实习经历\n"
+                    "云翼智能（2025.06 - 2026.02）— AI 全栈与基础设施实习生\n"
+                    "- 基于 LangGraph 编排四节点评估状态机，落地 BM25 + pgvector HNSW 混合检索（RRF 融合 + 交叉编码重排）。\n"
+                    "- 在 50 份简历回归评测中将无依据幻觉率从 30% 降至 0%，通过 SHA-256 缓存与分级路由将批处理耗时降低 52.9%、成本降低 81%。\n"
+                    "- 设计 Redis Streams 异步消费集群（XAUTOCLAIM 租约锁 + DLQ 隔离），结合 FastAPI SSE 实现实时流式进度。\n\n"
+                    "项目经历\n"
+                    "LedgerFlow 高并发实时计费与复式账本引擎\n"
+                    "- 使用 Java 17、Spring Boot 3、Redis Lua 原子预扣与 Kafka 同步 Ack 批量落库，编写 84 项 Testcontainers 集成测试。\n"
+                    "- 在 k6 200 并发压测下达到 8,023 TPS、微额扣费 P99 38.14ms，拦截 77,581 次重放实现 0 重扣。\n\n"
+                    "技能清单\nPython, Java, FastAPI, Spring Boot, Next.js, TypeScript, LangGraph, PostgreSQL, pgvector, Redis, Kafka, Docker, PyTest, k6"
+                ),
+            ),
+            (
+                "02_王睿_A级_RAG与后端工程.txt",
+                (
+                    "王睿\n邮箱：wang.rui@example.com\n\n"
+                    "实习经历\n"
+                    "数桥科技（2025.07 - 2025.12）— 后端与 AI 业务实习生\n"
+                    "- 基于 FastAPI 与 RAGFlow 针对 120+ 份多栏表格文档优化语义切片策略，将 Top-5 检索准确率由 68% 提升至 84%。\n"
+                    "- 搭建 PostgreSQL + Redis 缓存层与上下文裁剪策略，将 P95 响应延迟降低 41%、Token 消耗降低 25%。\n\n"
+                    "项目经历\n"
+                    "企业只读数仓 MCP 工具服务\n"
+                    "- 封装 Schema 查询与 SQL 安全护栏 MCP Server，补齐 PyTest 集成测试与 Docker Compose 容器化交付。\n\n"
+                    "技能清单\nPython, FastAPI, PostgreSQL, pgvector, Redis, RAGFlow, Dify, MCP, Docker, PyTest, SQL"
+                ),
+            ),
+            (
+                "03_赵明_B级_常规全栈开发.txt",
+                (
+                    "赵明\n邮箱：zhao.ming@example.com\n\n"
+                    "实习经历\n"
+                    "校园创新工作室（2025.03 - 2025.08）— 软件开发实习生\n"
+                    "- 使用 Python 与 PostgreSQL 维护校内排课系统的常规 REST 接口，服务约 400 名师生。\n"
+                    "- 使用 React 与 Tailwind CSS 开发数据展示列表页，并编写基础 Docker Compose 开发配置。\n\n"
+                    "技能清单\nPython, JavaScript, React, PostgreSQL, Docker, Git"
+                ),
+            ),
+            (
+                "04_李伟_C级_灌水套壳负样本.txt",
+                (
+                    "李伟\n邮箱：li.wei@example.com\n\n"
+                    "个人总结\n"
+                    "全栈精通所有语言，具备颠覆性世界领先千亿级并发系统从0到1主导整个公司的架构经验。\n\n"
+                    "项目经历\n"
+                    "- 跟着视频教程从零完成图书管理系统和苍穹外卖纯 CRUD 增删改查后台。\n"
+                    "- 基于开源模板封装了一个简单的 ChatGPT 套壳问答网页。\n\n"
+                    "技能清单\nHTML, CSS, MySQL"
+                ),
+            ),
+        ],
+    },
+}
 
 
 async def _safe_close_pubsub(pubsub: Any, channel: str) -> None:
@@ -80,7 +221,10 @@ def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) ->
     if ext not in ALLOWED_UPLOAD_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type '{ext or 'none'}' for '{filename}'. Allowed: .pdf, .txt, .md.",
+            detail=(
+                f"Unsupported file type '{ext or 'none'}' for '{filename}'. "
+                "Allowed: .pdf, .docx, .txt, .md."
+            ),
         )
     if ext == ".pdf":
         if not raw_bytes.lstrip().startswith(b"%PDF-"):
@@ -88,6 +232,29 @@ def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) ->
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File '{filename}' is not a valid PDF (missing %PDF- header).",
             )
+    elif ext == ".docx":
+        if len(raw_bytes) < 4 or raw_bytes[:4] != b"PK\x03\x04":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{filename}' is not a valid DOCX archive.",
+            )
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                if "word/document.xml" not in zf.namelist():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"File '{filename}' is missing word/document.xml.",
+                    )
+                if zf.getinfo("word/document.xml").file_size > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"DOCX '{filename}' uncompressed XML exceeds safe size limit.",
+                    )
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{filename}' is a corrupted DOCX archive.",
+            ) from exc
     else:
         if b"\x00" in raw_bytes:
             raise HTTPException(
@@ -133,61 +300,14 @@ async def list_batches(
     )
 
 
-@router.post(
-    "",
-    response_model=BatchCreateResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-async def create_batch(
-    job_title: Annotated[str, Form(...)],
-    jd_text: Annotated[str, Form(...)],
-    files: Annotated[list[UploadFile], File(...)],
-    db: Annotated[AsyncSession, Depends(get_db)],
+async def _persist_and_enqueue_batch(
+    db: AsyncSession,
+    *,
+    clean_title: str,
+    clean_jd: str,
+    staged_uploads: list[tuple[str, bytes]],
 ) -> BatchCreateResponse:
-    clean_title = job_title.strip()
-    if not clean_title or len(clean_title) > 128:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="job_title must be between 1 and 128 characters.",
-        )
-
-    clean_jd = jd_text.strip()
-    if not clean_jd:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="jd_text must not be empty.",
-        )
-
     settings = get_settings()
-    if not files:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="At least one resume file must be uploaded.",
-        )
-    if len(files) > settings.max_batch_files:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"At most {settings.max_batch_files} files may be uploaded per batch.",
-        )
-
-    staged_uploads: list[tuple[str, bytes]] = []
-    for upload in files:
-        raw_name = (upload.filename or "resume.pdf").strip()
-        if not raw_name or len(raw_name) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded filename must be between 1 and 255 characters.",
-            )
-        filename = Path(raw_name).name.strip() or "resume.pdf"
-        if len(filename) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded filename must not exceed 255 characters.",
-            )
-        raw_bytes = await upload.read(settings.max_upload_file_bytes + 1)
-        _validate_upload_content(filename, raw_bytes, settings.max_upload_file_bytes)
-        staged_uploads.append((filename, raw_bytes))
-
     redis = get_redis()
     await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
 
@@ -279,6 +399,108 @@ async def create_batch(
         cached_files=cached_files,
         task_ids=[tid for tid, _ in enqueued_payloads],
     )
+
+
+@router.post(
+    "",
+    response_model=BatchCreateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_batch(
+    job_title: Annotated[str, Form(...)],
+    jd_text: Annotated[str, Form(...)],
+    files: Annotated[list[UploadFile], File(...)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BatchCreateResponse:
+    clean_title = job_title.strip()
+    if not clean_title or len(clean_title) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="job_title must be between 1 and 128 characters.",
+        )
+
+    clean_jd = jd_text.strip()
+    if not clean_jd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="jd_text must not be empty.",
+        )
+
+    settings = get_settings()
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one resume file must be uploaded.",
+        )
+    if len(files) > settings.max_batch_files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"At most {settings.max_batch_files} files may be uploaded per batch.",
+        )
+
+    staged_uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        raw_name = (upload.filename or "resume.pdf").strip()
+        if not raw_name or len(raw_name) > 255:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded filename must be between 1 and 255 characters.",
+            )
+        filename = Path(raw_name).name.strip() or "resume.pdf"
+        if len(filename) > 255:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded filename must not exceed 255 characters.",
+            )
+        raw_bytes = await upload.read(settings.max_upload_file_bytes + 1)
+        _validate_upload_content(filename, raw_bytes, settings.max_upload_file_bytes)
+        staged_uploads.append((filename, raw_bytes))
+
+    return await _persist_and_enqueue_batch(
+        db,
+        clean_title=clean_title,
+        clean_jd=clean_jd,
+        staged_uploads=staged_uploads,
+    )
+
+
+@router.post(
+    "/demo",
+    response_model=BatchCreateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_demo_batch(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    lang: Annotated[Literal["en", "zh"], Query()] = "en",
+) -> BatchCreateResponse:
+    preset = DEMO_PRESETS[lang]
+    staged_uploads = [
+        (filename, content.encode("utf-8")) for filename, content in preset["resumes"]
+    ]
+    return await _persist_and_enqueue_batch(
+        db,
+        clean_title=preset["job_title"],
+        clean_jd=preset["jd_text"],
+        staged_uploads=staged_uploads,
+    )
+
+
+@router.delete("/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_batch(
+    batch_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    batch = await db.get(ScreeningBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+
+    settings = get_settings()
+    await db.delete(batch)
+    await db.commit()
+
+    batch_dir = Path(settings.upload_dir) / str(batch_id)
+    await asyncio.to_thread(shutil.rmtree, batch_dir, True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{batch_id}", response_model=BatchDetailResponse)

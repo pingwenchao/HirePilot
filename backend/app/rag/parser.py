@@ -1,10 +1,15 @@
 import io
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import pdfplumber
 from pypdf import PdfReader
+
+DOCX_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+DOCX_MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
 
 SECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
@@ -109,11 +114,74 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
         return ""
 
 
+def _extract_docx_paragraph_text(p_elem: ET.Element) -> str:
+    texts: list[str] = []
+    for node in p_elem.iter():
+        if node.tag == f"{DOCX_NS}t" and node.text:
+            texts.append(node.text)
+        elif node.tag in {f"{DOCX_NS}br", f"{DOCX_NS}cr"}:
+            texts.append("\n")
+        elif node.tag == f"{DOCX_NS}tab":
+            texts.append(" ")
+    return "".join(texts).strip()
+
+
+def extract_text_from_docx_bytes(data: bytes) -> str:
+    """Extract text and tables from OOXML .docx bytes using Python stdlib only."""
+    if not data or len(data) < 4 or data[:4] != b"PK\x03\x04":
+        return ""
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            if "word/document.xml" not in zf.namelist():
+                return ""
+            info = zf.getinfo("word/document.xml")
+            if info.file_size > DOCX_MAX_UNCOMPRESSED_BYTES:
+                raise ValueError("DOCX word/document.xml exceeds max safe uncompressed limit.")
+            xml_bytes = zf.read("word/document.xml")
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, OSError, KeyError):
+        return ""
+
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return ""
+
+    body = root.find(f"{DOCX_NS}body")
+    container = body if body is not None else root
+
+    blocks: list[str] = []
+    for child in container:
+        if child.tag == f"{DOCX_NS}p":
+            para = _extract_docx_paragraph_text(child)
+            if para:
+                blocks.append(para)
+        elif child.tag == f"{DOCX_NS}tbl":
+            for tr in child.findall(f"{DOCX_NS}tr"):
+                cells: list[str] = []
+                for tc in tr.findall(f"{DOCX_NS}tc"):
+                    cell_parts = [
+                        _extract_docx_paragraph_text(p) for p in tc.findall(f"{DOCX_NS}p")
+                    ]
+                    cell_text = " ".join(p for p in cell_parts if p).strip()
+                    if cell_text:
+                        cells.append(cell_text)
+                if cells:
+                    blocks.append(" | ".join(cells))
+    return "\n".join(blocks).strip()
+
+
 def extract_text_from_file(file_path: str | Path) -> str:
     path = Path(file_path)
     if not path.exists():
         return ""
-    return extract_text_from_pdf_bytes(path.read_bytes())
+    raw_bytes = path.read_bytes()
+    suffix = path.suffix.lower()
+    if suffix == ".docx" or raw_bytes[:4] == b"PK\x03\x04":
+        return extract_text_from_docx_bytes(raw_bytes)
+    return extract_text_from_pdf_bytes(raw_bytes)
 
 
 def extract_github_urls(text: str) -> list[str]:

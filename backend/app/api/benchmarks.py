@@ -1,9 +1,9 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import BenchmarkChunk
@@ -71,7 +71,7 @@ async def list_benchmarks(
     role_category: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> BenchmarkListResponse:
-    stmt = select(BenchmarkChunk).limit(limit)
+    stmt = select(BenchmarkChunk).order_by(desc(BenchmarkChunk.created_at)).limit(limit)
     if role_category:
         stmt = stmt.where(BenchmarkChunk.role_category == role_category)
     result = await db.execute(stmt)
@@ -90,3 +90,19 @@ async def list_benchmarks(
             for r in rows
         ],
     )
+
+
+@router.delete("/{chunk_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_benchmark(
+    chunk_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    chunk = await db.get(BenchmarkChunk, chunk_id)
+    if chunk is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Benchmark chunk not found.",
+        )
+    await db.delete(chunk)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

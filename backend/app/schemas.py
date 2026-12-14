@@ -127,3 +127,40 @@ class TaskFeedbackItem(BaseModel):
 class TaskFeedbackListResponse(BaseModel):
     count: int
     items: list[TaskFeedbackItem]
+
+
+class MemoryRuleItem(BaseModel):
+    id: str
+    resume_task_id: str | None = None
+    role_category: str
+    original_score: float
+    adjusted_score: float
+    reason: str
+    created_at: str
+
+
+class MemoryRuleListResponse(BaseModel):
+    count: int
+    items: list[MemoryRuleItem]
+
+
+class CopilotQuestion(BaseModel):
+    question: str
+    rationale: str
+    strong_signal: str
+    red_flag: str
+
+
+class CopilotResponse(BaseModel):
+    task_id: UUID
+    focus: str
+    questions: list[CopilotQuestion]
+    model_used: str
+    degraded: bool = False
+
+
+class SystemMetricsResponse(BaseModel):
+    runtime: dict[str, Any]
+    counts: dict[str, Any]
+    tier_distribution: dict[str, int]
+    queue: dict[str, Any]

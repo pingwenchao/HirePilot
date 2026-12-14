@@ -1,20 +1,29 @@
+import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import FastAPI, status
+from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
+from app.api.memory import router as memory_router
 from app.api.tasks import router as tasks_router
 from app.config import get_settings
-from app.db.redis_client import check_redis_health, close_redis
-from app.db.session import check_postgres_health, close_engine
+from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch
+from app.db.redis_client import check_redis_health, close_redis, get_redis
+from app.db.session import check_postgres_health, close_engine, get_db
+from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
+from app.schemas import SystemMetricsResponse
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
@@ -84,7 +93,102 @@ def create_app() -> FastAPI:
 
     app.include_router(batches_router)
     app.include_router(benchmarks_router)
+    app.include_router(memory_router)
     app.include_router(tasks_router)
+
+    @app.get("/api/v1/system/metrics", response_model=SystemMetricsResponse, tags=["system"])
+    async def system_metrics(
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> SystemMetricsResponse:
+        batch_count = int((await db.execute(select(func.count(ScreeningBatch.id)))).scalar_one())
+        task_count = int((await db.execute(select(func.count(ResumeTask.id)))).scalar_one())
+        succeeded_count = int(
+            (
+                await db.execute(
+                    select(func.count(ResumeTask.id)).where(ResumeTask.status == "SUCCEEDED")
+                )
+            ).scalar_one()
+        )
+        failed_count = int(
+            (
+                await db.execute(
+                    select(func.count(ResumeTask.id)).where(ResumeTask.status == "FAILED")
+                )
+            ).scalar_one()
+        )
+        benchmark_count = int(
+            (await db.execute(select(func.count(BenchmarkChunk.id)))).scalar_one()
+        )
+        memory_count = int(
+            (await db.execute(select(func.count(CalibrationMemory.id)))).scalar_one()
+        )
+        totals_row = (
+            await db.execute(
+                select(
+                    func.coalesce(func.sum(ScreeningBatch.total_tokens), 0),
+                    func.coalesce(func.sum(ScreeningBatch.estimated_cost), 0),
+                )
+            )
+        ).one()
+
+        tier_rows = (
+            await db.execute(
+                select(ResumeTask.model_tier_used, func.count(ResumeTask.id)).group_by(
+                    ResumeTask.model_tier_used
+                )
+            )
+        ).all()
+        tier_dist = {"light_only": 0, "light_plus_frontier": 0, "fallback": 0, "other": 0}
+        for tier_val, cnt in tier_rows:
+            if tier_val in {"light_only", "light_plus_frontier", "fallback"}:
+                tier_dist[str(tier_val)] += int(cnt)
+            elif tier_val is not None:
+                tier_dist["other"] += int(cnt)
+
+        stream_length = 0
+        dlq_length = 0
+        worker_alive = False
+        heartbeat_age: float | None = None
+        try:
+            redis = get_redis()
+            stream_length = int(await redis.xlen(settings.redis_stream_key))
+            dlq_length = int(await redis.xlen(settings.redis_dlq_key))
+            raw_hb = await redis.get(WORKER_HEARTBEAT_REDIS_KEY)
+            if raw_hb is not None:
+                age = max(0.0, time.time() - float(raw_hb))
+                heartbeat_age = round(age, 1)
+                worker_alive = age < 45.0
+        except (RedisError, ValueError, TypeError, OSError) as exc:
+            logging.getLogger("hirepilot.main").debug("Redis unavailable in /metrics: %s", exc)
+
+        return SystemMetricsResponse(
+            runtime={
+                "llm_mock_mode": settings.llm_mock_mode,
+                "worker_concurrency": settings.worker_concurrency,
+                "tier1_model": settings.tier1_model,
+                "tier2_model": settings.tier2_model,
+                "fallback_model": settings.fallback_model,
+                "embedding_model": settings.embedding_model,
+                "rerank_enabled": settings.rerank_enabled,
+            },
+            counts={
+                "batches": batch_count,
+                "tasks": task_count,
+                "succeeded_tasks": succeeded_count,
+                "failed_tasks": failed_count,
+                "benchmarks": benchmark_count,
+                "memory_rules": memory_count,
+                "total_tokens": int(totals_row[0] or 0),
+                "estimated_cost": float(totals_row[1] or 0),
+            },
+            tier_distribution=tier_dist,
+            queue={
+                "stream_length": stream_length,
+                "dlq_length": dlq_length,
+                "worker_alive": worker_alive,
+                "worker_heartbeat_age_sec": heartbeat_age,
+            },
+        )
 
     @app.get("/health", tags=["system"])
     async def health_check() -> JSONResponse:

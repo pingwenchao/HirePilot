@@ -1,17 +1,24 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import infer_role_category
+from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingServiceError
-from app.schemas import TaskDetailResponse, TaskFeedbackItem, TaskFeedbackListResponse
+from app.router.model_router import TieredModelRouter
+from app.schemas import (
+    CopilotQuestion,
+    CopilotResponse,
+    TaskDetailResponse,
+    TaskFeedbackItem,
+    TaskFeedbackListResponse,
+)
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 
@@ -108,4 +115,143 @@ async def get_task_feedback(
             )
             for m in items
         ],
+    )
+
+
+class CopilotRequest(BaseModel):
+    focus: str = Field(..., min_length=2, max_length=400)
+    locale: str = Field(default="en", pattern="^(en|zh)$")
+
+
+def _build_copilot_fallback(
+    task: ResumeTask,
+    *,
+    focus: str,
+    locale: str,
+) -> dict[str, Any]:
+    skills_raw = (task.parsed_sections or {}).get("skills") if isinstance(task.parsed_sections, dict) else None
+    top_skills = ", ".join(str(s) for s in (skills_raw or [])[:4]) or "the claimed stack"
+    flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
+    has_flags = len(flags) > 0
+
+    if locale == "zh":
+        questions = [
+            {
+                "question": f"针对「{focus}」，你在 {top_skills} 落地时遇到的最棘手边界故障是什么？如何复现与根治的？",
+                "rationale": f"穿透简历表面陈述，验证候选人在 {focus} 方向的真实排障深度。",
+                "strong_signal": "能给出具体的异常指标、锁/重试/幂等状态机细节及量化前后对比。",
+                "red_flag": "只能复述框架 API 用法或教程流程，无法回答并发竞态与失败回滚机制。",
+            },
+            {
+                "question": f"如果将你简历中涉及「{focus}」的模块吞吐放大 10 倍，现有架构哪一处会先崩？你如何做压测与降级？",
+                "rationale": "评估系统瓶颈判断力、容量意识以及非理想状态下的工程兜底能力。",
+                "strong_signal": "明确指出连接池、队列积压、锁竞争或超时雪崩点，并能给出可落地的隔离/降级策略。",
+                "red_flag": "只答「加机器/加缓存」而无一致性、热点与故障边界考量。",
+            },
+            {
+                "question": (
+                    f"简历中在 {top_skills} 方向存在偏宏大的表述，请手写或口述关键路径核心逻辑与自动化测试如何验证正确性。"
+                    if has_flags
+                    else f"结合「{focus}」，你当时做过最关键的一个架构权衡（Trade-off）是什么？放弃了什么方案？"
+                ),
+                "rationale": "核验是否存在「教程套壳/夸大包装」，同时考察技术选型的工程严谨度。",
+                "strong_signal": "清晰对比备选方案的延迟、复杂度与一致性代价，并能说明测试覆盖范围。",
+                "red_flag": "无法自圆其说方案取舍，或核心代码并非本人编写。",
+            },
+        ]
+    else:
+        questions = [
+            {
+                "question": f"Regarding '{focus}', what was the hardest production edge case you debugged using {top_skills}, and how did you verify the fix?",
+                "rationale": f"Probes hands-on debugging depth and ownership behind '{focus}' rather than surface buzzwords.",
+                "strong_signal": "Explains root-cause telemetry, race/retry/idempotency mechanics, and measurable before/after impact.",
+                "red_flag": "Recites generic tutorial steps without explaining failure modes or observability.",
+            },
+            {
+                "question": f"If traffic on your '{focus}' pipeline jumped 10x overnight, which bottleneck fails first and what degradation strategy would you ship?",
+                "rationale": "Tests capacity reasoning, backpressure handling, and distributed failure isolation.",
+                "strong_signal": "Pinpoints connection pools, hot-row locks, queue lag, or timeout cascades with concrete mitigations.",
+                "red_flag": "Vague 'just add cache/servers' answers ignoring consistency or tail-latency impact.",
+            },
+            {
+                "question": (
+                    f"Some claims around {top_skills} look broad—walk through the exact data flow and automated tests proving no regressions."
+                    if has_flags
+                    else f"What was your sharpest engineering trade-off for '{focus}', and why did you reject the alternative?"
+                ),
+                "rationale": "Guards against resume inflation while evaluating disciplined architectural decision-making.",
+                "strong_signal": "Quantifies latency, cost, and correctness trade-offs plus deterministic test assertions.",
+                "red_flag": "Cannot defend design choices or explain how edge cases were tested.",
+            },
+        ]
+    return {"questions": questions}
+
+
+@router.post("/{task_id}/copilot", response_model=CopilotResponse)
+async def run_interview_copilot(
+    task_id: UUID,
+    payload: CopilotRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CopilotResponse:
+    task = await db.get(ResumeTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    batch = await db.get(ScreeningBatch, task.batch_id)
+    focus = payload.focus.strip()
+    fallback_payload = _build_copilot_fallback(task, focus=focus, locale=payload.locale)
+
+    lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    user_prompt = (
+        f"Target Role: {batch.job_title if batch else 'Software Engineer'}\n"
+        f"Interviewer Focus Topic: {focus}\n"
+        f"Candidate Score: {task.final_score}\n"
+        f"Inflation Flags: {task.inflation_flags or []}\n"
+        f"Output Language: {lang_hint}\n"
+        f"<resume_text>\n{(task.raw_text or '')[:3500]}\n</resume_text>"
+    )
+    system_prompt = (
+        "You are a senior staff interviewer assistant. Generate 3 sharp, non-generic technical "
+        f"follow-up questions in {lang_hint} focused strictly on the interviewer's topic and grounded "
+        f"in the candidate's resume. {PROMPT_INJECTION_GUARD} "
+        "Return strict JSON: {\"questions\": [{\"question\": str, \"rationale\": str, "
+        "\"strong_signal\": str, \"red_flag\": str}]}."
+    )
+
+    router_client = TieredModelRouter()
+    try:
+        res = await router_client.call_json(
+            tier="light",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mock_payload=fallback_payload,
+        )
+    finally:
+        await router_client.aclose()
+
+    raw_questions = (
+        res.parsed_json.get("questions") if isinstance(res.parsed_json, dict) else None
+    )
+    parsed_questions: list[CopilotQuestion] = []
+    if isinstance(raw_questions, list):
+        for item in raw_questions[:4]:
+            if isinstance(item, dict) and str(item.get("question") or "").strip():
+                parsed_questions.append(
+                    CopilotQuestion(
+                        question=str(item["question"]).strip(),
+                        rationale=str(item.get("rationale") or "").strip() or "-",
+                        strong_signal=str(item.get("strong_signal") or "").strip() or "-",
+                        red_flag=str(item.get("red_flag") or "").strip() or "-",
+                    )
+                )
+
+    if not parsed_questions:
+        parsed_questions = [CopilotQuestion(**q) for q in fallback_payload["questions"]]
+
+    return CopilotResponse(
+        task_id=task.id,
+        focus=focus,
+        questions=parsed_questions,
+        model_used=res.model_used,
+        degraded=res.degraded,
     )

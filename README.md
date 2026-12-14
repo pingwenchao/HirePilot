@@ -89,20 +89,20 @@ Executed via `uv run python ../eval/run_eval.py --live --sample 10` against real
 
 ---
 
-## Live UI Showcase (`EN / 中文` Bilingual Support)
+## Live UI Showcase (`EN / 中文` Bilingual · Light/Dark Workbench)
 
-### 1. Batch Upload & Real-Time SSE Progress Console (`/`)
-Bulk multi-PDF upload with SHA-256 L1 parse-cache detection, 1-click RAG benchmark seeding, and Redis Pub/Sub → SSE stage streaming (`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`).
+### 1. Batch Upload, One-Click Demo & Real-Time SSE Progress Console (`/`)
+Bulk `.pdf` / `.docx` / `.txt` / `.md` upload or paste-text input, 4 role JD templates, SHA-256 L1 parse-cache detection, 1-click **4-Resume Live Demo**, and Redis Pub/Sub → SSE stage streaming (`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`).
 
 ![HirePilot Batch Upload & Live SSE Console](docs/screenshots/01_sse_batch_console.png)
 
-### 2. Ranked Leaderboard & Multi-Dimensional Radar Comparison (`/batches/[id]`)
-Candidate ranking sorted by score, tiered model routing visibility (`light_plus_frontier` vs `light_only`), inflation red-flag badges, L1 cache hit rate KPIs, and interactive Recharts 3-candidate radar comparison.
+### 2. Ranked Leaderboard, Planner Rubric & Multi-Dimensional Radar Comparison (`/batches/[id]`)
+Candidate tier (`S`/`A`/`B`/`C`) & verdict badges, collapsible Planner `rubric_json` weights, search/filter/sort controls, formula-safe CSV export, tiered model routing visibility, and interactive Recharts 3-candidate radar comparison.
 
 ![HirePilot Leaderboard & Recharts Radar Comparison](docs/screenshots/02_leaderboard_radar.png)
 
-### 3. Deep-Dive Evidence Chain, GitHub MCP Verification & Calibration Memory Drawer
-Side-by-side raw resume inspection, verbatim-verified evidence quotes, SSRF-hardened GitHub MCP verification report, tailored technical interview questions, and human score calibration persisted into 1024-dim `pgvector` Memory.
+### 3. Deep-Dive Evidence Highlighting, GitHub MCP, Interview Copilot & Knowledge Console (`/knowledge`)
+Side-by-side raw/sectioned resume viewer with click-to-highlight verbatim quotes, structured GitHub MCP verification report, interactive Interview Follow-Up Copilot, Markdown brief copy/export, and `/knowledge` CRUD management for `pgvector` RAG benchmarks and calibration memory.
 
 ![HirePilot Deep-Dive Evidence & Calibration Memory Drawer](docs/screenshots/03_evidence_drawer.png)
 
@@ -134,7 +134,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full 82-test PyTest suite (71 unit/security + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (81 unit/security/v2 tests + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -171,14 +171,14 @@ HirePilot/
 ├── backend/
 │   ├── alembic/                  # Async Alembic migrations (4 core tables + HNSW/GIN/B-Tree indexes & hardening fields)
 │   ├── app/
-│   │   ├── api/                  # batches, tasks (+ feedback), benchmarks endpoints & SSE
+│   │   ├── api/                  # batches (+ demo/delete), tasks (+ copilot/feedback), benchmarks, memory & SSE
 │   │   ├── agent/                # LangGraph 4-node state machine & pgvector calibration memory
 │   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
 │   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, L1 cache
-│   │   ├── rag/                  # Section-aware PDF parser, bge-m3 embeddings, RRF SQL, reranker
+│   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router + sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 82 PyTest unit, security, regression, and live container integration tests
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 3-view UI (EN / 中文 i18n)
+│   └── tests/                    # 92 PyTest unit, security, v2 feature & live container integration tests
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts editorial UI (/ + /batches/[id] + /knowledge)
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```
