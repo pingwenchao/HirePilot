@@ -2,7 +2,7 @@
 
 [![HirePilot CI](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml/badge.svg)](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml)
 
-> Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **DNS-Level SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, and **Human Calibration Memory**.
+> Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **IP-Pinned SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, and **Human Calibration Memory**.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart LR
     end
 
     A <-->|"BM25 + pgvector RRF(k=60) + Rerank"| PG
-    V -->|"Allowlist + DNS Public-IP Check"| MCP["SSRF-Hardened GitHub Verifier\n(github_server.py · FastMCP Tool + Shared Core)"]
+    V -->|"Allowlist + IP-Pinned Anti-Rebinding"| MCP["SSRF-Hardened GitHub Verifier\n(github_server.py · FastMCP Tool + Shared Core)"]
     Graph -->|"Tier-1 / Tier-2 + 40%-Error Circuit Breaker"| Router["Tiered LLM Model Router\nPrimary -> Fallback (OpenAI-Compatible)"]
     Worker -->|"Redis Pub/Sub -> SSE"| UI
     Worker -->|"Checkpoint & Final Report"| PG
@@ -71,7 +71,9 @@ Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthet
 
 ### 2. Live Cloud LLM Comparison (`LLM_MOCK_MODE=false`, 10-Resume Stratified Sample)
 
-Executed via `uv run python ../eval/run_eval.py --live --sample 10` against real Google AI Studio (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`) + SiliconFlow fallback (`Qwen/Qwen2.5-7B-Instruct`) on a stratified sample (3 S-tier golden, 4 mid-tier A/B, 3 inflated CRUD negatives):
+Executed via `uv run python ../eval/run_eval.py --live --sample 10` against real Google AI Studio (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`) + SiliconFlow fallback (`Qwen/Qwen2.5-7B-Instruct`) on a stratified sample (3 S-tier golden, 4 mid-tier (A/B), 3 inflated CRUD negatives):
+
+> **Retrieval Mode Note**: Because local PostgreSQL was offline during this live cloud comparison run, benchmark retrieval used in-memory lexical reranking (while the full PostgreSQL 16 `pgvector` HNSW + `tsvector` GIN Hybrid RAG pipeline is verified end-to-end in the 50-resume offline harness and CI integration suite).
 
 | Metric | Live Serial Baseline (Tier-1 Single Prompt) | Live HirePilot Full (Hybrid RAG + LangGraph + Tiered Routing) | Notes |
 | :--- | :---: | :---: | :--- |
@@ -163,7 +165,7 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
-│   ├── alembic/                  # Async Alembic migrations (4 core tables + HNSW/GIN indexes)
+│   ├── alembic/                  # Async Alembic migrations (4 core tables + HNSW/GIN/B-Tree indexes & hardening fields)
 │   ├── app/
 │   │   ├── api/                  # batches, tasks (+ feedback), benchmarks endpoints & SSE
 │   │   ├── agent/                # LangGraph 4-node state machine & pgvector calibration memory
