@@ -28,6 +28,7 @@ class LLMCallResult:
     total_tokens: int
     estimated_cost: Decimal
     used_fallback: bool = False
+    degraded: bool = False
 
 
 class SlidingWindowCircuitBreaker:
@@ -46,10 +47,20 @@ class SlidingWindowCircuitBreaker:
         self.cooldown_seconds = cooldown_seconds
         self._outcomes: deque[bool] = deque(maxlen=window_size)
         self._opened_until: float = 0.0
+        self._was_open: bool = False
+        self._half_open_probe_in_flight: bool = False
 
     @property
     def is_open(self) -> bool:
         return time.monotonic() < self._opened_until
+
+    @property
+    def state(self) -> str:
+        if self.is_open:
+            return "OPEN"
+        if self._was_open:
+            return "HALF_OPEN"
+        return "CLOSED"
 
     @property
     def failure_rate(self) -> float:
@@ -58,14 +69,36 @@ class SlidingWindowCircuitBreaker:
         failures = sum(1 for ok in self._outcomes if not ok)
         return failures / len(self._outcomes)
 
+    def try_acquire_half_open_probe(self) -> bool:
+        """Gate requests: reject when OPEN, allow strictly 1 probe when HALF_OPEN."""
+        if self.is_open:
+            return False
+        if self._was_open:
+            if self._half_open_probe_in_flight:
+                return False
+            self._half_open_probe_in_flight = True
+            return True
+        return True
+
+    def release_probe(self) -> None:
+        self._half_open_probe_in_flight = False
+
     def record_success(self) -> None:
         self._outcomes.append(True)
         self._opened_until = 0.0
+        self._was_open = False
+        self._half_open_probe_in_flight = False
 
     def record_failure(self) -> None:
         self._outcomes.append(False)
+        if self._half_open_probe_in_flight or self._was_open:
+            self._opened_until = time.monotonic() + self.cooldown_seconds
+            self._was_open = True
+            self._half_open_probe_in_flight = False
+            return
         if len(self._outcomes) >= self.min_samples and self.failure_rate >= self.failure_threshold:
             self._opened_until = time.monotonic() + self.cooldown_seconds
+            self._was_open = True
 
 
 class EmptyLLMResponseError(ValueError):
@@ -124,8 +157,21 @@ class TieredModelRouter:
         settings = get_settings()
         self.settings = settings
         self.mock_mode = settings.llm_mock_mode if mock_mode is None else mock_mode
+        self._shared_breaker = circuit_breaker
         self.circuit_breaker = circuit_breaker or SlidingWindowCircuitBreaker()
+        self._breakers: dict[tuple[str, str], SlidingWindowCircuitBreaker] = {}
         self._clients: dict[tuple[str, str], AsyncOpenAI] = {}
+
+    def get_circuit_breaker(self, tier: str, base_url: str) -> SlidingWindowCircuitBreaker:
+        """Return an isolated breaker per (tier, base_url), or the caller-supplied override."""
+        if self._shared_breaker is not None:
+            return self._shared_breaker
+        key = (tier, base_url.rstrip("/"))
+        breaker = self._breakers.get(key)
+        if breaker is None:
+            breaker = SlidingWindowCircuitBreaker()
+            self._breakers[key] = breaker
+        return breaker
 
     def _has_real_key(self, api_key: str) -> bool:
         return bool(api_key) and not api_key.startswith("your_")
@@ -218,8 +264,10 @@ class TieredModelRouter:
         fallback_key = self.settings.fallback_api_key
         fallback_model = self.settings.fallback_model
 
-        # Try primary only if circuit breaker is closed and key is configured
-        if not self.circuit_breaker.is_open and self._has_real_key(primary_key):
+        primary_breaker = self.get_circuit_breaker(tier, primary_url)
+
+        # Try primary only if circuit breaker permits (closed or single half-open probe)
+        if self._has_real_key(primary_key) and primary_breaker.try_acquire_half_open_probe():
             try:
                 content, p_tok, c_tok = await self._invoke_openai_compatible(
                     base_url=primary_url,
@@ -228,7 +276,7 @@ class TieredModelRouter:
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                 )
-                self.circuit_breaker.record_success()
+                primary_breaker.record_success()
                 return LLMCallResult(
                     content=content,
                     parsed_json=_extract_json_block(content),
@@ -239,6 +287,7 @@ class TieredModelRouter:
                     total_tokens=p_tok + c_tok,
                     estimated_cost=_estimate_cost(tier, p_tok, c_tok),
                     used_fallback=False,
+                    degraded=False,
                 )
             except (
                 APIError,
@@ -248,10 +297,20 @@ class TieredModelRouter:
                 httpx.HTTPError,
                 TimeoutError,
             ):
-                self.circuit_breaker.record_failure()
+                primary_breaker.record_failure()
+            except BaseException:
+                primary_breaker.release_probe()
+                raise
 
         # Circuit open or primary failed -> failover to fallback provider
-        if self._has_real_key(fallback_key):
+        fallback_breaker = (
+            None
+            if self._shared_breaker is not None
+            else self.get_circuit_breaker("fallback", fallback_url)
+        )
+        if self._has_real_key(fallback_key) and (
+            fallback_breaker is None or fallback_breaker.try_acquire_half_open_probe()
+        ):
             try:
                 content, p_tok, c_tok = await self._invoke_openai_compatible(
                     base_url=fallback_url,
@@ -260,6 +319,8 @@ class TieredModelRouter:
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                 )
+                if fallback_breaker is not None:
+                    fallback_breaker.record_success()
                 return LLMCallResult(
                     content=content,
                     parsed_json=_extract_json_block(content),
@@ -270,6 +331,7 @@ class TieredModelRouter:
                     total_tokens=p_tok + c_tok,
                     estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
                     used_fallback=True,
+                    degraded=False,
                 )
             except (
                 APIError,
@@ -279,9 +341,20 @@ class TieredModelRouter:
                 httpx.HTTPError,
                 TimeoutError,
             ):
-                pass
+                if fallback_breaker is not None:
+                    fallback_breaker.record_failure()
+            except BaseException:
+                if fallback_breaker is not None:
+                    fallback_breaker.release_probe()
+                raise
 
-        # Last-resort graceful degradation if no keys configured at all
+        # Last-resort graceful degradation if primary AND fallback both fail or are unconfigured
+        logger.warning(
+            "Both primary (%s) and fallback (%s) LLM providers failed/unavailable; "
+            "returning deterministic degraded output.",
+            primary_model,
+            fallback_model,
+        )
         content = json.dumps(mock_payload, ensure_ascii=False)
         p_tok = max(80, len(user_prompt) // 4)
         c_tok = max(60, len(content) // 4)
@@ -295,4 +368,5 @@ class TieredModelRouter:
             total_tokens=p_tok + c_tok,
             estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
             used_fallback=True,
+            degraded=True,
         )

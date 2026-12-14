@@ -2,12 +2,14 @@ import asyncio
 import ipaddress
 import json
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from httpcore._backends.anyio import AnyIOBackend
+from httpcore._backends.base import SOCKET_OPTION, AsyncNetworkStream
 
 ALLOWED_GITHUB_HOSTS: frozenset[str] = frozenset({"github.com", "api.github.com"})
 HTTP_TIMEOUT_SECONDS: float = 5.0
@@ -144,6 +146,42 @@ async def validate_github_url_async(
     return ValidatedTarget(url=cleaned, host=host, resolved_ips=tuple(resolved_ips))
 
 
+class PinnedIPAnyIOBackend(AnyIOBackend):
+    """AnyIO network backend that pins TCP dial to a pre-validated IP while keeping TLS SNI/Host."""
+
+    def __init__(self, *, pinned_host: str, pinned_ip: str) -> None:
+        super().__init__()
+        self.pinned_host = pinned_host.lower().rstrip(".")
+        self.pinned_ip = pinned_ip
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[SOCKET_OPTION] | None = None,
+    ) -> AsyncNetworkStream:
+        dial_host = self.pinned_ip if host.lower().rstrip(".") == self.pinned_host else host
+        return await super().connect_tcp(
+            dial_host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+def build_pinned_transport(target: ValidatedTarget) -> httpx.AsyncHTTPTransport:
+    """Create an AsyncHTTPTransport pinned to the first DNS-validated public IP (anti-TOCTOU)."""
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool._network_backend = PinnedIPAnyIOBackend(
+        pinned_host=target.host,
+        pinned_ip=target.resolved_ips[0],
+    )
+    return transport
+
+
 async def safe_github_get_json(
     url: str,
     *,
@@ -153,8 +191,8 @@ async def safe_github_get_json(
     max_bytes: int = MAX_RESPONSE_BYTES,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Any:
-    """Perform an SSRF-hardened GET with redirects disabled, 5s timeout, and 1MB size cap."""
-    await validate_github_url_async(url, resolver=resolver)
+    """Perform an SSRF-hardened GET with IP pinning, redirects disabled, 5s timeout, 1MB cap."""
+    target = await validate_github_url_async(url, resolver=resolver)
 
     req_headers = {
         "Accept": "application/vnd.github+json",
@@ -163,11 +201,13 @@ async def safe_github_get_json(
     if headers:
         req_headers.update(headers)
 
+    effective_transport = transport if transport is not None else build_pinned_transport(target)
+
     async with (
         httpx.AsyncClient(
             follow_redirects=False,
             timeout=timeout,
-            transport=transport,
+            transport=effective_transport,
         ) as client,
         client.stream("GET", url, headers=req_headers) as response,
     ):

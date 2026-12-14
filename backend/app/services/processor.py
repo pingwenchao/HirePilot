@@ -156,6 +156,9 @@ class MockResumeProcessor:
                     "dimension": "project_depth",
                     "quote": (raw_text or task.filename)[:120],
                     "note": f"Matched against JD for {batch.job_title}",
+                    "verified_in_resume": bool(
+                        raw_text and (raw_text or task.filename)[:120] in raw_text
+                    ),
                 }
             ],
             inflation_flags=[],

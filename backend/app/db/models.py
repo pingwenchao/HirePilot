@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -96,6 +97,7 @@ class ResumeTask(Base):
     )
     checkpoint_state: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     github_verification: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    ai_original_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     final_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     sub_scores: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     evidence_quotes: Mapped[list[Any] | dict[str, Any] | None] = mapped_column(
@@ -110,6 +112,9 @@ class ResumeTask(Base):
     model_tier_used: Mapped[str | None] = mapped_column(String(32), nullable=True)
     token_usage: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
+    )
+    estimated_cost: Mapped[Decimal] = mapped_column(
+        Numeric(10, 6), nullable=False, default=Decimal(0), server_default=text("0")
     )
     latency_ms: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
@@ -131,6 +136,7 @@ class ResumeTask(Base):
 class BenchmarkChunk(Base):
     __tablename__ = "benchmark_chunks"
     __table_args__ = (
+        Index("idx_benchmark_role_category", "role_category"),
         Index("idx_benchmark_tsv", "tsv", postgresql_using="gin"),
         Index(
             "idx_benchmark_vec",
@@ -138,6 +144,12 @@ class BenchmarkChunk(Base):
             postgresql_using="hnsw",
             postgresql_with={"m": 16, "ef_construction": 64},
             postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        UniqueConstraint(
+            "role_category",
+            "section_type",
+            "content_sha256",
+            name="uq_benchmark_chunks_dedup",
         ),
     )
 
@@ -150,6 +162,7 @@ class BenchmarkChunk(Base):
     section_type: Mapped[str] = mapped_column(String(32), nullable=False)
     tier_label: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     chunk_metadata: Mapped[dict[str, Any] | None] = mapped_column(
         "metadata", JSONB, nullable=True
     )
@@ -167,6 +180,8 @@ class BenchmarkChunk(Base):
 class CalibrationMemory(Base):
     __tablename__ = "calibration_memory"
     __table_args__ = (
+        Index("idx_memory_role_category", "role_category"),
+        Index("idx_memory_resume_task_id", "resume_task_id"),
         Index(
             "idx_memory_vec",
             "embedding",

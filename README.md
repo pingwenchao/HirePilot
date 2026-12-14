@@ -37,26 +37,28 @@ flowchart LR
 
 ## Key Engineering Highlights
 
-- **Zero-Task-Loss Async Pipeline (`Redis Streams`)**: Consumer Group + continuous `asyncio.Semaphore(5)` scheduling (zero head-of-line batch stalls), periodic `XAUTOCLAIM` takeover for crashed workers, stage-level DB checkpoint resume (`PARSING` / `ANALYZING` / `VERIFYING`), atomic SQL cost aggregation & `SELECT ... FOR UPDATE` batch stats, DLQ (`hirepilot:dlq`) after 3 failures, and `POST /api/v1/batches/{id}/retry-failed`.
+- **Zero-Task-Loss Async Pipeline (`Redis Streams`)**: Consumer Group + continuous `asyncio.Semaphore(5)` scheduling (zero head-of-line batch stalls), periodic `XAUTOCLAIM` takeover guarded by Redis task lease locks + heartbeat renewal + atomic Lua release, orphan `PENDING` task sweeper, stage-level DB checkpoint resume (`PARSING` / `ANALYZING` / `VERIFYING`), idempotent `SUM(resume_tasks.estimated_cost)` aggregation & `SELECT ... FOR UPDATE` batch stats, DLQ (`hirepilot:dlq`) after 3 failures, and `POST /api/v1/batches/{id}/retry-failed`.
 - **SHA-256 L1 Parse Cache**: Identical resume uploads reuse cached section-parsed JSON (`parse:v1:{sha256}`), skipping redundant PDF parsing and cutting token usage.
-- **Code-Level Hybrid RAG (`PostgreSQL 16`)**: Section-aware English/Chinese PDF parsing (`pdfplumber` + `pypdf` via `asyncio.to_thread`, preserving inline `Skills:` lines and never truncating mid-entry) + OR-keyword `tsvector` GIN BM25 + `pgvector(1024)` HNSW cosine search fused with **Reciprocal Rank Fusion (`k=60`)** and **Cross-Encoder Reranking** (`BAAI/bge-reranker-v2-m3`).
+- **Code-Level Hybrid RAG (`PostgreSQL 16`)**: Section-aware English/Chinese PDF parsing (`pdfplumber` + `pypdf` via `asyncio.to_thread`, preserving inline `Skills:` lines and Chinese heading suffixes without mid-entry truncation) + OR-keyword `tsvector` GIN BM25 + `pgvector(1024)` HNSW cosine search fused with **Reciprocal Rank Fusion (`k=60`)** and **Cross-Encoder Reranking** (`BAAI/bge-reranker-v2-m3`) — fail-fast HTTP 503 on live embedding writes and automatic BM25-only degrade on read outages, with SHA-256 idempotent benchmark deduplication.
 - **4-Node LangGraph Multi-Agent Orchestration**:
-  - `Planner`: Runs once per batch (`screening_batches.rubric_json`) to decompose JD weights & red flags.
-  - `Analyzer`: Grounded scoring using Hybrid RAG benchmarks, retrieved `calibration_memory` rules, `<resume_text>` prompt-injection delimiters, and deterministic anti-inflation signal union.
-  - `Verifier`: Shared SSRF-hardened GitHub verification engine also exposed as an official Python `FastMCP` server (`inspect_github_profile`, `inspect_github_repo`) for external MCP clients — enforces HTTPS-only, `github.com`/`api.github.com` allowlist, rejects non-global IPs (private, loopback, link-local, RFC 6598 CGNAT `100.64.0.0/10`, IPv4-mapped IPv6), blocks `..` traversal, disables redirects, 5s timeout, 1MB response cap.
-  - `Reflector`: Escalates high-scoring (`>= 65`) or contested resumes to Tier-2 frontier reasoning, programmatically verifies verbatim evidence quotes in resume text (triggering revision on any ungrounded claim), enforces deterministic anti-inflation caps even if a live LLM omits flags, and caps retries at `loop_count <= 2`.
-- **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama); trips open for 60s when failure rate hits `>= 40%` across the last 10 calls.
-- **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) are embedded into `calibration_memory` and semantically retrieved into future evaluations.
+  - `Planner`: Single-flight locked (`asyncio.Lock` + Redis lock + conditional SQL update) so it runs strictly once per batch (`screening_batches.rubric_json`) to decompose JD weights & red flags.
+  - `Analyzer`: Grounded scoring using Hybrid RAG benchmarks, similarity-filtered `calibration_memory` rules (`>= 0.30`), `<resume_text>` prompt-injection delimiters, and deterministic anti-inflation signal union.
+  - `Verifier`: Shared SSRF-hardened GitHub verification engine exposed as an official Python `FastMCP` server (`github_server.py`: `inspect_github_profile`, `inspect_github_repo`) for external MCP clients while the internal worker invokes the shared core in-process — enforces HTTPS-only, `github.com`/`api.github.com` allowlist, rejects non-global IPs (private, loopback, link-local, RFC 6598 CGNAT `100.64.0.0/10`, IPv4-mapped IPv6), pins TCP connections to the validated IP to defeat DNS-rebinding TOCTOU while preserving TLS SNI/`Host`, blocks `..` traversal, disables redirects, 5s timeout, 1MB response cap.
+  - `Reflector`: Escalates high-scoring (`>= 65`) or contested resumes to Tier-2 frontier reasoning, programmatically verifies verbatim evidence quotes (`verified_in_resume: true/false`), enforces deterministic anti-inflation caps even if a live LLM omits flags, surfaces explicit `degraded: true` when deterministic fallback occurs, and caps retries at `loop_count <= 2`.
+- **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama) with per-`(tier, base_url)` isolated circuit breakers, 60s cooldown at `>= 40%` error rate, and single-probe `HALF_OPEN` gating to prevent thundering-herd retries.
+- **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) preserve `ai_original_score`, embed into `calibration_memory`, and retrieve semantically matched hints (`similarity >= 0.30`) into future evaluations.
 
 ---
 
-## 50-Resume Evaluation Benchmark (Deterministic Offline Simulation)
+## Evaluation Benchmarks
 
-> **Methodology Note**: This benchmark is a **deterministic offline pipeline simulation (`LLM_MOCK_MODE=true`)** against live PostgreSQL 16 `pgvector` HNSW + GIN indexes to make recall, hallucination-guardrail, and tiered-routing token/cost deltas 100% reproducible without API billing variance. Live cloud API end-to-end execution is separately supported via Google AI Studio + SiliconFlow free tier (`LLM_MOCK_MODE=false`).
+### 1. 50-Resume Deterministic Offline Regression Harness (`LLM_MOCK_MODE=true`)
 
-Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthetic anonymized technical PDF resumes including 10 S-tier golden resumes and 8 deliberately inflated CRUD/tutorial negative samples) with strictly non-overlapping `benchmark_chunks` (zero data leakage), executed via [`eval/run_eval.py`](eval/run_eval.py) against live PostgreSQL 16 `pgvector`:
+> **Methodology Note**: This 50-resume benchmark is a **Deterministic Offline Regression Harness (`LLM_MOCK_MODE=true`)** against live PostgreSQL 16 `pgvector` HNSW + GIN indexes so recall, hallucination-guardrail, and tiered-routing token/cost deltas remain 100% reproducible without API billing variance.
 
-| Metric | Baseline (Serial Single-LLM) | HirePilot Full (Async + Hybrid RAG + LangGraph + Tiered Router) | Improvement |
+Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthetic anonymized technical PDF resumes including 10 S-tier golden resumes and 8 deliberately inflated CRUD/tutorial negative samples) with strictly non-overlapping `benchmark_chunks` (zero data leakage), executed via [`eval/run_eval.py`](eval/run_eval.py):
+
+| Metric | Baseline (Serial Single-LLM Simulation) | HirePilot Full (Async + Hybrid RAG + LangGraph + Tiered Router) | Improvement |
 | :--- | :---: | :---: | :---: |
 | **Top-10 Golden Recall** | 100.0% (10/10) | **100.0% (10/10)** | **Stable 100%** |
 | **Unsupported Hallucination Rate** | 30.0% | **0.0%** | **-30.0 pp** |
@@ -66,6 +68,19 @@ Generated via [`eval/generate_dataset.py`](eval/generate_dataset.py) (50 synthet
 | **Estimated Batch Cost (USD)** | $0.2281 | **$0.0433** | **-81.0%** |
 
 - **Tiered Routing Split**: 26 / 50 resumes resolved on **Tier-1 Light Only**; 24 / 50 high-scoring or contested resumes escalated to **Tier-2 Frontier**.
+
+### 2. Live Cloud LLM Comparison (`LLM_MOCK_MODE=false`, 10-Resume Stratified Sample)
+
+Executed via `uv run python ../eval/run_eval.py --live --sample 10` against real Google AI Studio (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`) + SiliconFlow fallback (`Qwen/Qwen2.5-7B-Instruct`) on a stratified sample (3 S-tier golden, 4 mid-tier A/B, 3 inflated CRUD negatives):
+
+| Metric | Live Serial Baseline (Tier-1 Single Prompt) | Live HirePilot Full (Hybrid RAG + LangGraph + Tiered Routing) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Top-3 Golden Recall** | 66.7% (2/3) | **66.7% (2/3)** | Real cloud API scoring |
+| **Unsupported Hallucination Rate** | 0.0% (0/25) | **0.0% (0/33)** | 33 verbatim-verified quotes |
+| **Inflated Negatives in Top-3** | 0 / 3 | **0 / 3 (Flagged: 3/3)** | Anti-inflation guardrails active |
+| **Wall-Clock Latency (10 Resumes)** | 12.49s | **50.65s** | Multi-agent + Reflection + 429 failover |
+| **Degraded Fallback Calls** | 0 | **0** | 6 Tier-1 · 2 Tier-2 · 2 SiliconFlow fallback |
+
 - Full report output: [`eval/EVAL_REPORT.md`](eval/EVAL_REPORT.md).
 
 ---
@@ -115,7 +130,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full 62-test PyTest suite (51 unit/security + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full 82-test PyTest suite (71 unit/security + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -128,12 +143,15 @@ npm install
 npm run dev
 ```
 
-### 3. Reproduce the 50-Resume Eval Benchmark
+### 3. Reproduce the Evaluation Benchmarks
 
 ```bash
 cd backend
 uv run python ../eval/generate_dataset.py
+# 50-resume deterministic offline regression harness (LLM_MOCK_MODE=true)
 uv run python ../eval/run_eval.py
+# Optional: 10-resume live cloud LLM comparison (requires API keys in .env)
+uv run python ../eval/run_eval.py --live --sample 10
 ```
 
 ---
@@ -154,7 +172,7 @@ HirePilot/
 │   │   ├── rag/                  # Section-aware PDF parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router + sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 62 PyTest unit, security, regression, and live container integration tests
+│   └── tests/                    # 82 PyTest unit, security, regression, and live container integration tests
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 3-view UI
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

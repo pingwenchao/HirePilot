@@ -10,39 +10,46 @@ SECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "education",
         re.compile(
-            r"^(?:#+\s*)?(?:education|academic background|教育背景|学历背景|教育经历)\b",
+            r"^(?:#+\s*)?(?:(?:education|academic background)\b|(?:教育背景|学历背景|教育经历))",
             re.IGNORECASE,
         ),
     ),
     (
         "experience",
         re.compile(
-            r"^(?:#+\s*)?(?:(?:work|internship|professional)\s+experience|experience|实习经历|工作经历)\b",
+            r"^(?:#+\s*)?(?:(?:(?:work|internship|professional)\s+experience|experience)\b|(?:实习经历|工作经历))",
             re.IGNORECASE,
         ),
     ),
     (
         "projects",
         re.compile(
-            r"^(?:#+\s*)?(?:selected\s+projects|projects|project\s+experience|项目经历|个人项目|开源项目)\b",
+            r"^(?:#+\s*)?(?:(?:selected\s+projects|projects|project\s+experience)\b|(?:项目经历|个人项目|开源项目))",
             re.IGNORECASE,
         ),
     ),
     (
         "skills",
         re.compile(
-            r"^(?:#+\s*)?(?:technical\s+skills|skills|技能清单|专业技能|技术栈)\b",
+            r"^(?:#+\s*)?(?:(?:technical\s+skills|skills)\b|(?:技能清单|专业技能|技术栈))",
             re.IGNORECASE,
         ),
     ),
     (
         "awards",
         re.compile(
-            r"^(?:#+\s*)?(?:awards|honors|honours|achievements|获奖经历|荣誉奖项)\b",
+            r"^(?:#+\s*)?(?:(?:awards|honors|honours|achievements)\b|(?:获奖经历|荣誉奖项))",
             re.IGNORECASE,
         ),
     ),
 ]
+
+SHORT_HEADER_SUFFIX_RE = re.compile(
+    r"^(?:介绍|概览|详情|总结|清单|列表|汇总|信息|背景|经历|成果|及成果|与成果|"
+    r"\d{4}(?:\s*[-~–—至/]\s*(?:\d{4}|至今|present|now))?|"
+    r"\([^)]{1,16}\)|（[^）]{1,16}）)$",
+    re.IGNORECASE,
+)
 
 GITHUB_URL_RE = re.compile(
     r"(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9._-]+)?)",
@@ -167,6 +174,9 @@ def parse_resume_sections(raw_text: str) -> dict[str, Any]:
             if len(line) <= 64 and stripped_trailing[0] in {"-", "—", "|", "·"}:
                 matched_section = sec_name
                 inline_remainder = stripped_trailing[1:].strip()
+                break
+            if len(line) <= 24 and SHORT_HEADER_SUFFIX_RE.fullmatch(stripped_trailing):
+                matched_section = sec_name
                 break
         if matched_section is not None:
             current_section = matched_section

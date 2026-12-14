@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import BenchmarkChunk
 from app.db.session import get_db
+from app.rag.embeddings import EmbeddingServiceError
 from app.rag.retriever import import_benchmark_chunks
 from app.schemas import BenchmarkItemOut, BenchmarkListResponse
 
@@ -18,17 +19,18 @@ class BenchmarkItemIn(BaseModel):
     role_category: str = Field(..., min_length=1, max_length=64)
     section_type: str = Field(..., min_length=1, max_length=32)
     tier_label: str = Field(..., pattern="^[SABC]$")
-    content: str = Field(..., min_length=10)
+    content: str = Field(..., min_length=10, max_length=20000)
     metadata: dict[str, Any] | None = None
 
 
 class BenchmarkImportRequest(BaseModel):
-    items: list[BenchmarkItemIn] = Field(..., min_length=1)
+    items: list[BenchmarkItemIn] = Field(..., min_length=1, max_length=200)
 
 
 class BenchmarkImportResponse(BaseModel):
     imported_count: int
     ids: list[UUID]
+    skipped_duplicates: int = 0
 
 
 @router.post(
@@ -45,11 +47,22 @@ async def import_benchmarks(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one benchmark item is required.",
         )
-    ids = await import_benchmark_chunks(
-        db,
-        [item.model_dump() for item in payload.items],
+    try:
+        ids = await import_benchmark_chunks(
+            db,
+            [item.model_dump() for item in payload.items],
+        )
+    except EmbeddingServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    skipped = max(0, len(payload.items) - len(ids))
+    return BenchmarkImportResponse(
+        imported_count=len(ids),
+        ids=ids,
+        skipped_duplicates=skipped,
     )
-    return BenchmarkImportResponse(imported_count=len(ids), ids=ids)
 
 
 @router.get("", response_model=BenchmarkListResponse)

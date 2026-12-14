@@ -1,12 +1,15 @@
 import asyncio
+import logging
 import time
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import redis.asyncio as aioredis
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.agent.graph import build_screening_graph, infer_role_category
+from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
 from app.agent.memory import retrieve_calibration_hints
 from app.db.models import ResumeTask, ScreeningBatch
 from app.queue.streams import get_parse_cache, set_parse_cache
@@ -16,6 +19,15 @@ from app.rag.reranker import RerankClient
 from app.rag.retriever import hybrid_search_benchmarks
 from app.router.model_router import TieredModelRouter
 from app.services.processor import ProcessingResult, StageCallback
+
+logger = logging.getLogger("hirepilot.services.langgraph_processor")
+
+RELEASE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
 
 
 class LangGraphResumeProcessor:
@@ -35,6 +47,110 @@ class LangGraphResumeProcessor:
         self.embedding_client = embedding_client or EmbeddingClient()
         self.rerank_client = rerank_client or RerankClient()
         self.github_live_enabled = github_live_enabled
+        self._planner_locks: dict[str, asyncio.Lock] = {}
+
+    def _get_planner_lock(self, batch_id: str) -> asyncio.Lock:
+        lock = self._planner_locks.get(batch_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._planner_locks[batch_id] = lock
+        return lock
+
+    async def _ensure_batch_rubric(
+        self,
+        *,
+        batch: ScreeningBatch,
+        role_category: str,
+        redis: aioredis.Redis,
+    ) -> tuple[dict[str, Any], int, Decimal, bool, bool]:
+        """Single-flight planner guard preventing concurrent tasks from running Planner N times."""
+        if batch.rubric_json:
+            return (dict(batch.rubric_json), 0, Decimal(0), False, False)
+
+        batch_key = str(batch.id)
+        local_lock = self._get_planner_lock(batch_key)
+        redis_lock_key = f"hirepilot:lock:planner:{batch_key}"
+        lock_token = uuid4().hex
+
+        async with local_lock:
+            # Fast re-check after acquiring local lock
+            async with self.session_factory() as db_session:
+                existing = (
+                    await db_session.execute(
+                        select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
+                    )
+                ).scalar_one_or_none()
+            if existing:
+                batch.rubric_json = dict(existing)
+                return (dict(existing), 0, Decimal(0), False, False)
+
+            acquired = False
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                try:
+                    acquired = bool(
+                        await redis.set(redis_lock_key, lock_token, nx=True, px=30000)
+                    )
+                except Exception:
+                    logger.debug("Redis planner lock unavailable; proceeding with DB CAS.", exc_info=True)
+                    break
+                if acquired:
+                    break
+                await asyncio.sleep(0.1)
+                async with self.session_factory() as db_session:
+                    existing = (
+                        await db_session.execute(
+                            select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
+                        )
+                    ).scalar_one_or_none()
+                if existing:
+                    batch.rubric_json = dict(existing)
+                    return (dict(existing), 0, Decimal(0), False, False)
+
+            try:
+                async with self.session_factory() as db_session:
+                    existing = (
+                        await db_session.execute(
+                            select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
+                        )
+                    ).scalar_one_or_none()
+                if existing:
+                    batch.rubric_json = dict(existing)
+                    return (dict(existing), 0, Decimal(0), False, False)
+
+                rubric, _resolved_role, tok, cost, used_fallback, degraded = await plan_batch_rubric(
+                    self.router,
+                    job_title=batch.job_title,
+                    jd_text=batch.jd_text,
+                    role_category=role_category,
+                )
+
+                # Conditional UPDATE ... WHERE rubric_json IS NULL so concurrent writers never clobber
+                async with self.session_factory() as db_session:
+                    await db_session.execute(
+                        update(ScreeningBatch)
+                        .where(
+                            ScreeningBatch.id == batch.id,
+                            ScreeningBatch.rubric_json.is_(None),
+                        )
+                        .values(rubric_json=rubric)
+                    )
+                    await db_session.commit()
+                    canonical = (
+                        await db_session.execute(
+                            select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
+                        )
+                    ).scalar_one_or_none()
+
+                final_rubric = dict(canonical or rubric)
+                batch.rubric_json = final_rubric
+                return (final_rubric, tok, cost, used_fallback, degraded)
+            finally:
+                if acquired:
+                    try:
+                        await redis.eval(RELEASE_LOCK_LUA, 1, redis_lock_key, lock_token)
+                    except Exception:  # noqa: BLE001
+                        logger.debug("Ignoring error releasing planner lock %s", redis_lock_key)
 
     async def process(
         self,
@@ -109,6 +225,25 @@ class LangGraphResumeProcessor:
             )
         memory_hints = [m["prompt_hint"] for m in memory_records]
 
+        # Step 2.5: Ensure batch rubric via single-flight planner lock
+        initial_rubric = dict(batch.rubric_json or checkpoint.get("rubric") or {})
+        planner_tokens = 0
+        planner_cost = Decimal(0)
+        planner_fallback = False
+        planner_degraded = False
+        if not initial_rubric:
+            (
+                initial_rubric,
+                planner_tokens,
+                planner_cost,
+                planner_fallback,
+                planner_degraded,
+            ) = await self._ensure_batch_rubric(
+                batch=batch,
+                role_category=role_category,
+                redis=redis,
+            )
+
         # Step 3: Execute 4-node LangGraph state machine with ANALYZING/VERIFYING checkpoints
         async def stage_notifier(stage: str) -> None:
             await on_stage(stage, {"cached": cache_hit})
@@ -126,12 +261,16 @@ class LangGraphResumeProcessor:
             checkpoint_notifier=checkpoint_notifier,
             github_live_enabled=self.github_live_enabled,
         )
+        initial_tokens = int(checkpoint.get("token_usage", 0)) + planner_tokens
+        initial_cost = Decimal(str(checkpoint.get("estimated_cost", "0"))) + planner_cost
+        initial_tier = "fallback" if planner_fallback else str(checkpoint.get("model_tier_used", "light_only"))
+        initial_degraded = bool(checkpoint.get("degraded", False)) or planner_degraded
         initial_state: dict[str, Any] = {
             "task_id": str(task.id),
             "job_title": batch.job_title,
             "role_category": role_category,
             "jd_text": batch.jd_text,
-            "rubric": dict(batch.rubric_json or checkpoint.get("rubric") or {}),
+            "rubric": initial_rubric,
             "raw_text": raw_text,
             "parsed_resume": parsed_sections,
             "rag_benchmarks": rag_benchmarks,
@@ -140,9 +279,10 @@ class LangGraphResumeProcessor:
             "github_report": dict(checkpoint["github_report"]) if isinstance(checkpoint.get("github_report"), dict) else {},
             "completed_stages": list(completed_stages),
             "loop_count": 0,
-            "token_usage": int(checkpoint.get("token_usage", 0)),
-            "estimated_cost": str(checkpoint.get("estimated_cost", "0")),
-            "model_tier_used": str(checkpoint.get("model_tier_used", "light_only")),
+            "token_usage": initial_tokens,
+            "estimated_cost": str(initial_cost),
+            "model_tier_used": initial_tier,
+            "degraded": initial_degraded,
         }
         final_state = await graph.ainvoke(initial_state)
 
@@ -159,6 +299,7 @@ class LangGraphResumeProcessor:
                 "memory_hints_used": len(memory_hints),
                 "reflection_loops": final_out.get("reflection_loops", 0),
                 "low_confidence": final_out.get("low_confidence", False),
+                "degraded": bool(final_out.get("degraded", False)),
             }
         )
         latency_ms = max(1, int((time.perf_counter() - started) * 1000))

@@ -102,6 +102,12 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
   const interviewQuestions = Array.isArray(task?.interview_questions)
     ? task.interview_questions
     : [];
+  const finalReport = (
+    task as (TaskDetail & { final_report_json?: { degraded?: boolean } | null }) | null
+  )?.final_report_json;
+  const isDegraded =
+    Boolean(task?.checkpoint_state && task.checkpoint_state["degraded"] === true) ||
+    Boolean(finalReport?.degraded === true);
 
   return (
     <div
@@ -171,6 +177,23 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
 
             {/* Right: Evidence Chain, GitHub MCP, Interview Questions, Calibration Memory */}
             <div className="space-y-5 overflow-y-auto p-5 lg:col-span-7">
+              {/* Degraded Mode Warning Banner */}
+              {isDegraded && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div>
+                    <div className="font-semibold text-amber-300">
+                      Degraded Evaluation Mode (Deterministic Fallback)
+                    </div>
+                    <p className="mt-0.5 text-amber-200/90">
+                      Primary and fallback LLM providers were unavailable during screening. Scores
+                      and quotes were produced by deterministic local rules and should be reviewed
+                      manually.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Sub-scores */}
               {task.sub_scores && typeof task.sub_scores === "object" && (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -220,9 +243,15 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
                     >
                       <div className="flex items-center justify-between text-[10px] uppercase text-slate-400">
                         <span>{eq?.dimension || "evidence"}</span>
-                        <span className="inline-flex items-center gap-1 text-emerald-400">
-                          <CheckCircle2 className="h-3 w-3" /> Verbatim Verified
-                        </span>
+                        {eq?.verified_in_resume === true ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-400">
+                            <CheckCircle2 className="h-3 w-3" /> Verbatim Verified
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-400">
+                            <AlertTriangle className="h-3 w-3" /> Unverified / Degraded
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 italic text-slate-200">&ldquo;{eq?.quote || ""}&rdquo;</p>
                     </div>

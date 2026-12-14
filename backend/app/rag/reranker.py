@@ -71,17 +71,34 @@ class RerankClient:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(self.base_url, headers=headers, json=payload)
                 resp.raise_for_status()
-                results = resp.json().get("results", [])
+                body = resp.json()
+                results = body.get("results", []) if isinstance(body, dict) else []
+
+            if not isinstance(results, list):
+                return self._local_rerank(query, candidates, top_n)
 
             reranked: list[dict[str, Any]] = []
+            seen_indices: set[int] = set()
             for item in results:
-                idx = int(item["index"])
-                entry = dict(candidates[idx])
+                if not isinstance(item, dict):
+                    continue
+                raw_idx = item.get("index")
+                if (
+                    isinstance(raw_idx, bool)
+                    or not isinstance(raw_idx, int)
+                    or not (0 <= raw_idx < len(candidates))
+                    or raw_idx in seen_indices
+                ):
+                    continue
+                seen_indices.add(raw_idx)
+                entry = dict(candidates[raw_idx])
                 entry["rerank_score"] = float(item.get("relevance_score", 0.0))
                 reranked.append(entry)
+            if not reranked:
+                return self._local_rerank(query, candidates, top_n)
             reranked.sort(key=lambda x: x["rerank_score"], reverse=True)
             return reranked[:top_n]
-        except (httpx.HTTPError, KeyError, ValueError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             return self._local_rerank(query, candidates, top_n)
 
     @staticmethod

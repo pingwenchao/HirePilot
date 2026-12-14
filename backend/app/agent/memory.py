@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -6,8 +7,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import CalibrationMemory, ResumeTask
-from app.rag.embeddings import EmbeddingClient
+from app.rag.embeddings import EmbeddingClient, EmbeddingServiceError
 from app.rag.retriever import format_pgvector
+
+logger = logging.getLogger("hirepilot.agent.memory")
 
 MEMORY_SEARCH_SQL = text(
     """
@@ -16,6 +19,7 @@ MEMORY_SEARCH_SQL = text(
     FROM calibration_memory
     WHERE role_category = :role_category
       AND embedding IS NOT NULL
+      AND (1.0 - (embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
     ORDER BY embedding <=> CAST(:query_vec AS vector) ASC
     LIMIT :top_k;
     """
@@ -32,9 +36,15 @@ async def store_calibration_feedback(
     embedding_client: EmbeddingClient | None = None,
 ) -> CalibrationMemory:
     embedder = embedding_client or EmbeddingClient()
-    original = task.final_score if task.final_score is not None else Decimal("0.00")
     embed_input = f"{role_category} | {reason} | {(task.raw_text or '')[:400]}"
+    # Fail-fast before mutating DB rows if remote embedding service is unavailable in live mode
     vec = await embedder.embed_text(embed_input)
+
+    if task.ai_original_score is None:
+        task.ai_original_score = (
+            task.final_score if task.final_score is not None else Decimal("0.00")
+        )
+    original = task.ai_original_score
 
     memory = CalibrationMemory(
         role_category=role_category,
@@ -57,15 +67,25 @@ async def retrieve_calibration_hints(
     query_text: str,
     role_category: str,
     top_k: int = 3,
+    min_similarity: float = 0.30,
     embedding_client: EmbeddingClient | None = None,
 ) -> list[dict[str, Any]]:
     embedder = embedding_client or EmbeddingClient()
-    query_vec = await embedder.embed_text(query_text)
+    try:
+        query_vec = await embedder.embed_text(query_text)
+    except EmbeddingServiceError as exc:
+        logger.warning(
+            "Embedding service unavailable (%s); skipping calibration memory hints.",
+            exc,
+        )
+        return []
+
     result = await session.execute(
         MEMORY_SEARCH_SQL,
         {
             "query_vec": format_pgvector(query_vec),
             "role_category": role_category,
+            "min_similarity": min_similarity,
             "top_k": top_k,
         },
     )

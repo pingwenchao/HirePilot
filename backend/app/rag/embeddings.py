@@ -14,6 +14,10 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_+#.]+|[\u4e00-\u9fff]{1,2}")
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
+class EmbeddingServiceError(RuntimeError):
+    """Raised when the remote embedding API fails in live mode."""
+
+
 def deterministic_local_embedding(text: str, dim: int = 1024) -> list[float]:
     """Deterministic L2-normalized feature-hashed embedding for offline tests & mock mode."""
     vec = [0.0] * dim
@@ -100,12 +104,19 @@ class EmbeddingClient:
                         continue
                     break
 
-        if not isinstance(data, dict) or not isinstance(data.get("data"), list):
-            logger.warning(
-                "Embedding API call failed (%s); falling back to deterministic local embedding.",
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("data"), list)
+            or len(data["data"]) != len(texts)
+        ):
+            logger.error(
+                "Embedding API call failed after %d attempt(s) in live mode: %s",
+                max_attempts,
                 last_exc,
             )
-            return [deterministic_local_embedding(t, self.dim) for t in texts]
+            raise EmbeddingServiceError(
+                f"Remote embedding service unavailable after {max_attempts} attempt(s): {last_exc}"
+            ) from last_exc
 
         ordered = sorted(data["data"], key=lambda item: item["index"])
         vectors: list[list[float]] = []

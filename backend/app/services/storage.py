@@ -1,5 +1,6 @@
 import hashlib
 import re
+import time
 from pathlib import Path
 from uuid import UUID
 
@@ -47,3 +48,41 @@ def remove_uploaded_files(paths: list[Path]) -> None:
                 directory.rmdir()
         except OSError:
             pass
+
+
+def cleanup_expired_uploads(
+    upload_dir: str | Path,
+    *,
+    ttl_hours: float = 72.0,
+    active_batch_ids: set[str] | None = None,
+) -> int:
+    """Delete expired uploaded files outside active/non-terminal batches and prune empty dirs."""
+    root = Path(upload_dir)
+    if not root.exists() or not root.is_dir():
+        return 0
+
+    cutoff = time.time() - max(0.0, ttl_hours) * 3600.0
+    protected = active_batch_ids or set()
+    removed = 0
+
+    for entry in root.iterdir():
+        if not entry.is_dir():
+            continue
+        if entry.name in protected:
+            continue
+        for file_path in list(entry.iterdir()):
+            if not file_path.is_file():
+                continue
+            try:
+                if file_path.stat().st_mtime < cutoff:
+                    file_path.unlink()
+                    removed += 1
+            except OSError:
+                continue
+        try:
+            if entry.exists() and not any(entry.iterdir()):
+                entry.rmdir()
+        except OSError:
+            pass
+
+    return removed

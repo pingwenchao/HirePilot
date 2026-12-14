@@ -7,6 +7,10 @@ from redis.exceptions import ResponseError
 PARSE_CACHE_PREFIX = "parse:v1:"
 PARSE_CACHE_TTL_SECONDS = 7 * 24 * 3600
 BATCH_EVENTS_PREFIX = "hirepilot:events:"
+ENQUEUED_DEDUP_PREFIX = "hirepilot:enqueued:"
+ENQUEUED_DEDUP_TTL_SECONDS = 300
+TASK_LOCK_PREFIX = "hirepilot:lock:task:"
+WORKER_HEARTBEAT_REDIS_KEY = "hirepilot:worker:heartbeat"
 
 
 def parse_cache_key(file_sha256: str) -> str:
@@ -15,6 +19,14 @@ def parse_cache_key(file_sha256: str) -> str:
 
 def batch_events_channel(batch_id: str) -> str:
     return f"{BATCH_EVENTS_PREFIX}{batch_id}"
+
+
+def enqueued_dedup_key(task_id: str) -> str:
+    return f"{ENQUEUED_DEDUP_PREFIX}{task_id}"
+
+
+def task_lock_key(task_id: str) -> str:
+    return f"{TASK_LOCK_PREFIX}{task_id}"
 
 
 async def ensure_consumer_group(
@@ -59,6 +71,8 @@ async def enqueue_task(
     task_id: str,
     batch_id: str,
     file_path: str,
+    *,
+    enqueued_ttl_seconds: int = ENQUEUED_DEDUP_TTL_SECONDS,
 ) -> str:
     message_id: str = await redis.xadd(
         stream_key,
@@ -68,6 +82,8 @@ async def enqueue_task(
             "file_path": file_path,
         },
     )
+    if enqueued_ttl_seconds > 0:
+        await redis.set(enqueued_dedup_key(task_id), "1", ex=enqueued_ttl_seconds)
     return message_id
 
 

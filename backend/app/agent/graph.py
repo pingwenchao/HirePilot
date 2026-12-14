@@ -62,6 +62,7 @@ class ScreeningState(TypedDict, total=False):
     model_tier_used: str
     token_usage: int
     estimated_cost: str
+    degraded: bool
     completed_stages: list[str]
 
 
@@ -346,6 +347,53 @@ def _build_interview_questions(
     return questions[:5]
 
 
+async def plan_batch_rubric(
+    router: TieredModelRouter,
+    *,
+    job_title: str,
+    jd_text: str,
+    role_category: str | None = None,
+) -> tuple[dict[str, Any], str, int, Decimal, bool, bool]:
+    """Generate batch-level JD rubric once and return (rubric, role_cat, tokens, cost, used_fallback, degraded)."""
+    role_cat = role_category or infer_role_category(job_title, jd_text)
+    jd_skills = sorted({m for m in HARD_TECH_RE.findall(jd_text)})[:8]
+
+    mock_rubric = {
+        "role_category": role_cat,
+        "weights": {
+            "experience": 30,
+            "project_depth": 30,
+            "impact": 25,
+            "originality": 15,
+        },
+        "must_haves": jd_skills or ["Python", "Backend Systems", "Testing"],
+        "red_flags": [
+            "Pure CRUD/tutorial clones without production scale or concurrency depth",
+            "Unverified superlatives without latency/QPS/accuracy evidence",
+        ],
+    }
+    res = await router.call_json(
+        tier="light",
+        system_prompt=(
+            "You are a Principal Engineering Hiring Planner. Return strict JSON with keys: "
+            "role_category, weights (experience, project_depth, impact, originality summing to 100), "
+            "must_haves (list), red_flags (list)."
+        ),
+        user_prompt=f"Job Title: {job_title}\nJD:\n{jd_text[:2000]}",
+        mock_payload=mock_rubric,
+    )
+    rubric = res.parsed_json or mock_rubric
+    resolved_role = str(rubric.get("role_category") or role_cat)
+    return (
+        rubric,
+        resolved_role,
+        res.total_tokens,
+        res.estimated_cost,
+        res.used_fallback,
+        res.degraded,
+    )
+
+
 def build_screening_graph(
     router: TieredModelRouter,
     *,
@@ -370,42 +418,21 @@ def build_screening_graph(
 
         job_title = state.get("job_title", "Backend / AI Engineer")
         jd_text = state.get("jd_text", "")
-        role_cat = state.get("role_category") or infer_role_category(job_title, jd_text)
-        jd_skills = sorted({m for m in HARD_TECH_RE.findall(jd_text)})[:8]
-
-        mock_rubric = {
-            "role_category": role_cat,
-            "weights": {
-                "experience": 30,
-                "project_depth": 30,
-                "impact": 25,
-                "originality": 15,
-            },
-            "must_haves": jd_skills or ["Python", "Backend Systems", "Testing"],
-            "red_flags": [
-                "Pure CRUD/tutorial clones without production scale or concurrency depth",
-                "Unverified superlatives without latency/QPS/accuracy evidence",
-            ],
-        }
-        res = await router.call_json(
-            tier="light",
-            system_prompt=(
-                "You are a Principal Engineering Hiring Planner. Return strict JSON with keys: "
-                "role_category, weights (experience, project_depth, impact, originality summing to 100), "
-                "must_haves (list), red_flags (list)."
-            ),
-            user_prompt=f"Job Title: {job_title}\nJD:\n{jd_text[:2000]}",
-            mock_payload=mock_rubric,
+        rubric, resolved_role, tok, cost, used_fallback, degraded = await plan_batch_rubric(
+            router,
+            job_title=job_title,
+            jd_text=jd_text,
+            role_category=state.get("role_category"),
         )
-        rubric = res.parsed_json or mock_rubric
         prev_tokens = int(state.get("token_usage", 0))
         prev_cost = Decimal(state.get("estimated_cost", "0"))
         return {
             "rubric": rubric,
-            "role_category": rubric.get("role_category", role_cat),
-            "token_usage": prev_tokens + res.total_tokens,
-            "estimated_cost": str(prev_cost + res.estimated_cost),
-            "model_tier_used": "fallback" if res.used_fallback else "light_only",
+            "role_category": resolved_role,
+            "token_usage": prev_tokens + tok,
+            "estimated_cost": str(prev_cost + cost),
+            "model_tier_used": "fallback" if used_fallback else "light_only",
+            "degraded": bool(state.get("degraded", False)) or degraded,
         }
 
     async def analyzer_node(state: ScreeningState) -> ScreeningState:
@@ -477,6 +504,7 @@ def build_screening_graph(
         tier_used = state.get("model_tier_used", "light_only")
         if res.used_fallback:
             tier_used = "fallback"
+        is_degraded = bool(state.get("degraded", False)) or res.degraded
 
         new_tokens = prev_tokens + res.total_tokens
         new_cost = str(prev_cost + res.estimated_cost)
@@ -491,6 +519,7 @@ def build_screening_graph(
                 "token_usage": new_tokens,
                 "estimated_cost": new_cost,
                 "model_tier_used": tier_used,
+                "degraded": is_degraded,
             },
         )
 
@@ -499,6 +528,7 @@ def build_screening_graph(
             "token_usage": new_tokens,
             "estimated_cost": new_cost,
             "model_tier_used": tier_used,
+            "degraded": is_degraded,
             "completed_stages": completed_stages,
         }
 
@@ -587,7 +617,9 @@ def build_screening_graph(
         for q in quotes:
             q_text = q.get("quote", "")
             if _quote_exists_in_resume(q_text, raw_text):
-                verified_quotes.append(q)
+                verified_entry = dict(q)
+                verified_entry["verified_in_resume"] = True
+                verified_quotes.append(verified_entry)
             else:
                 ungrounded_count += 1
 
@@ -622,6 +654,7 @@ def build_screening_graph(
         prev_tokens = int(state.get("token_usage", 0))
         prev_cost = Decimal(state.get("estimated_cost", "0"))
         tier_used = state.get("model_tier_used", "light_only")
+        is_degraded = bool(state.get("degraded", False))
 
         questions = _build_interview_questions(
             parsed_resume,
@@ -655,6 +688,7 @@ def build_screening_graph(
             prev_tokens += res.total_tokens
             prev_cost += res.estimated_cost
             tier_used = "fallback" if res.used_fallback else "light_plus_frontier"
+            is_degraded = is_degraded or res.degraded
 
             llm_ref = res.parsed_json if isinstance(res.parsed_json, dict) else mock_reflection
             # Hard programmatic guardrails ALWAYS override an overly lenient LLM
@@ -680,6 +714,7 @@ def build_screening_graph(
                 "token_usage": prev_tokens,
                 "estimated_cost": str(prev_cost),
                 "model_tier_used": tier_used,
+                "degraded": is_degraded,
             }
 
         # Enforce hard score cap on high-inflation resumes even on loop-cap exit
@@ -688,7 +723,16 @@ def build_screening_graph(
 
         # Either passed OR loop cap reached (graceful low-confidence exit)
         low_confidence = not passed and loop_count >= MAX_REFLECTION_LOOPS
-        final_quotes = verified_quotes or _extract_verbatim_quotes(raw_text, limit=3)
+        raw_final_quotes = verified_quotes or _extract_verbatim_quotes(raw_text, limit=3)
+        final_quotes: list[dict[str, Any]] = []
+        for q in raw_final_quotes:
+            q_entry = dict(q)
+            if is_degraded:
+                q_entry["verified_in_resume"] = False
+            else:
+                q_entry["verified_in_resume"] = bool(q_entry.get("verified_in_resume", False))
+            final_quotes.append(q_entry)
+
         final_output = {
             "final_score": round(max(0.0, min(100.0, draft_score)), 2),
             "sub_scores": draft.get("sub_scores") if isinstance(draft.get("sub_scores"), dict) else {},
@@ -697,6 +741,7 @@ def build_screening_graph(
             "interview_questions": questions,
             "github_verification": state.get("github_report") or {},
             "low_confidence": low_confidence,
+            "degraded": is_degraded,
             "reflection_loops": loop_count,
         }
         return {
@@ -706,6 +751,7 @@ def build_screening_graph(
             "token_usage": prev_tokens,
             "estimated_cost": str(prev_cost),
             "model_tier_used": tier_used,
+            "degraded": is_degraded,
         }
 
     def route_after_reflection(state: ScreeningState) -> str:

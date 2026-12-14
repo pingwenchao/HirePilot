@@ -18,7 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -256,13 +256,20 @@ async def create_batch(
         raise
 
     for task_id, saved_path in enqueued_payloads:
-        await enqueue_task(
-            redis,
-            stream_key=settings.redis_stream_key,
-            task_id=str(task_id),
-            batch_id=str(batch_id),
-            file_path=saved_path,
-        )
+        try:
+            await enqueue_task(
+                redis,
+                stream_key=settings.redis_stream_key,
+                task_id=str(task_id),
+                batch_id=str(batch_id),
+                file_path=saved_path,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to enqueue task %s for batch %s; left PENDING for orphan sweeper recovery.",
+                task_id,
+                batch_id,
+            )
 
     return BatchCreateResponse(
         batch_id=batch_id,
@@ -421,15 +428,22 @@ async def retry_failed_tasks(
     batch_id: UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> RetryFailedResponse:
-    batch = await db.get(ScreeningBatch, batch_id)
+    batch_res = await db.execute(
+        select(ScreeningBatch)
+        .where(ScreeningBatch.id == batch_id)
+        .with_for_update()
+    )
+    batch = batch_res.scalar_one_or_none()
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
 
     result = await db.execute(
-        select(ResumeTask).where(
+        select(ResumeTask)
+        .where(
             ResumeTask.batch_id == batch_id,
             ResumeTask.status == "FAILED",
         )
+        .with_for_update()
     )
     failed_tasks = list(result.scalars().all())
     if not failed_tasks:
@@ -437,7 +451,14 @@ async def retry_failed_tasks(
 
     settings = get_settings()
     redis = get_redis()
-    await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
+    try:
+        await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
+    except Exception:
+        logger.exception(
+            "Unable to ensure Redis consumer group during retry-failed for batch %s; "
+            "tasks will still be reset to PENDING for sweeper recovery.",
+            batch_id,
+        )
 
     requeued_ids: list[UUID] = []
     for task in failed_tasks:
@@ -446,7 +467,21 @@ async def retry_failed_tasks(
         task.error_message = None
         requeued_ids.append(task.id)
 
-    batch.failed_files = 0
+    await db.flush()
+    completed_q = await db.execute(
+        select(func.count(ResumeTask.id)).where(
+            ResumeTask.batch_id == batch_id,
+            ResumeTask.status == "SUCCEEDED",
+        )
+    )
+    failed_q = await db.execute(
+        select(func.count(ResumeTask.id)).where(
+            ResumeTask.batch_id == batch_id,
+            ResumeTask.status == "FAILED",
+        )
+    )
+    batch.completed_files = int(completed_q.scalar_one())
+    batch.failed_files = int(failed_q.scalar_one())
     batch.status = "RUNNING"
     await db.commit()
 
@@ -456,13 +491,20 @@ async def retry_failed_tasks(
             / str(batch_id)
             / f"{task.id}_{sanitize_filename(task.filename)}"
         )
-        await enqueue_task(
-            redis,
-            stream_key=settings.redis_stream_key,
-            task_id=str(task.id),
-            batch_id=str(batch_id),
-            file_path=str(expected_path),
-        )
+        try:
+            await enqueue_task(
+                redis,
+                stream_key=settings.redis_stream_key,
+                task_id=str(task.id),
+                batch_id=str(batch_id),
+                file_path=str(expected_path),
+            )
+        except Exception:
+            logger.exception(
+                "Failed to re-enqueue retried task %s for batch %s; left PENDING for orphan sweeper.",
+                task.id,
+                batch_id,
+            )
 
     return RetryFailedResponse(
         batch_id=batch_id,

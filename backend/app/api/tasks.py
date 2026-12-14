@@ -10,6 +10,7 @@ from app.agent.graph import infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.session import get_db
+from app.rag.embeddings import EmbeddingServiceError
 from app.schemas import TaskDetailResponse, TaskFeedbackItem, TaskFeedbackListResponse
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
@@ -65,13 +66,19 @@ async def submit_task_feedback(
         else:
             role_category = "backend"
 
-    memory = await store_calibration_feedback(
-        db,
-        task=task,
-        role_category=role_category,
-        adjusted_score=Decimal(f"{payload.adjusted_score:.2f}"),
-        reason=payload.reason,
-    )
+    try:
+        memory = await store_calibration_feedback(
+            db,
+            task=task,
+            role_category=role_category,
+            adjusted_score=Decimal(f"{payload.adjusted_score:.2f}"),
+            reason=payload.reason,
+        )
+    except EmbeddingServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     return FeedbackResponse(
         id=memory.id,
         resume_task_id=task.id,

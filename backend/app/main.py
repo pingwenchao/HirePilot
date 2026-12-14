@@ -1,3 +1,4 @@
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -15,6 +16,8 @@ from app.config import get_settings
 from app.db.redis_client import check_redis_health, close_redis
 from app.db.session import check_postgres_health, close_engine
 
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
 
 class RequestIDMiddleware:
     """Pure ASGI middleware that attaches X-Request-ID without buffering SSE streams."""
@@ -30,7 +33,9 @@ class RequestIDMiddleware:
         incoming_id = ""
         for header_name, header_val in scope.get("headers", []):
             if header_name.lower() == b"x-request-id":
-                incoming_id = header_val.decode("latin-1").strip()[:128]
+                candidate = header_val.decode("latin-1").strip()
+                if REQUEST_ID_RE.fullmatch(candidate):
+                    incoming_id = candidate
                 break
 
         request_id = incoming_id or uuid4().hex
