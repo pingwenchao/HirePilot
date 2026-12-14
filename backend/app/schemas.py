@@ -27,6 +27,8 @@ class TaskSummary(BaseModel):
     sub_scores: dict[str, Any] | None = None
     inflation_flags: list[Any] | dict[str, Any] | None = None
     model_tier_used: str | None = None
+    pipeline_stage: str = "NEW"
+    reviewer_notes: str | None = None
     token_usage: int
     latency_ms: int
     error_message: str | None = None
@@ -71,6 +73,8 @@ class TaskDetailResponse(BaseModel):
     inflation_flags: list[Any] | dict[str, Any] | None = None
     interview_questions: list[Any] | dict[str, Any] | None = None
     model_tier_used: str | None = None
+    pipeline_stage: str = "NEW"
+    reviewer_notes: str | None = None
     token_usage: int
     latency_ms: int
     error_message: str | None = None
@@ -163,4 +167,41 @@ class SystemMetricsResponse(BaseModel):
     runtime: dict[str, Any]
     counts: dict[str, Any]
     tier_distribution: dict[str, int]
+    score_buckets: dict[str, int] = {}
+    pipeline_counts: dict[str, int] = {}
     queue: dict[str, Any]
+
+
+class TalentPoolItem(BaseModel):
+    id: UUID
+    batch_id: UUID
+    job_title: str
+    filename: str
+    status: str
+    final_score: float | None = None
+    sub_scores: dict[str, Any] | None = None
+    inflation_flags: list[Any] | dict[str, Any] | None = None
+    model_tier_used: str | None = None
+    pipeline_stage: str = "NEW"
+    reviewer_notes: str | None = None
+    skills: list[str] = []
+    token_usage: int = 0
+    latency_ms: int = 0
+    created_at: datetime
+
+
+class TalentPoolListResponse(BaseModel):
+    count: int
+    items: list[TalentPoolItem]
+
+
+class StageUpdateResponse(BaseModel):
+    task_id: UUID
+    pipeline_stage: str
+    reviewer_notes: str | None = None
+
+
+class BulkStageResponse(BaseModel):
+    batch_id: UUID
+    pipeline_stage: str
+    updated_count: int

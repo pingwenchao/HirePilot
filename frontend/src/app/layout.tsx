@@ -6,9 +6,12 @@ import { ThemeProvider } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "HirePilot — Technical Resume Screening Workbench",
+  title: "HirePilot — Technical Screening Workbench",
   description:
-    "Evidence-first multi-agent technical resume evaluation powered by LangGraph, Hybrid BM25+pgvector RAG, SSRF-hardened GitHub MCP verification, and Calibration Memory.",
+    "Evidence-first multi-agent technical resume screening powered by LangGraph, Hybrid BM25+pgvector RAG, SSRF-hardened GitHub MCP verification, and Calibration Memory.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export default function RootLayout({
@@ -18,12 +21,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen font-sans antialiased selection:bg-teal-500/20">
+      <body className="min-h-screen font-sans text-[14px] leading-[1.5] antialiased selection:bg-[#0071E3]/15">
         <ThemeProvider>
           <LanguageProvider>
             <ToastProvider>
               <AppHeader />
-              <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+              <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">{children}</main>
             </ToastProvider>
           </LanguageProvider>
         </ThemeProvider>

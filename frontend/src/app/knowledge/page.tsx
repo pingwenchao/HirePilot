@@ -112,13 +112,13 @@ export default function KnowledgePage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 sm:text-2xl">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             {t.knowledgeTitle}
           </h1>
-          <p className="mt-1 max-w-2xl text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.knowledgeSubtitle}
           </p>
         </div>
@@ -127,12 +127,12 @@ export default function KnowledgePage() {
           type="button"
           onClick={handleSeed}
           disabled={seeding}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
         >
           {seeding ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <Database className="h-3.5 w-3.5 text-zinc-500" />
+            <Database className="h-4 w-4 text-[#6E6E73]" />
           )}
           <span>{t.seedBenchmarksBtn}</span>
         </button>
@@ -140,14 +140,14 @@ export default function KnowledgePage() {
 
       {/* Tabs & Role Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="inline-flex rounded-full border border-black/[0.07] bg-white p-1 dark:border-white/[0.1] dark:bg-[#161617]">
           <button
             type="button"
             onClick={() => setActiveTab("benchmarks")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[14px] leading-[1.4] font-medium transition ${
               activeTab === "benchmarks"
-                ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
             }`}
           >
             <Database className="h-3.5 w-3.5" />
@@ -158,10 +158,10 @@ export default function KnowledgePage() {
           <button
             type="button"
             onClick={() => setActiveTab("memory")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[14px] leading-[1.4] font-medium transition ${
               activeTab === "memory"
-                ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
             }`}
           >
             <Brain className="h-3.5 w-3.5" />
@@ -174,7 +174,7 @@ export default function KnowledgePage() {
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
-          className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-700 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+          className="h-9 rounded-full border border-black/[0.08] bg-white px-4 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
         >
           <option value="">{t.allRolesFilter}</option>
           {ROLE_OPTIONS.map((r) => (
@@ -186,24 +186,23 @@ export default function KnowledgePage() {
       </div>
 
       {activeTab === "benchmarks" ? (
-        <div className="space-y-5">
-          {/* Add Benchmark Form */}
+        <div className="space-y-6">
           <form
             onSubmit={handleAddBenchmark}
-            className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900"
+            className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]"
           >
-            <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <div className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
               {t.addBenchmarkTitle}
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
                   {t.roleCategoryLabel}
                 </label>
                 <select
                   value={roleCategory}
                   onChange={(e) => setRoleCategory(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-xs text-zinc-900 outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                 >
                   {ROLE_OPTIONS.map((r) => (
                     <option key={r} value={r}>
@@ -213,13 +212,13 @@ export default function KnowledgePage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
                   {t.sectionTypeLabel}
                 </label>
                 <select
                   value={sectionType}
                   onChange={(e) => setSectionType(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-xs text-zinc-900 outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                 >
                   <option value="project">project</option>
                   <option value="experience">experience</option>
@@ -227,13 +226,13 @@ export default function KnowledgePage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
                   {t.tierLabelText}
                 </label>
                 <select
                   value={tierLabel}
                   onChange={(e) => setTierLabel(e.target.value as "S" | "A" | "B" | "C")}
-                  className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-xs text-zinc-900 outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                 >
                   <option value="S">S (Exemplary)</option>
                   <option value="A">A (Strong)</option>
@@ -243,7 +242,7 @@ export default function KnowledgePage() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
                 {t.contentLabelText}
               </label>
               <textarea
@@ -251,14 +250,14 @@ export default function KnowledgePage() {
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder={t.contentPlaceholder}
-                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                className="w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
               />
             </div>
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={submitting || content.trim().length < 10}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
               >
                 {submitting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -270,43 +269,42 @@ export default function KnowledgePage() {
             </div>
           </form>
 
-          {/* Benchmarks List */}
           {loading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
+              <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
             </div>
           ) : benchmarks.length === 0 ? (
-            <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
               {t.emptyBenchmarks}
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {benchmarks.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-start justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-zinc-800 dark:bg-zinc-900"
+                  className="flex items-start justify-between gap-4 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[1.4]">
                       <span
-                        className={`inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold ${
+                        className={`inline-flex h-5 w-5 items-center justify-center rounded-md font-bold ${
                           item.tier_label === "S"
                             ? "bg-emerald-600 text-white"
                             : item.tier_label === "A"
-                              ? "bg-blue-600 text-white"
+                              ? "bg-[#0071E3] text-white"
                               : item.tier_label === "B"
-                                ? "bg-zinc-600 text-white"
+                                ? "bg-[#6E6E73] text-white"
                                 : "bg-rose-600 text-white"
                         }`}
                       >
                         {item.tier_label}
                       </span>
-                      <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]">
                         {item.role_category}
                       </span>
-                      <span className="text-[11px] text-zinc-400">{item.section_type}</span>
+                      <span className="text-[#6E6E73]">{item.section_type}</span>
                     </div>
-                    <p className="leading-relaxed text-zinc-800 dark:text-zinc-200">
+                    <p className="text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
                       {item.content}
                     </p>
                   </div>
@@ -316,12 +314,12 @@ export default function KnowledgePage() {
                     onClick={() => handleDeleteBenchmark(item.id)}
                     disabled={deletingId === item.id}
                     aria-label={t.deleteBtn}
-                    className="shrink-0 rounded p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                    className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                   >
                     {deletingId === item.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     )}
                   </button>
                 </div>
@@ -331,32 +329,34 @@ export default function KnowledgePage() {
         </div>
       ) : loading ? (
         <div className="flex justify-center py-12">
-          <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
+          <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
         </div>
       ) : memoryRules.length === 0 ? (
-        <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
           {t.emptyMemory}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {memoryRules.map((rule) => (
             <div
               key={rule.id}
-              className="flex items-start justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.02)] dark:border-zinc-800 dark:bg-zinc-900"
+              className="flex items-start justify-between gap-4 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
             >
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
-                  <span className="tabular-nums rounded bg-teal-50 px-2 py-0.5 font-semibold text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2.5 text-[12px] leading-[1.4]">
+                  <span className="tabular-nums rounded-full bg-[#0071E3]/10 px-2.5 py-0.5 font-semibold text-[#0071E3] dark:text-[#2997FF]">
                     {rule.original_score.toFixed(1)} → {rule.adjusted_score.toFixed(1)}
                   </span>
-                  <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                  <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]">
                     {rule.role_category}
                   </span>
-                  <span className="text-zinc-400">
+                  <span className="text-[#6E6E73]">
                     {new Date(rule.created_at).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}
                   </span>
                 </div>
-                <p className="leading-relaxed text-zinc-800 dark:text-zinc-200">{rule.reason}</p>
+                <p className="text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {rule.reason}
+                </p>
               </div>
 
               <button
@@ -364,12 +364,12 @@ export default function KnowledgePage() {
                 onClick={() => handleDeleteMemory(rule.id)}
                 disabled={deletingId === rule.id}
                 aria-label={t.deleteBtn}
-                className="shrink-0 rounded p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
               >
                 {deletingId === rule.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" />
                 )}
               </button>
             </div>

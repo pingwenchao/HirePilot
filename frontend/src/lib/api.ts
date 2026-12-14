@@ -1,6 +1,8 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
+export type PipelineStage = "NEW" | "SHORTLISTED" | "INTERVIEWING" | "OFFER" | "REJECTED";
+
 export interface BatchListItem {
   id: string;
   job_title: string;
@@ -56,11 +58,31 @@ export interface TaskSummary {
   sub_scores: Record<string, number> | null;
   inflation_flags: InflationFlag[] | null;
   model_tier_used: string | null;
+  pipeline_stage: PipelineStage | string;
+  reviewer_notes: string | null;
   token_usage: number;
   latency_ms: number;
   error_message: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface TalentPoolItem {
+  id: string;
+  batch_id: string;
+  job_title: string;
+  filename: string;
+  status: string;
+  final_score: number | null;
+  sub_scores: Record<string, number> | null;
+  inflation_flags: InflationFlag[] | null;
+  model_tier_used: string | null;
+  pipeline_stage: PipelineStage | string;
+  reviewer_notes: string | null;
+  skills: string[];
+  token_usage: number;
+  latency_ms: number;
+  created_at: string;
 }
 
 export interface BatchDetail {
@@ -180,12 +202,21 @@ export interface SystemMetricsResponse {
     fallback: number;
     other: number;
   };
+  score_buckets: Record<string, number>;
+  pipeline_counts: Record<string, number>;
   queue: {
     stream_length: number;
     dlq_length: number;
     worker_alive: boolean;
     worker_heartbeat_age_sec: number | null;
   };
+}
+
+export interface CustomWeights {
+  experience: number;
+  project_depth: number;
+  impact: number;
+  originality: number;
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -209,11 +240,15 @@ export async function listBatches(): Promise<BatchListItem[]> {
 export async function createBatch(
   jobTitle: string,
   jdText: string,
-  files: File[]
+  files: File[],
+  weights?: CustomWeights | null
 ): Promise<BatchCreateResponse> {
   const form = new FormData();
   form.append("job_title", jobTitle);
   form.append("jd_text", jdText);
+  if (weights) {
+    form.append("weights_json", JSON.stringify(weights));
+  }
   for (const file of files) {
     form.append("files", file);
   }
@@ -249,6 +284,54 @@ export async function retryFailedBatch(batchId: string): Promise<{ requeued_coun
     method: "POST",
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Retry failed"));
+  return res.json();
+}
+
+export async function bulkUpdateBatchStage(
+  batchId: string,
+  taskIds: string[],
+  pipelineStage: PipelineStage
+): Promise<{ updated_count: number }> {
+  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/bulk-stage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task_ids: taskIds, pipeline_stage: pipelineStage }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Bulk stage update failed"));
+  return res.json();
+}
+
+export async function listTalentPool(params?: {
+  q?: string;
+  minScore?: number;
+  pipelineStage?: string;
+  flaggedOnly?: boolean;
+}): Promise<TalentPoolItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.minScore !== undefined && params.minScore > 0) {
+    qs.set("min_score", String(params.minScore));
+  }
+  if (params?.pipelineStage) qs.set("pipeline_stage", params.pipelineStage);
+  if (params?.flaggedOnly) qs.set("flagged_only", "true");
+  qs.set("limit", "100");
+
+  const res = await fetch(`${API_BASE}/api/v1/tasks?${qs.toString()}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load talent pool"));
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function updateTaskStage(
+  taskId: string,
+  payload: { pipeline_stage?: PipelineStage; reviewer_notes?: string }
+): Promise<{ task_id: string; pipeline_stage: string; reviewer_notes: string | null }> {
+  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/stage`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to update stage"));
   return res.json();
 }
 

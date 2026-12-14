@@ -73,6 +73,7 @@ class ResumeTask(Base):
     __table_args__ = (
         Index("idx_resume_tasks_batch", "batch_id"),
         Index("idx_resume_tasks_sha256", "file_sha256"),
+        Index("idx_resume_tasks_pipeline_stage", "pipeline_stage"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -110,6 +111,10 @@ class ResumeTask(Base):
         JSONB, nullable=True
     )
     model_tier_used: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pipeline_stage: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="NEW", server_default=text("'NEW'")
+    )
+    reviewer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_usage: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

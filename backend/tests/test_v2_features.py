@@ -327,7 +327,13 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # Scalar query mocks in exact call order of /api/v1/system/metrics
     scalar_values = [3, 12, 10, 1, 15, 4]
+    all_sequences = [
+        [("light_only", 6), ("light_plus_frontier", 4), ("fallback", 1)],
+        [("NEW", 5), ("SHORTLISTED", 4), ("INTERVIEWING", 2), ("REJECTED", 1)],
+        [(91.5,), (86.0,), (78.0,), (64.0,), (42.0,)],
+    ]
     call_idx = 0
+    all_idx = 0
 
     class _MockResult:
         def __init__(self, mode: str, val=None) -> None:
@@ -341,10 +347,10 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
             return (42000, 0.0321)
 
         def all(self):
-            return [("light_only", 6), ("light_plus_frontier", 4), ("fallback", 1)]
+            return self._val
 
     async def fake_execute(_stmt):
-        nonlocal call_idx
+        nonlocal call_idx, all_idx
         if call_idx < len(scalar_values):
             val = scalar_values[call_idx]
             call_idx += 1
@@ -352,7 +358,9 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
         if call_idx == len(scalar_values):
             call_idx += 1
             return _MockResult("one")
-        return _MockResult("all")
+        rows = all_sequences[all_idx]
+        all_idx += 1
+        return _MockResult("all", rows)
 
     fake_db = MagicMock()
     fake_db.execute = fake_execute
@@ -374,5 +382,138 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
         assert body["tier_distribution"]["light_only"] == 6
         assert body["tier_distribution"]["light_plus_frontier"] == 4
         assert body["tier_distribution"]["fallback"] == 1
+        assert body["pipeline_counts"]["SHORTLISTED"] == 4
+        assert body["pipeline_counts"]["INTERVIEWING"] == 2
+        assert body["score_buckets"]["85-100"] == 2
+        assert body["score_buckets"]["72-84"] == 1
+        assert body["score_buckets"]["55-71"] == 1
+        assert body["score_buckets"]["0-54"] == 1
         assert body["queue"]["stream_length"] == 2
         assert body["queue"]["worker_alive"] is True
+
+
+@pytest.mark.asyncio
+async def test_talent_pool_and_stage_update_endpoints() -> None:
+    app = create_app()
+    task_id = uuid4()
+    batch_id = uuid4()
+    now = datetime.now(UTC)
+
+    fake_task = SimpleNamespace(
+        id=task_id,
+        batch_id=batch_id,
+        filename="alice_ai.pdf",
+        status="SUCCEEDED",
+        final_score=88.5,
+        sub_scores={"experience": 26, "project_depth": 27, "impact": 22, "originality": 13.5},
+        inflation_flags=[],
+        model_tier_used="light_plus_frontier",
+        pipeline_stage="NEW",
+        reviewer_notes=None,
+        parsed_sections={"skills": ["Python", "LangGraph", "pgvector"]},
+        token_usage=1400,
+        latency_ms=820,
+        created_at=now,
+    )
+
+    fake_res = MagicMock()
+    fake_res.all.return_value = [(fake_task, "AI Full-Stack Engineer")]
+
+    fake_db = MagicMock()
+    fake_db.execute = AsyncMock(return_value=fake_res)
+    fake_db.get = AsyncMock(return_value=fake_task)
+    fake_db.commit = AsyncMock()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        pool_resp = await client.get("/api/v1/tasks?q=alice&min_score=80")
+        assert pool_resp.status_code == 200
+        pool_data = pool_resp.json()
+        assert pool_data["count"] == 1
+        assert pool_data["items"][0]["job_title"] == "AI Full-Stack Engineer"
+        assert pool_data["items"][0]["skills"] == ["Python", "LangGraph", "pgvector"]
+
+        bad_stage = await client.patch(
+            f"/api/v1/tasks/{task_id}/stage",
+            json={"pipeline_stage": "INVALID"},
+        )
+        assert bad_stage.status_code == 400
+
+        ok_stage = await client.patch(
+            f"/api/v1/tasks/{task_id}/stage",
+            json={"pipeline_stage": "SHORTLISTED", "reviewer_notes": "Strong Redis mastery"},
+        )
+        assert ok_stage.status_code == 200
+        assert ok_stage.json()["pipeline_stage"] == "SHORTLISTED"
+        assert ok_stage.json()["reviewer_notes"] == "Strong Redis mastery"
+
+
+@pytest.mark.asyncio
+async def test_bulk_stage_and_custom_weights_normalization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_settings = Settings(upload_dir=str(tmp_path / "uploads"))
+    monkeypatch.setattr("app.api.batches.get_settings", lambda: test_settings)
+
+    fake_redis = AsyncMock()
+    fake_redis.get = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.api.batches.get_redis", lambda: fake_redis)
+    monkeypatch.setattr("app.api.batches.ensure_consumer_group", AsyncMock())
+    monkeypatch.setattr("app.api.batches.enqueue_task", AsyncMock())
+
+    app = create_app()
+    added_objects: list[object] = []
+
+    def track_add(obj: object) -> None:
+        added_objects.append(obj)
+
+    batch_id = uuid4()
+    t1 = SimpleNamespace(id=uuid4(), batch_id=batch_id, pipeline_stage="NEW")
+    t2 = SimpleNamespace(id=uuid4(), batch_id=batch_id, pipeline_stage="NEW")
+
+    scalars_res = MagicMock()
+    scalars_res.all.return_value = [t1, t2]
+    exec_res = MagicMock()
+    exec_res.scalars.return_value = scalars_res
+
+    fake_db = MagicMock()
+    fake_db.add = track_add
+    fake_db.commit = AsyncMock()
+    fake_db.rollback = AsyncMock()
+    fake_db.get = AsyncMock(return_value=SimpleNamespace(id=batch_id))
+    fake_db.execute = AsyncMock(return_value=exec_res)
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        create_resp = await client.post(
+            "/api/v1/batches",
+            data={
+                "job_title": "AI Engineer",
+                "jd_text": "Python LangGraph",
+                "weights_json": '{"experience": 2, "project_depth": 4, "impact": 3, "originality": 1}',
+            },
+            files=[("files", ("r.txt", b"Python FastAPI LangGraph", "text/plain"))],
+        )
+        assert create_resp.status_code == 202
+        batch_obj = added_objects[0]
+        weights = batch_obj.rubric_json["weights"]
+        assert sum(weights.values()) == 100
+        assert weights == {"experience": 20, "project_depth": 40, "impact": 30, "originality": 10}
+
+        bulk_resp = await client.post(
+            f"/api/v1/batches/{batch_id}/bulk-stage",
+            json={"task_ids": [str(t1.id), str(t2.id)], "pipeline_stage": "INTERVIEWING"},
+        )
+        assert bulk_resp.status_code == 200
+        assert bulk_resp.json()["updated_count"] == 2
+        assert t1.pipeline_stage == "INTERVIEWING"
+        assert t2.pipeline_stage == "INTERVIEWING"

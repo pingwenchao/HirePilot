@@ -22,6 +22,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +41,7 @@ from app.schemas import (
     BatchDetailResponse,
     BatchListItem,
     BatchListResponse,
+    BulkStageResponse,
     RetryFailedResponse,
     TaskSummary,
 )
@@ -300,12 +302,68 @@ async def list_batches(
     )
 
 
+WEIGHT_KEYS = ("experience", "project_depth", "impact", "originality")
+VALID_BULK_STAGES = frozenset({"NEW", "SHORTLISTED", "INTERVIEWING", "OFFER", "REJECTED"})
+
+
+class BulkStageRequest(BaseModel):
+    task_ids: list[UUID] = Field(..., min_length=1, max_length=100)
+    pipeline_stage: str
+
+
+def _parse_custom_weights(weights_json: str | None) -> dict[str, Any] | None:
+    if not weights_json or not weights_json.strip():
+        return None
+    try:
+        raw = json.loads(weights_json)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="weights_json must be valid JSON.",
+        ) from exc
+    if not isinstance(raw, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="weights_json must be a JSON object.",
+        )
+    vals: dict[str, float] = {}
+    for key in WEIGHT_KEYS:
+        try:
+            num = float(raw.get(key, 0))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Weight '{key}' must be numeric.",
+            ) from exc
+        if num <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Weight '{key}' must be greater than 0.",
+            )
+        vals[key] = num
+
+    total = sum(vals.values())
+    scaled = {k: round((v / total) * 100) for k, v in vals.items()}
+    diff = 100 - sum(scaled.values())
+    if diff != 0:
+        max_key = max(scaled, key=lambda k: scaled[k])
+        scaled[max_key] += diff
+
+    return {
+        "weights": scaled,
+        "must_have_skills": [],
+        "red_flags": [],
+        "custom_weights": True,
+    }
+
+
 async def _persist_and_enqueue_batch(
     db: AsyncSession,
     *,
     clean_title: str,
     clean_jd: str,
     staged_uploads: list[tuple[str, bytes]],
+    initial_rubric: dict[str, Any] | None = None,
 ) -> BatchCreateResponse:
     settings = get_settings()
     redis = get_redis()
@@ -316,6 +374,7 @@ async def _persist_and_enqueue_batch(
         id=batch_id,
         job_title=clean_title,
         jd_text=clean_jd,
+        rubric_json=initial_rubric,
         status="PENDING",
         total_files=len(staged_uploads),
     )
@@ -411,7 +470,9 @@ async def create_batch(
     jd_text: Annotated[str, Form(...)],
     files: Annotated[list[UploadFile], File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    weights_json: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
+    initial_rubric = _parse_custom_weights(weights_json)
     clean_title = job_title.strip()
     if not clean_title or len(clean_title) > 128:
         raise HTTPException(
@@ -461,6 +522,7 @@ async def create_batch(
         clean_title=clean_title,
         clean_jd=clean_jd,
         staged_uploads=staged_uploads,
+        initial_rubric=initial_rubric,
     )
 
 
@@ -501,6 +563,38 @@ async def delete_batch(
     batch_dir = Path(settings.upload_dir) / str(batch_id)
     await asyncio.to_thread(shutil.rmtree, batch_dir, True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{batch_id}/bulk-stage", response_model=BulkStageResponse)
+async def bulk_update_stage(
+    batch_id: UUID,
+    payload: BulkStageRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BulkStageResponse:
+    if payload.pipeline_stage not in VALID_BULK_STAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid pipeline_stage '{payload.pipeline_stage}'.",
+        )
+    batch = await db.get(ScreeningBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+
+    result = await db.execute(
+        select(ResumeTask).where(
+            ResumeTask.batch_id == batch_id,
+            ResumeTask.id.in_(payload.task_ids),
+        )
+    )
+    tasks = list(result.scalars().all())
+    for task in tasks:
+        task.pipeline_stage = payload.pipeline_stage
+    await db.commit()
+    return BulkStageResponse(
+        batch_id=batch_id,
+        pipeline_stage=payload.pipeline_stage,
+        updated_count=len(tasks),
+    )
 
 
 @router.get("/{batch_id}", response_model=BatchDetailResponse)

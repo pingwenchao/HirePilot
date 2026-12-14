@@ -2,8 +2,9 @@ from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
@@ -15,12 +16,91 @@ from app.router.model_router import TieredModelRouter
 from app.schemas import (
     CopilotQuestion,
     CopilotResponse,
+    StageUpdateResponse,
+    TalentPoolItem,
+    TalentPoolListResponse,
     TaskDetailResponse,
     TaskFeedbackItem,
     TaskFeedbackListResponse,
 )
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
+
+VALID_PIPELINE_STAGES = frozenset({"NEW", "SHORTLISTED", "INTERVIEWING", "OFFER", "REJECTED"})
+
+
+class StageUpdateRequest(BaseModel):
+    pipeline_stage: str | None = None
+    reviewer_notes: str | None = Field(default=None, max_length=4000)
+
+
+@router.get("", response_model=TalentPoolListResponse)
+async def list_talent_pool(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = None,
+    min_score: Annotated[float | None, Query(ge=0.0, le=100.0)] = None,
+    pipeline_stage: str | None = None,
+    flagged_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> TalentPoolListResponse:
+    if pipeline_stage is not None and pipeline_stage not in VALID_PIPELINE_STAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid pipeline_stage '{pipeline_stage}'.",
+        )
+
+    stmt = (
+        select(ResumeTask, ScreeningBatch.job_title)
+        .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+        .order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at))
+        .limit(limit)
+    )
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                ResumeTask.filename.ilike(pattern),
+                ResumeTask.raw_text.ilike(pattern),
+                ScreeningBatch.job_title.ilike(pattern),
+            )
+        )
+    if min_score is not None:
+        stmt = stmt.where(ResumeTask.final_score >= Decimal(f"{min_score:.2f}"))
+    if pipeline_stage is not None:
+        stmt = stmt.where(ResumeTask.pipeline_stage == pipeline_stage)
+
+    rows = (await db.execute(stmt)).all()
+    items: list[TalentPoolItem] = []
+    for task, job_title in rows:
+        flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
+        if flagged_only and not flags:
+            continue
+        raw_skills = (
+            (task.parsed_sections or {}).get("skills")
+            if isinstance(task.parsed_sections, dict)
+            else None
+        )
+        skills = [str(s) for s in raw_skills[:8]] if isinstance(raw_skills, list) else []
+        items.append(
+            TalentPoolItem(
+                id=task.id,
+                batch_id=task.batch_id,
+                job_title=job_title,
+                filename=task.filename,
+                status=task.status,
+                final_score=float(task.final_score) if task.final_score is not None else None,
+                sub_scores=task.sub_scores,
+                inflation_flags=task.inflation_flags,
+                model_tier_used=task.model_tier_used,
+                pipeline_stage=getattr(task, "pipeline_stage", "NEW") or "NEW",
+                reviewer_notes=getattr(task, "reviewer_notes", None),
+                skills=skills,
+                token_usage=task.token_usage,
+                latency_ms=task.latency_ms,
+                created_at=task.created_at,
+            )
+        )
+    return TalentPoolListResponse(count=len(items), items=items)
 
 
 class FeedbackRequest(BaseModel):
@@ -36,6 +116,35 @@ class FeedbackResponse(BaseModel):
     original_score: float
     adjusted_score: float
     reason: str
+
+
+@router.patch("/{task_id}/stage", response_model=StageUpdateResponse)
+async def update_task_stage(
+    task_id: UUID,
+    payload: StageUpdateRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> StageUpdateResponse:
+    task = await db.get(ResumeTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    if payload.pipeline_stage is not None:
+        if payload.pipeline_stage not in VALID_PIPELINE_STAGES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid pipeline_stage '{payload.pipeline_stage}'.",
+            )
+        task.pipeline_stage = payload.pipeline_stage
+
+    if payload.reviewer_notes is not None:
+        task.reviewer_notes = payload.reviewer_notes.strip() or None
+
+    await db.commit()
+    return StageUpdateResponse(
+        task_id=task.id,
+        pipeline_stage=task.pipeline_stage,
+        reviewer_notes=task.reviewer_notes,
+    )
 
 
 @router.get("/{task_id}", response_model=TaskDetailResponse)

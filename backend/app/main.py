@@ -145,6 +145,43 @@ def create_app() -> FastAPI:
             elif tier_val is not None:
                 tier_dist["other"] += int(cnt)
 
+        pipeline_rows = (
+            await db.execute(
+                select(ResumeTask.pipeline_stage, func.count(ResumeTask.id)).group_by(
+                    ResumeTask.pipeline_stage
+                )
+            )
+        ).all()
+        pipeline_counts = {
+            "NEW": 0,
+            "SHORTLISTED": 0,
+            "INTERVIEWING": 0,
+            "OFFER": 0,
+            "REJECTED": 0,
+        }
+        for stage_val, cnt in pipeline_rows:
+            key = str(stage_val or "NEW")
+            pipeline_counts[key] = pipeline_counts.get(key, 0) + int(cnt)
+
+        score_rows = (
+            await db.execute(
+                select(ResumeTask.final_score).where(ResumeTask.final_score.is_not(None))
+            )
+        ).all()
+        score_buckets = {"85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0}
+        for (raw_score,) in score_rows:
+            if raw_score is None:
+                continue
+            val = float(raw_score)
+            if val >= 85.0:
+                score_buckets["85-100"] += 1
+            elif val >= 72.0:
+                score_buckets["72-84"] += 1
+            elif val >= 55.0:
+                score_buckets["55-71"] += 1
+            else:
+                score_buckets["0-54"] += 1
+
         stream_length = 0
         dlq_length = 0
         worker_alive = False
@@ -182,6 +219,8 @@ def create_app() -> FastAPI:
                 "estimated_cost": float(totals_row[1] or 0),
             },
             tier_distribution=tier_dist,
+            score_buckets=score_buckets,
+            pipeline_counts=pipeline_counts,
             queue={
                 "stream_length": stream_length,
                 "dlq_length": dlq_length,

@@ -1,0 +1,272 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { SystemMetricsResponse, getSystemMetrics } from "@/lib/api";
+import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
+import { useTheme } from "@/lib/theme";
+
+export default function AnalyticsPage() {
+  const { t, formatPipelineStage, formatTier } = useI18n();
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+
+  const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    getSystemMetrics()
+      .then((res) => {
+        if (active) setMetrics(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
+      </div>
+    );
+  }
+
+  const buckets = metrics?.score_buckets || { "85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0 };
+  const scoreData = [
+    { range: "85–100 (S)", count: buckets["85-100"] || 0 },
+    { range: "72–84 (A)", count: buckets["72-84"] || 0 },
+    { range: "55–71 (B)", count: buckets["55-71"] || 0 },
+    { range: "0–54 (C)", count: buckets["0-54"] || 0 },
+  ];
+
+  const pipelineCounts = metrics?.pipeline_counts || {};
+  const maxStageCount = Math.max(
+    1,
+    ...PIPELINE_STAGES.map((stg) => Number(pipelineCounts[stg] || 0))
+  );
+
+  const tierDist = metrics?.tier_distribution || {
+    light_only: 0,
+    light_plus_frontier: 0,
+    fallback: 0,
+    other: 0,
+  };
+  const totalRouted = Math.max(
+    1,
+    tierDist.light_only + tierDist.light_plus_frontier + tierDist.fallback + tierDist.other
+  );
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          {t.analyticsTitle}
+        </h1>
+        <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+          {t.analyticsSubtitle}
+        </p>
+      </div>
+
+      {/* Top KPI Cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.statResumes}
+          </div>
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {metrics ? metrics.counts.tasks.toLocaleString() : "0"}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.analyticsTotalTokens}
+          </div>
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {metrics ? metrics.counts.total_tokens.toLocaleString() : "0"}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.analyticsTotalCost}
+          </div>
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            ${metrics ? metrics.counts.estimated_cost.toFixed(4) : "0.0000"}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.statMemory}
+          </div>
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {metrics ? metrics.counts.memory_rules.toLocaleString() : "0"}
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Grid */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Score Distribution */}
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
+          <h2 className="mb-4 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.analyticsScoreDistTitle}
+          </h2>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={scoreData}>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={isDark ? "#27272a" : "#e5e5ea"}
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="range"
+                  tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: isDark ? "#161617" : "#ffffff",
+                    borderColor: isDark ? "#2c2c2e" : "#e5e5ea",
+                    color: isDark ? "#f5f5f7" : "#1d1d1f",
+                    borderRadius: "12px",
+                    fontSize: "12px",
+                  }}
+                />
+                <Bar
+                  dataKey="count"
+                  fill={isDark ? "#f5f5f7" : "#1d1d1f"}
+                  radius={[8, 8, 0, 0]}
+                  barSize={44}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* ATS Pipeline Funnel */}
+        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
+          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.analyticsFunnelTitle}
+          </h2>
+          <div className="space-y-3.5 pt-1">
+            {PIPELINE_STAGES.map((stg) => {
+              const count = Number(pipelineCounts[stg] || 0);
+              const pct = Math.round((count / maxStageCount) * 100);
+              return (
+                <div key={stg} className="space-y-1.5">
+                  <div className="flex justify-between text-[14px] leading-[1.4]">
+                    <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      {formatPipelineStage(stg)}
+                    </span>
+                    <span className="tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+                      {count}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-[#0071E3] dark:bg-[#2997FF]"
+                      style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Routing & Runtime Health */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
+          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.analyticsRoutingTitle}
+          </h2>
+          <div className="space-y-3">
+            {(
+              [
+                ["light_only", tierDist.light_only],
+                ["light_plus_frontier", tierDist.light_plus_frontier],
+                ["fallback", tierDist.fallback],
+              ] as Array<[string, number]>
+            ).map(([tierKey, cnt]) => {
+              const pct = Math.round((cnt / totalRouted) * 100);
+              return (
+                <div key={tierKey} className="space-y-1.5">
+                  <div className="flex justify-between text-[14px] leading-[1.4]">
+                    <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      {formatTier(tierKey)}
+                    </span>
+                    <span className="tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+                      {cnt} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-[#1D1D1F] dark:bg-[#F5F5F7]"
+                      style={{ width: `${cnt > 0 ? Math.max(4, pct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
+          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.analyticsQueueTitle}
+          </h2>
+          <div className="grid grid-cols-2 gap-4 text-[14px] leading-[1.5]">
+            <div className="rounded-xl bg-[#F5F5F7]/80 p-3.5 dark:bg-black/40">
+              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                {t.analyticsStreamDepth}
+              </div>
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {metrics?.queue.stream_length ?? 0}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#F5F5F7]/80 p-3.5 dark:bg-black/40">
+              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                {t.analyticsDlqCount}
+              </div>
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {metrics?.queue.dlq_length ?? 0}
+              </div>
+            </div>
+            <div className="col-span-2 rounded-xl bg-[#F5F5F7]/80 p-3.5 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+              Tier-1: {metrics?.runtime.tier1_model || "-"} · Tier-2:{" "}
+              {metrics?.runtime.tier2_model || "-"} · Embedding:{" "}
+              {metrics?.runtime.embedding_model || "-"}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

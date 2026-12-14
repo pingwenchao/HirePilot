@@ -6,33 +6,39 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Download,
   Eye,
+  Kanban,
   Loader2,
   Radar,
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
+  Table2,
 } from "lucide-react";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { RadarComparePanel } from "@/components/RadarComparePanel";
 import { useToast } from "@/components/ToastProvider";
 import {
   BatchDetail,
+  CustomWeights,
+  PipelineStage,
   TaskSummary,
   batchEventsUrl,
+  bulkUpdateBatchStage,
   getBatch,
   retryFailedBatch,
+  updateTaskStage,
 } from "@/lib/api";
-import { useI18n } from "@/lib/i18n";
+import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 
 type TierBand = "S" | "A" | "B" | "C";
 
-function getCandidateTier(task: TaskSummary): TierBand {
+function getCandidateTier(task: TaskSummary, scoreOverride?: number | null): TierBand {
   const flags = Array.isArray(task.inflation_flags) ? task.inflation_flags : [];
-  const score = task.final_score ?? 0;
+  const score = scoreOverride !== undefined ? (scoreOverride ?? 0) : (task.final_score ?? 0);
   if (flags.length > 0 || score < 55) return "C";
   if (score >= 85) return "S";
   if (score >= 72) return "A";
@@ -45,8 +51,45 @@ function sanitizeCsvCell(raw: string | number | null | undefined): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+function resolveBaseWeights(raw: Record<string, number> | null | undefined): CustomWeights {
+  const pick = (k: keyof CustomWeights, fb: number) => {
+    const val = Number(raw?.[k]);
+    return Number.isFinite(val) && val > 0 ? val : fb;
+  };
+  return {
+    experience: pick("experience", 30),
+    project_depth: pick("project_depth", 30),
+    impact: pick("impact", 25),
+    originality: pick("originality", 15),
+  };
+}
+
+function computeWhatIfScore(
+  task: TaskSummary,
+  orig: CustomWeights,
+  sim: CustomWeights
+): number | null {
+  if (task.final_score === null || !task.sub_scores) return task.final_score;
+  const totalSim = sim.experience + sim.project_depth + sim.impact + sim.originality;
+  if (totalSim <= 0) return task.final_score;
+  const keys: Array<keyof CustomWeights> = [
+    "experience",
+    "project_depth",
+    "impact",
+    "originality",
+  ];
+  let weighted = 0;
+  for (const k of keys) {
+    const subVal = Number(task.sub_scores[k] ?? 0);
+    const ratio = Math.min(1, Math.max(0, subVal / orig[k]));
+    weighted += ratio * (sim[k] / totalSim) * 100;
+  }
+  return Math.round(weighted * 10) / 10;
+}
+
 export default function BatchDetailPage() {
-  const { t, formatBatchStatus, formatStage, formatTier, formatDimension } = useI18n();
+  const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
+    useI18n();
   const { toast } = useToast();
   const params = useParams<{ id: string }>();
   const batchId = params.id;
@@ -56,11 +99,23 @@ export default function BatchDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
+  const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "top" | "flagged">("all");
   const [sortBy, setSortBy] = useState<"score" | "latency" | "flags">("score");
+
   const [showRubric, setShowRubric] = useState(false);
+  const [showSimulator, setShowSimulator] = useState(false);
+  const [simActive, setSimActive] = useState(false);
+  const [simWeights, setSimWeights] = useState<CustomWeights>({
+    experience: 30,
+    project_depth: 30,
+    impact: 25,
+    originality: 15,
+  });
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [showRadar, setShowRadar] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
 
@@ -81,11 +136,31 @@ export default function BatchDetailPage() {
     loadBatch();
   }, [loadBatch]);
 
+  const rubric = batch?.rubric_json as
+    | {
+        weights?: Record<string, number>;
+        must_have_skills?: string[];
+        red_flags?: string[];
+      }
+    | null;
+
+  const baseWeights = useMemo(
+    () =>
+      resolveBaseWeights(
+        rubric?.weights && typeof rubric.weights === "object" ? rubric.weights : null
+      ),
+    [rubric]
+  );
+
+  useEffect(() => {
+    if (!simActive) {
+      setSimWeights(baseWeights);
+    }
+  }, [baseWeights, simActive]);
+
   const batchStatus = batch?.status;
   useEffect(() => {
-    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") {
-      return;
-    }
+    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") return;
 
     const es = new EventSource(batchEventsUrl(batchId));
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,10 +178,7 @@ export default function BatchDetailPage() {
       loadBatch();
     });
 
-    const pollInterval = setInterval(() => {
-      loadBatch();
-    }, 5000);
-
+    const pollInterval = setInterval(() => loadBatch(), 5000);
     return () => {
       es.close();
       clearInterval(pollInterval);
@@ -127,12 +199,45 @@ export default function BatchDetailPage() {
     }
   };
 
+  const handleStageChange = async (taskId: string, nextStage: PipelineStage) => {
+    setBatch((prev) =>
+      prev
+        ? {
+            ...prev,
+            tasks: prev.tasks.map((item) =>
+              item.id === taskId ? { ...item, pipeline_stage: nextStage } : item
+            ),
+          }
+        : prev
+    );
+    try {
+      await updateTaskStage(taskId, { pipeline_stage: nextStage });
+      toast.success(t.stageUpdatedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update stage.");
+      loadBatch();
+    }
+  };
+
+  const handleBulkStage = async (nextStage: PipelineStage) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await bulkUpdateBatchStage(batchId, selectedIds, nextStage);
+      toast.success(t.bulkUpdatedMsg(res.updated_count, formatPipelineStage(nextStage)));
+      setSelectedIds([]);
+      await loadBatch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Bulk update failed.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const toggleSelect = (taskId: string) => {
-    setSelectedIds((prev) => {
-      if (prev.includes(taskId)) return prev.filter((id) => id !== taskId);
-      if (prev.length >= 3) return [...prev.slice(1), taskId];
-      return [...prev, taskId];
-    });
+    setSelectedIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+    );
   };
 
   const handleExportCsv = () => {
@@ -142,6 +247,7 @@ export default function BatchDetailPage() {
       "Filename",
       "Tier",
       "Score",
+      "PipelineStage",
       "Status",
       "Flags",
       "ModelRoute",
@@ -157,6 +263,7 @@ export default function BatchDetailPage() {
         taskItem.filename,
         getCandidateTier(taskItem),
         taskItem.final_score !== null ? taskItem.final_score.toFixed(1) : "",
+        taskItem.pipeline_stage || "NEW",
         taskItem.status,
         flagCount,
         taskItem.model_tier_used || "",
@@ -177,59 +284,56 @@ export default function BatchDetailPage() {
     toast.success(t.exportCsvSuccess);
   };
 
-  const visibleTasks = useMemo(() => {
+  const scoredTasks = useMemo(() => {
     if (!batch) return [];
+    return batch.tasks.map((item) => {
+      const displayScore = simActive
+        ? computeWhatIfScore(item, baseWeights, simWeights)
+        : item.final_score;
+      return { task: item, displayScore };
+    });
+  }, [batch, simActive, baseWeights, simWeights]);
+
+  const visibleTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = batch.tasks.filter((item) => {
-      if (q && !item.filename.toLowerCase().includes(q)) return false;
-      const flags = Array.isArray(item.inflation_flags) ? item.inflation_flags : [];
+    const filtered = scoredTasks.filter(({ task, displayScore }) => {
+      if (q && !task.filename.toLowerCase().includes(q)) return false;
+      const flags = Array.isArray(task.inflation_flags) ? task.inflation_flags : [];
       if (filterMode === "flagged") return flags.length > 0;
       if (filterMode === "top") {
-        const tier = getCandidateTier(item);
+        const tier = getCandidateTier(task, displayScore);
         return tier === "S" || tier === "A";
       }
       return true;
     });
 
     return [...filtered].sort((a, b) => {
-      if (sortBy === "latency") return a.latency_ms - b.latency_ms;
+      if (sortBy === "latency") return a.task.latency_ms - b.task.latency_ms;
       if (sortBy === "flags") {
-        const fa = Array.isArray(a.inflation_flags) ? a.inflation_flags.length : 0;
-        const fb = Array.isArray(b.inflation_flags) ? b.inflation_flags.length : 0;
+        const fa = Array.isArray(a.task.inflation_flags) ? a.task.inflation_flags.length : 0;
+        const fb = Array.isArray(b.task.inflation_flags) ? b.task.inflation_flags.length : 0;
         return fb - fa;
       }
-      return (b.final_score ?? -1) - (a.final_score ?? -1);
+      return (b.displayScore ?? -1) - (a.displayScore ?? -1);
     });
-  }, [batch, searchQuery, filterMode, sortBy]);
-
-  const distribution = useMemo(() => {
-    const tiers: Record<TierBand, number> = { S: 0, A: 0, B: 0, C: 0 };
-    const routes = { light: 0, frontier: 0, fallback: 0 };
-    for (const item of batch?.tasks || []) {
-      tiers[getCandidateTier(item)] += 1;
-      if (item.model_tier_used === "light_only") routes.light += 1;
-      else if (item.model_tier_used === "light_plus_frontier") routes.frontier += 1;
-      else if (item.model_tier_used) routes.fallback += 1;
-    }
-    return { tiers, routes };
-  }, [batch]);
+  }, [scoredTasks, searchQuery, filterMode, sortBy]);
 
   if (loading && !batch) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-zinc-500" />
+        <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
       </div>
     );
   }
 
   if (error && !batch) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-white p-6 text-center shadow-sm dark:border-rose-900/50 dark:bg-zinc-900">
+      <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-white p-8 text-center dark:border-rose-900/50 dark:bg-[#161617]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-        <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+        <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
           {t.loadFailedTitle}
         </h2>
-        <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>
+        <p className="text-[14px] leading-[1.5] text-rose-600 dark:text-rose-400">{error}</p>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
             type="button"
@@ -237,14 +341,14 @@ export default function BatchDetailPage() {
               setLoading(true);
               loadBatch();
             }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{t.retryBtn}</span>
           </button>
           <Link
             href="/"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{t.backToConsole}</span>
@@ -256,48 +360,36 @@ export default function BatchDetailPage() {
 
   if (!batch) return null;
 
-  const selectedCandidates = batch.tasks.filter((item) => selectedIds.includes(item.id));
-  const rubric = batch.rubric_json as
-    | {
-        weights?: Record<string, number>;
-        must_have_skills?: string[];
-        red_flags?: string[];
-      }
-    | null;
-  const rawWeights = rubric?.weights;
-  const rubricWeights =
-    rawWeights && typeof rawWeights === "object" && !Array.isArray(rawWeights) ? rawWeights : null;
+  const selectedCandidates = batch.tasks.filter((item) => selectedIds.includes(item.id)).slice(0, 3);
+  const simTotal =
+    simWeights.experience + simWeights.project_depth + simWeights.impact + simWeights.originality;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {error && (
-        <div className="flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+        <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3 text-[14px] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
           <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => loadBatch()}
-            className="font-semibold underline"
-          >
+          <button type="button" onClick={() => loadBatch()} className="font-medium underline">
             {t.retryBtn}
           </button>
         </div>
       )}
 
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <Link
             href="/"
-            className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+            className="mb-2 inline-flex items-center gap-1.5 text-[14px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6] dark:hover:text-white"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-4 w-4" />
             <span>{t.backToConsole}</span>
           </Link>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 sm:text-2xl">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             {batch.job_title}
           </h1>
-          <p className="mt-0.5 font-mono text-[11px] text-zinc-400">
-            {t.batchIdPrefix} {batch.id}
+          <p className="mt-1 font-mono text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.batchIdPrefix}: {batch.id}
           </p>
         </div>
 
@@ -305,7 +397,7 @@ export default function BatchDetailPage() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{t.exportCsvBtn}</span>
@@ -316,7 +408,7 @@ export default function BatchDetailPage() {
               type="button"
               onClick={handleRetryFailed}
               disabled={retrying}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 text-[14px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
               <span>{t.retryFailedBtn(batch.failed_files)}</span>
@@ -327,7 +419,7 @@ export default function BatchDetailPage() {
             type="button"
             onClick={() => setShowRadar((prev) => !prev)}
             disabled={selectedCandidates.length < 2}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-40 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
           >
             <Radar className="h-3.5 w-3.5" />
             <span>{t.compareRadarBtn(selectedCandidates.length)}</span>
@@ -336,134 +428,138 @@ export default function BatchDetailPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiBatchStatus}
           </div>
-          <div className="mt-1 flex items-center gap-2 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+          <div className="mt-1.5 flex items-center gap-2 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             <span>{formatBatchStatus(batch.status)}</span>
             {(batch.status === "PENDING" || batch.status === "RUNNING") && (
-              <Loader2 className="h-4 w-4 animate-spin text-teal-600" />
+              <Loader2 className="h-5 w-5 animate-spin text-[#0071E3]" />
             )}
           </div>
-          <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiStatusCaption(batch.completed_files, batch.total_files, batch.failed_files)}
           </div>
         </div>
 
-        <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiCacheHitRate}
           </div>
-          <div className="tabular-nums mt-1 text-lg font-semibold text-teal-700 dark:text-teal-400">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#0071E3] dark:text-[#2997FF]">
             {(batch.cache_hit_rate * 100).toFixed(1)}%
           </div>
-          <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiCacheCaption(batch.cache_hit_count, batch.total_files)}
           </div>
         </div>
 
-        <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiTokenUsage}
           </div>
-          <div className="tabular-nums mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             {batch.total_tokens.toLocaleString()}
           </div>
-          <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiTokenCaption}
           </div>
         </div>
 
-        <div className="rounded-lg border border-zinc-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiEstCost}
           </div>
-          <div className="tabular-nums mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             ${batch.estimated_cost.toFixed(4)}
           </div>
-          <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <div className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiCostCaption}
           </div>
         </div>
       </div>
 
-      {/* Tier Distribution & Planner Rubric */}
-      <div className="grid gap-3 lg:grid-cols-12">
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-7">
-          <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t.tierDistTitle}
-          </span>
-          <div className="tabular-nums flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-              S: {distribution.tiers.S}
-            </span>
-            <span className="rounded bg-blue-100 px-2 py-0.5 font-semibold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-              A: {distribution.tiers.A}
-            </span>
-            <span className="rounded bg-zinc-100 px-2 py-0.5 font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-              B: {distribution.tiers.B}
-            </span>
-            <span className="rounded bg-rose-100 px-2 py-0.5 font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
-              C: {distribution.tiers.C}
-            </span>
-            <span className="mx-1 text-zinc-300 dark:text-zinc-700">|</span>
-            <span className="text-zinc-500 dark:text-zinc-400">
-              Tier-1: {distribution.routes.light} · Tier-2: {distribution.routes.frontier}
-              {distribution.routes.fallback > 0 ? ` · Fallback: ${distribution.routes.fallback}` : ""}
-            </span>
+      {/* What-If Simulator & Rubric Panels */}
+      {showSimulator && (
+        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {t.whatIfTitle}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setSimActive(false);
+                setSimWeights(baseWeights);
+              }}
+              className="text-[14px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+            >
+              {t.whatIfResetBtn}
+            </button>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              ["experience", "project_depth", "impact", "originality"] as Array<keyof CustomWeights>
+            ).map((k) => {
+              const pctShare = simTotal > 0 ? Math.round((simWeights[k] / simTotal) * 100) : 25;
+              return (
+                <div key={k} className="space-y-1.5">
+                  <div className="flex justify-between text-[12px] leading-[1.4] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    <span>{formatDimension(k)}</span>
+                    <span className="tabular-nums font-semibold">{pctShare}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={60}
+                    step={5}
+                    value={simWeights[k]}
+                    onChange={(e) => {
+                      setSimActive(true);
+                      setSimWeights((prev) => ({ ...prev, [k]: Number(e.target.value) }));
+                    }}
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-black/10 accent-[#0071E3] dark:bg-white/15 dark:accent-[#2997FF]"
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
-
-        <div className="flex items-center justify-between rounded-lg border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900 lg:col-span-5">
-          <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t.rubricToggleTitle}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowRubric((prev) => !prev)}
-            disabled={!rubric}
-            className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-800 disabled:opacity-40 dark:text-teal-400"
-          >
-            <span>{showRubric ? t.rubricHide : t.rubricShow}</span>
-            {showRubric ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
+      )}
 
       {showRubric && rubric && (
-        <div className="grid gap-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900 md:grid-cols-3">
-          <div className="space-y-2.5">
-            <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              {t.rubricToggleTitle}
-            </div>
-            {rubricWeights &&
-              Object.entries(rubricWeights).map(([k, val]) => (
-                <div key={k} className="space-y-1">
-                  <div className="flex justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
-                    <span>{formatDimension(k)}</span>
-                    <span className="tabular-nums font-medium">{val}%</span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800">
-                    <div
-                      className="h-full rounded-full bg-zinc-800 dark:bg-zinc-200"
-                      style={{ width: `${Math.min(100, Number(val))}%` }}
-                    />
-                  </div>
+        <div className="grid gap-6 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] md:grid-cols-3">
+          <div className="space-y-3">
+            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {t.rubricToggleBtn}
+            </h3>
+            {Object.entries(baseWeights).map(([k, val]) => (
+              <div key={k} className="space-y-1">
+                <div className="flex justify-between text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <span>{formatDimension(k)}</span>
+                  <span className="tabular-nums font-medium">{val}%</span>
                 </div>
-              ))}
+                <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.1]">
+                  <div
+                    className="h-full rounded-full bg-[#1D1D1F] dark:bg-[#F5F5F7]"
+                    style={{ width: `${Math.min(100, Number(val))}%` }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
               {t.rubricMustHave}
-            </div>
+            </h3>
             <div className="flex flex-wrap gap-1.5">
               {(rubric.must_have_skills || []).map((skill, idx) => (
                 <span
                   key={idx}
-                  className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+                  className="rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
                 >
                   {skill}
                 </span>
@@ -472,10 +568,10 @@ export default function BatchDetailPage() {
           </div>
 
           <div>
-            <div className="mb-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
               {t.rubricRedFlags}
-            </div>
-            <ul className="space-y-1 text-xs text-rose-700 dark:text-rose-300">
+            </h3>
+            <ul className="space-y-1.5 text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
               {(rubric.red_flags || []).map((flag, idx) => (
                 <li key={idx}>• {flag}</li>
               ))}
@@ -484,39 +580,39 @@ export default function BatchDetailPage() {
         </div>
       )}
 
-      {/* Recharts Radar Panel */}
+      {/* Dual Matrix & Radar Comparison Panel */}
       {showRadar && selectedCandidates.length >= 2 && (
         <RadarComparePanel
           candidates={selectedCandidates}
-          weights={rubricWeights}
+          weights={rubric?.weights ?? null}
           onClose={() => setShowRadar(false)}
         />
       )}
 
-      {/* Toolbar */}
+      {/* Toolbar: Search, Filter, View Toggle, Simulator & Rubric */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-56">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-400" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#6E6E73]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchCandidatesPlaceholder}
-              className="h-8 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-3 text-xs text-zinc-800 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:focus:border-zinc-400"
+              className="h-9 w-full rounded-full border border-black/[0.08] bg-white pl-9 pr-4 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
             />
           </div>
 
-          <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="inline-flex rounded-full border border-black/[0.07] bg-white p-1 dark:border-white/[0.1] dark:bg-[#161617]">
             {(["all", "top", "flagged"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => setFilterMode(mode)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                   filterMode === mode
-                    ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400"
+                    ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                    : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
                 }`}
               >
                 {mode === "all"
@@ -527,148 +623,347 @@ export default function BatchDetailPage() {
               </button>
             ))}
           </div>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "score" | "latency" | "flags")}
+            className="h-9 rounded-full border border-black/[0.08] bg-white px-3.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+          >
+            <option value="score">{t.sortScoreDesc}</option>
+            <option value="latency">{t.sortLatencyAsc}</option>
+            <option value="flags">{t.sortFlagsDesc}</option>
+          </select>
         </div>
 
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as "score" | "latency" | "flags")}
-          className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-700 outline-none focus:border-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
-        >
-          <option value="score">{t.sortScoreDesc}</option>
-          <option value="latency">{t.sortLatencyAsc}</option>
-          <option value="flags">{t.sortFlagsDesc}</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSimulator((prev) => !prev)}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
+              showSimulator || simActive
+                ? "border-[#0071E3] bg-[#0071E3]/10 text-[#0071E3] dark:border-[#2997FF] dark:text-[#2997FF]"
+                : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>{t.whatIfToggleBtn}</span>
+          </button>
+
+          {rubric && (
+            <button
+              type="button"
+              onClick={() => setShowRubric((prev) => !prev)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
+                showRubric
+                  ? "border-[#1D1D1F] bg-[#1D1D1F] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                  : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+              }`}
+            >
+              <span>{t.rubricToggleBtn}</span>
+            </button>
+          )}
+
+          <div className="inline-flex rounded-full border border-black/[0.07] bg-white p-1 dark:border-white/[0.1] dark:bg-[#161617]">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                viewMode === "table"
+                  ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                  : "text-[#6E6E73] dark:text-[#A1A1A6]"
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              <span>{t.viewTableBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("board")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                viewMode === "board"
+                  ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                  : "text-[#6E6E73] dark:text-[#A1A1A6]"
+              }`}
+            >
+              <Kanban className="h-3.5 w-3.5" />
+              <span>{t.viewBoardBtn}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Candidate Ranking Table */}
-      <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-zinc-800 dark:bg-zinc-900">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-zinc-200 bg-zinc-50/80 text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400">
-            <tr>
-              <th className="w-10 px-4 py-2.5">{t.colCmp}</th>
-              <th className="px-4 py-2.5">{t.colRankResume}</th>
-              <th className="px-4 py-2.5">{t.colScore}</th>
-              <th className="px-4 py-2.5">{t.colVerdict}</th>
-              <th className="px-4 py-2.5">{t.colInflation}</th>
-              <th className="px-4 py-2.5">{t.colModelTier}</th>
-              <th className="px-4 py-2.5">{t.colLatencyTokens}</th>
-              <th className="px-4 py-2.5 text-right">{t.colDeepReport}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-200/80 dark:divide-zinc-800">
-            {visibleTasks.map((taskItem, index) => {
-              const flags = Array.isArray(taskItem.inflation_flags) ? taskItem.inflation_flags : [];
-              const flagCount = flags.length;
-              const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
-              const tier = getCandidateTier(taskItem);
-              const verdictText =
-                tier === "S"
-                  ? t.verdictStrongHire
-                  : tier === "A"
-                    ? t.verdictInterview
-                    : tier === "B"
-                      ? t.verdictReview
-                      : t.verdictRisk;
+      {/* Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0071E3]/30 bg-white px-5 py-3 shadow-sm dark:border-[#2997FF]/30 dark:bg-[#161617]">
+          <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {t.bulkSelectedCount(selectedIds.length)}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["SHORTLISTED", "INTERVIEWING", "REJECTED"] as PipelineStage[]).map((stg) => (
+              <button
+                key={stg}
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => handleBulkStage(stg)}
+                className="inline-flex h-8 items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] px-3.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/10 disabled:opacity-50 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+              >
+                {formatPipelineStage(stg)}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+            >
+              {t.clearBtn}
+            </button>
+          </div>
+        </div>
+      )}
 
-              return (
-                <tr
-                  key={taskItem.id}
-                  className="transition hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40"
-                >
-                  <td className="px-4 py-3">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(taskItem.id)}
-                      onChange={() => toggleSelect(taskItem.id)}
-                      disabled={taskItem.status !== "SUCCEEDED"}
-                      className="rounded border-zinc-300 dark:border-zinc-700"
-                    />
-                  </td>
-                  <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTaskId(taskItem.id)}
-                      className="text-left font-medium text-zinc-900 hover:underline dark:text-zinc-100"
-                    >
-                      <span className="tabular-nums mr-1.5 text-zinc-400">#{index + 1}</span>
-                      {taskItem.filename}
-                    </button>
-                    <div className="text-[10px] text-zinc-400">{formatStage(taskItem.status)}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`tabular-nums inline-flex min-w-[3rem] justify-center rounded-md px-2 py-0.5 text-xs font-semibold ${
-                        (taskItem.final_score ?? 0) >= 85
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : (taskItem.final_score ?? 0) >= 70
-                            ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                            : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                      }`}
-                    >
-                      {taskItem.final_score !== null ? taskItem.final_score.toFixed(1) : "-"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold ${
-                          tier === "S"
-                            ? "bg-emerald-600 text-white"
-                            : tier === "A"
-                              ? "bg-blue-600 text-white"
-                              : tier === "B"
-                                ? "bg-zinc-600 text-white"
-                                : "bg-rose-600 text-white"
-                        }`}
+      {/* Main Content: Table OR Kanban Board */}
+      {viewMode === "table" ? (
+        <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
+          <table className="w-full text-left">
+            <thead className="border-b border-black/[0.06] text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:text-[#A1A1A6]">
+              <tr>
+                <th className="w-10 px-4 py-3">{t.colCmp}</th>
+                <th className="px-4 py-3">{t.colRankResume}</th>
+                <th className="px-4 py-3">{t.colScore}</th>
+                <th className="px-4 py-3">{t.colVerdict}</th>
+                <th className="px-4 py-3">{t.colPipelineStage}</th>
+                <th className="px-4 py-3">{t.colInflation}</th>
+                <th className="px-4 py-3">{t.colModelTier}</th>
+                <th className="px-4 py-3">{t.colLatencyTokens}</th>
+                <th className="px-4 py-3 text-right">{t.colDeepReport}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
+              {visibleTasks.map(({ task: taskItem, displayScore }, index) => {
+                const flags = Array.isArray(taskItem.inflation_flags)
+                  ? taskItem.inflation_flags
+                  : [];
+                const flagCount = flags.length;
+                const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
+                const tier = getCandidateTier(taskItem, displayScore);
+                const verdictText =
+                  tier === "S"
+                    ? t.verdictStrongHire
+                    : tier === "A"
+                      ? t.verdictInterview
+                      : tier === "B"
+                        ? t.verdictReview
+                        : t.verdictRisk;
+
+                return (
+                  <tr
+                    key={taskItem.id}
+                    className="transition hover:bg-[#F5F5F7]/60 dark:hover:bg-white/[0.03]"
+                  >
+                    <td className="px-4 py-3.5">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(taskItem.id)}
+                        onChange={() => toggleSelect(taskItem.id)}
+                        disabled={taskItem.status !== "SUCCEEDED"}
+                        className="rounded border-black/20 dark:border-white/20"
+                      />
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTaskId(taskItem.id)}
+                        className="text-left font-medium text-[#1D1D1F] hover:text-[#0071E3] dark:text-[#F5F5F7] dark:hover:text-[#2997FF]"
                       >
-                        {tier}
-                      </span>
-                      <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                        {verdictText}
-                      </span>
+                        <span className="tabular-nums mr-1.5 text-[#6E6E73]">#{index + 1}</span>
+                        {taskItem.filename}
+                      </button>
+                      <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                        {formatStage(taskItem.status)}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`tabular-nums inline-flex min-w-[3.2rem] justify-center rounded-full px-2.5 py-0.5 text-[14px] leading-[1.4] font-semibold ${
+                            (displayScore ?? 0) >= 85
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : (displayScore ?? 0) >= 72
+                                ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                : "bg-[#F5F5F7] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                          }`}
+                        >
+                          {displayScore !== null ? displayScore.toFixed(1) : "-"}
+                        </span>
+                        {simActive && (
+                          <span className="text-[12px] leading-[1.4] text-[#0071E3] dark:text-[#2997FF]">
+                            {t.whatIfActiveBadge}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="inline-flex items-center gap-2">
+                        <span
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[12px] leading-[1] font-bold ${
+                            tier === "S"
+                              ? "bg-emerald-600 text-white"
+                              : tier === "A"
+                                ? "bg-[#0071E3] text-white"
+                                : tier === "B"
+                                  ? "bg-[#6E6E73] text-white"
+                                  : "bg-rose-600 text-white"
+                          }`}
+                        >
+                          {tier}
+                        </span>
+                        <span className="text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {verdictText}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <select
+                        value={taskItem.pipeline_stage || "NEW"}
+                        onChange={(e) =>
+                          handleStageChange(taskItem.id, e.target.value as PipelineStage)
+                        }
+                        className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                      >
+                        {PIPELINE_STAGES.map((stg) => (
+                          <option key={stg} value={stg}>
+                            {formatPipelineStage(stg)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      {flagCount > 0 ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium ${
+                            highFlag
+                              ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                          }`}
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          <span>{t.flagsCount(flagCount)}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>{t.cleanLabel}</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                      {formatTier(taskItem.model_tier_used)}
+                    </td>
+                    <td className="tabular-nums px-4 py-3.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                      {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setDrawerTaskId(taskItem.id)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-black dark:text-[#F5F5F7]"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{t.inspectBtn}</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        /* Kanban Board View */
+        <div className="grid gap-4 md:grid-cols-5">
+          {PIPELINE_STAGES.map((stage, stageIdx) => {
+            const colItems = visibleTasks.filter(
+              ({ task: item }) => (item.pipeline_stage || "NEW") === stage
+            );
+            const nextStage =
+              stageIdx < PIPELINE_STAGES.length - 2 ? PIPELINE_STAGES[stageIdx + 1] : null;
+            return (
+              <div
+                key={stage}
+                className="flex flex-col rounded-2xl border border-black/[0.07] bg-white p-3.5 dark:border-white/[0.1] dark:bg-[#161617]"
+              >
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    {formatPipelineStage(stage)}
+                  </span>
+                  <span className="tabular-nums rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]">
+                    {colItems.length}
+                  </span>
+                </div>
+
+                <div className="flex-1 space-y-2.5">
+                  {colItems.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-black/[0.08] py-8 text-center text-[12px] leading-[1.4] text-[#6E6E73] dark:border-white/[0.1]">
+                      {t.emptyBoardColumn}
                     </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    {flagCount > 0 ? (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          highFlag
-                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
-                            : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                        }`}
-                      >
-                        <AlertTriangle className="h-3 w-3" />
-                        <span>{t.flagsCount(flagCount)}</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>{t.cleanLabel}</span>
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-300">
-                    {formatTier(taskItem.model_tier_used)}
-                  </td>
-                  <td className="tabular-nums px-4 py-3 text-zinc-500 dark:text-zinc-400">
-                    {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => setDrawerTaskId(taskItem.id)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    >
-                      <Eye className="h-3 w-3" />
-                      <span>{t.inspectBtn}</span>
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  ) : (
+                    colItems.map(({ task: item, displayScore }) => {
+                      const tier = getCandidateTier(item, displayScore);
+                      return (
+                        <div
+                          key={item.id}
+                          className="space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 dark:border-white/[0.08] dark:bg-black/40"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerTaskId(item.id)}
+                              className="line-clamp-2 text-left text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:text-[#0071E3] dark:text-[#F5F5F7]"
+                            >
+                              {item.filename}
+                            </button>
+                            <span
+                              className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-[1.4] font-semibold ${
+                                tier === "S"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                  : tier === "A"
+                                    ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                    : "bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                              }`}
+                            >
+                              {displayScore !== null ? displayScore.toFixed(1) : "-"}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerTaskId(item.id)}
+                              className="font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                            >
+                              {t.inspectBtn}
+                            </button>
+                            {nextStage && (
+                              <button
+                                type="button"
+                                onClick={() => handleStageChange(item.id, nextStage)}
+                                className="inline-flex items-center gap-0.5 rounded-full bg-white px-2.5 py-0.5 font-medium text-[#1D1D1F] shadow-sm hover:bg-black/[0.04] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              >
+                                <span>{formatPipelineStage(nextStage)}</span>
+                                <ChevronRight className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {drawerTaskId && (
         <CandidateDrawer
