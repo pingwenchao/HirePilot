@@ -134,7 +134,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (81 unit/security/v2 tests + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (88 unit/security/feature tests + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -171,14 +171,14 @@ HirePilot/
 ├── backend/
 │   ├── alembic/                  # Async Alembic migrations (4 core tables + HNSW/GIN/B-Tree indexes & hardening fields)
 │   ├── app/
-│   │   ├── api/                  # batches (+ demo/delete), tasks (+ copilot/feedback), benchmarks, memory & SSE
+│   │   ├── api/                  # batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot/stage/feedback), benchmarks, memory & SSE
 │   │   ├── agent/                # LangGraph 4-node state machine & pgvector calibration memory
 │   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
 │   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, L1 cache
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router + sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 92 PyTest unit, security, v2 feature & live container integration tests
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts editorial UI (/ + /batches/[id] + /knowledge)
+│   └── tests/                    # 99 PyTest unit, security, feature & live container integration tests
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics)
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

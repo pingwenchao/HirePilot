@@ -135,7 +135,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 PyTest 测试（81 项单元/安全/新特性测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（88 项单元/安全/新特性测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -172,14 +172,14 @@ HirePilot/
 ├── backend/
 │   ├── alembic/                  # 异步 Alembic 数据库迁移（4 张核心表 + HNSW/GIN/B-Tree 索引与加固字段）
 │   ├── app/
-│   │   ├── api/                  # batches (+ demo/delete)、tasks (+ copilot/feedback)、benchmarks、memory 接口与 SSE
+│   │   ├── api/                  # batches (+ demo/compare/bulk-stage)、tasks (+ file/rerun/copilot/stage/feedback)、benchmarks、memory 与 SSE
 │   │   ├── agent/                # LangGraph 四节点状态机与 pgvector 校准记忆
 │   │   ├── mcp_tools/            # FastMCP GitHub 核验器与 IP 绑定级 SSRF 防护
 │   │   ├── queue/                # Redis Streams、消费组、XAUTOCLAIM、DLQ 与 L1 解析缓存
 │   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由 + 滑动窗口单探针熔断器
 │   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 92 项 PyTest 单元、安全、回归、v2 新特性与真容器集成测试
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/knowledge）
+│   └── tests/                    # 99 项 PyTest 单元、安全、回归、新特性与真容器集成测试
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

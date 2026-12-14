@@ -6,21 +6,30 @@ import {
   Brain,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
+  FileText,
+  GitBranch,
   Github,
   HelpCircle,
   History,
   Loader2,
+  Mail,
   MessageSquarePlus,
   Quote,
   RefreshCw,
+  RotateCcw,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import {
+  AgentTrace,
   CopilotQuestion,
   PipelineStage,
   TaskDetail,
@@ -28,7 +37,9 @@ import {
   askTaskCopilot,
   getTaskDetail,
   getTaskFeedback,
+  rerunTask,
   submitTaskFeedback,
+  taskFileUrl,
   updateTaskStage,
 } from "@/lib/api";
 import { Locale, PIPELINE_STAGES, useI18n } from "@/lib/i18n";
@@ -37,6 +48,10 @@ interface Props {
   taskId: string;
   onClose: () => void;
   onFeedbackSaved: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  currentIndex?: number;
+  totalCount?: number;
 }
 
 function buildMarkdownBrief(
@@ -106,6 +121,77 @@ function buildMarkdownBrief(
   return lines.join("\n");
 }
 
+function buildOutreachEmailDraft(
+  task: TaskDetail,
+  mode: "invite" | "reject",
+  locale: Locale
+): string {
+  const cleanName = task.filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  const skillsRaw =
+    task.parsed_sections && Array.isArray(task.parsed_sections.skills)
+      ? (task.parsed_sections.skills as unknown[])
+      : [];
+  const topSkills = skillsRaw.slice(0, 3).map(String).join(", ");
+  const quotes = Array.isArray(task.evidence_quotes) ? task.evidence_quotes : [];
+  const highlightQuote = quotes.find((q) => q?.verified_in_resume)?.quote || quotes[0]?.quote || "";
+
+  if (locale === "zh") {
+    if (mode === "invite") {
+      const highlightLine = highlightQuote
+        ? `\n尤其你在简历中提到的「${highlightQuote.slice(0, 90)}${highlightQuote.length > 90 ? "..." : ""}」与我们团队当前的技术架构方向非常契合。`
+        : topSkills
+          ? `\n你在 ${topSkills} 方向的工程实践与我们团队当前需求非常匹配。`
+          : "";
+      return `主题：技术面试邀约 — ${cleanName}
+
+你好，感谢投递并分享你的技术简历。我们非常认可你的工程背景。${highlightLine}
+
+我们诚挚邀请你参加第一轮 45 分钟线上技术沟通（包含项目深挖与系统设计/编码交流）。
+请回复你本周二至周五方便的时间段，我们将尽快为你发送腾讯会议链接。
+
+期待交流！`;
+    }
+    return `主题：关于你的职位申请进展反馈 — ${cleanName}
+
+你好，非常感谢你投入时间申请我们的研发岗位并分享简历。${
+      topSkills ? `你在 ${topSkills} 等方向的积累给我们留下了印象，` : ""
+    }但经团队结合当前岗位重点（如高并发工程深度与量产经验匹配度）综合评估，现阶段暂未能进入下一轮面试。
+
+我们已将你的资料保留在人才库中，后续若有更契合的团队空缺将第一时间联系。祝工作与求职一切顺利！`;
+  }
+
+  if (mode === "invite") {
+    const highlightLine = highlightQuote
+      ? `\nIn particular, your work on "${highlightQuote.slice(0, 95)}${highlightQuote.length > 95 ? "..." : ""}" stood out to our engineering team.`
+      : topSkills
+        ? `\nYour hands-on background in ${topSkills} aligns closely with what we are building.`
+        : "";
+    return `Subject: Technical Interview Invitation — ${cleanName}
+
+Hi,
+
+Thank you for sharing your resume with us. Our engineering team reviewed your background and would love to invite you to a 45-minute first-round technical interview.${highlightLine}
+
+Could you share two or three time slots over the next few days that work well for a video call? We'll send over a calendar invite promptly.
+
+Best regards,
+Engineering Hiring Team`;
+  }
+
+  return `Subject: Update on your Engineering Application — ${cleanName}
+
+Hi,
+
+Thank you for taking the time to apply and share your engineering background with us. ${
+    topSkills ? `While we appreciate your experience with ${topSkills}, ` : ""
+  }after careful review against our current role requirements, we won't be moving forward to the interview stage at this time.
+
+We'll keep your profile in our talent pool for future openings that better match your strengths. Wishing you the very best in your next steps.
+
+Best regards,
+Engineering Hiring Team`;
+}
+
 function findQuoteRange(text: string, quote: string | null): { start: number; end: number } | null {
   if (!text || !quote) return null;
   const cleanQuote = quote.trim();
@@ -128,8 +214,16 @@ function findQuoteRange(text: string, quote: string | null): { start: number; en
   return null;
 }
 
-export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
-  const { locale, t, formatDimension, formatTier, formatPipelineStage } = useI18n();
+export function CandidateDrawer({
+  taskId,
+  onClose,
+  onFeedbackSaved,
+  onPrev,
+  onNext,
+  currentIndex,
+  totalCount,
+}: Props) {
+  const { locale, t, formatDimension, formatTier, formatPipelineStage, formatStage } = useI18n();
   const { toast } = useToast();
 
   const [task, setTask] = useState<TaskDetail | null>(null);
@@ -141,23 +235,32 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
   const [reviewerNotes, setReviewerNotes] = useState("");
   const [savingStage, setSavingStage] = useState(false);
 
-  const [resumeTab, setResumeTab] = useState<"full" | "sections">("full");
+  const [resumeTab, setResumeTab] = useState<"pdf" | "full" | "sections">("full");
+  const [rightTab, setRightTab] = useState<"assessment" | "trace" | "copilot">("assessment");
   const [activeQuote, setActiveQuote] = useState<string | null>(null);
   const [showRawGithub, setShowRawGithub] = useState(false);
+
+  const [rerunning, setRerunning] = useState(false);
 
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotQuestions, setCopilotQuestions] = useState<CopilotQuestion[]>([]);
+
+  const [outreachMode, setOutreachMode] = useState<"invite" | "reject">("invite");
+  const [outreachDraft, setOutreachDraft] = useState("");
 
   const [adjustedScore, setAdjustedScore] = useState("");
   const [reason, setReason] = useState("");
   const [savingFeedback, setSavingFeedback] = useState(false);
 
   const highlightRef = useRef<HTMLElement | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadTaskAndFeedback = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setActiveQuote(null);
+    setCopilotQuestions([]);
     try {
       const [detail, history] = await Promise.all([
         getTaskDetail(taskId),
@@ -166,32 +269,102 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
       setTask(detail);
       setFeedbackHistory(history);
       setAdjustedScore(detail.final_score !== null ? String(detail.final_score) : "");
-      setPipelineStage((detail.pipeline_stage as PipelineStage) || "NEW");
+      const stage = (detail.pipeline_stage as PipelineStage) || "NEW";
+      setPipelineStage(stage);
       setReviewerNotes(detail.reviewer_notes || "");
+      const defaultMode = stage === "REJECTED" ? "reject" : "invite";
+      setOutreachMode(defaultMode);
+      setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, locale));
+      setResumeTab(detail.filename.toLowerCase().endsWith(".pdf") ? "pdf" : "full");
     } catch (err) {
       setError(err instanceof Error ? err.message : t.loadBatchDefaultError);
     } finally {
       setLoading(false);
     }
-  }, [taskId, t.loadBatchDefaultError]);
+  }, [taskId, locale, t.loadBatchDefaultError]);
 
   useEffect(() => {
     loadTaskAndFeedback();
+    return () => {
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
   }, [loadTaskAndFeedback]);
 
   useEffect(() => {
+    if (task) {
+      setOutreachDraft(buildOutreachEmailDraft(task, outreachMode, locale));
+    }
+  }, [task, outreachMode, locale]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      const tag = (document.activeElement?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+        return;
+      }
+      if (e.key === "ArrowLeft" && onPrev) {
+        e.preventDefault();
+        onPrev();
+      } else if (e.key === "ArrowRight" && onNext) {
+        e.preventDefault();
+        onNext();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext]);
 
   useEffect(() => {
     if (activeQuote && resumeTab === "full") {
       highlightRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [activeQuote, resumeTab]);
+
+  const handleRerun = async () => {
+    if (!task || rerunning) return;
+    setRerunning(true);
+    try {
+      await rerunTask(task.id);
+      toast.success(t.rerunQueuedMsg);
+      if (pollRef.current) clearInterval(pollRef.current);
+      let attempts = 0;
+      pollRef.current = setInterval(async () => {
+        attempts += 1;
+        try {
+          const latest = await getTaskDetail(task.id);
+          setTask(latest);
+          if (latest.status === "SUCCEEDED" || latest.status === "FAILED" || attempts >= 40) {
+            if (pollRef.current) {
+              clearInterval(pollRef.current);
+              pollRef.current = null;
+            }
+            setRerunning(false);
+            setAdjustedScore(latest.final_score !== null ? String(latest.final_score) : "");
+            if (latest.status === "SUCCEEDED") {
+              toast.success(t.rerunDoneMsg);
+            }
+            onFeedbackSaved();
+          }
+        } catch {
+          if (attempts >= 40 && pollRef.current) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+            setRerunning(false);
+          }
+        }
+      }, 2500);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to re-evaluate candidate.");
+      setRerunning(false);
+    }
+  };
 
   const handleStageSelect = async (nextStage: PipelineStage) => {
     if (!task) return;
@@ -252,6 +425,15 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
     URL.revokeObjectURL(url);
   };
 
+  const handleCopyOutreach = async () => {
+    try {
+      await navigator.clipboard.writeText(outreachDraft);
+      toast.success(t.outreachCopiedMsg);
+    } catch {
+      toast.error("Clipboard access denied.");
+    }
+  };
+
   const handleAskCopilot = async (topicOverride?: string) => {
     if (!task) return;
     const focus = (topicOverride ?? copilotFocus).trim();
@@ -307,6 +489,9 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
     Boolean(task?.checkpoint_state && task.checkpoint_state["degraded"] === true) ||
     Boolean(finalReport?.degraded === true);
 
+  const trace = (task?.checkpoint_state?.trace as AgentTrace | undefined) || null;
+  const isPdfFile = Boolean(task?.filename.toLowerCase().endsWith(".pdf"));
+
   const rawText = task?.raw_text || "";
   const matchRange = findQuoteRange(rawText, activeQuote);
 
@@ -340,27 +525,68 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
         onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-6xl flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#000000]"
       >
-        {/* Header */}
+        {/* Header with Prev/Next + Re-evaluate + Export */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.07] px-6 py-4 dark:border-white/[0.1]">
-          <div className="min-w-0">
-            <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-              {task ? task.filename : error ? t.drawerLoadFailed : t.drawerLoading}
-            </h2>
-            {task && (
-              <p className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                {t.drawerSummary(
-                  task.final_score !== null ? task.final_score.toFixed(1) : "-",
-                  formatTier(task.model_tier_used),
-                  task.token_usage.toLocaleString(),
-                  task.latency_ms
+          <div className="flex min-w-0 items-center gap-3">
+            {(onPrev || onNext) && (
+              <div className="inline-flex items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] p-0.5 dark:border-white/[0.12] dark:bg-[#161617]">
+                <button
+                  type="button"
+                  disabled={!onPrev}
+                  onClick={onPrev}
+                  title={`${t.prevCandidateBtn} (←)`}
+                  aria-label={t.prevCandidateBtn}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#1D1D1F] transition hover:bg-white disabled:opacity-35 dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                {currentIndex !== undefined && totalCount !== undefined && (
+                  <span className="tabular-nums px-1.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                    {currentIndex + 1}/{totalCount}
+                  </span>
                 )}
-              </p>
+                <button
+                  type="button"
+                  disabled={!onNext}
+                  onClick={onNext}
+                  title={`${t.nextCandidateBtn} (→)`}
+                  aria-label={t.nextCandidateBtn}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#1D1D1F] transition hover:bg-white disabled:opacity-35 dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             )}
+
+            <div className="min-w-0">
+              <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {task ? task.filename : error ? t.drawerLoadFailed : t.drawerLoading}
+              </h2>
+              {task && (
+                <p className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {t.drawerSummary(
+                    task.final_score !== null ? task.final_score.toFixed(1) : "-",
+                    formatTier(task.model_tier_used),
+                    task.token_usage.toLocaleString(),
+                    task.latency_ms
+                  )}
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {task && (
               <>
+                <button
+                  type="button"
+                  disabled={rerunning}
+                  onClick={handleRerun}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#0071E3]/30 bg-[#0071E3]/10 px-3 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/15 disabled:opacity-50 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
+                >
+                  <RotateCcw className={`h-3.5 w-3.5 ${rerunning ? "animate-spin" : ""}`} />
+                  <span>{rerunning ? t.rerunningBtn : t.rerunBtn}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleCopyBrief}
@@ -414,10 +640,23 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
           </div>
         ) : (
           <div className="grid flex-1 overflow-hidden lg:grid-cols-12">
-            {/* Left Pane: Interactive Resume Viewer */}
+            {/* Left Pane: PDF / Full Resume / Parsed Sections */}
             <div className="flex flex-col overflow-hidden border-r border-black/[0.07] bg-[#F5F5F7]/70 dark:border-white/[0.1] dark:bg-[#0B0B0C] lg:col-span-5">
-              <div className="flex items-center justify-between border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
                 <div className="inline-flex rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
+                  {isPdfFile && (
+                    <button
+                      type="button"
+                      onClick={() => setResumeTab("pdf")}
+                      className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                        resumeTab === "pdf"
+                          ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#161617] dark:text-white"
+                          : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                      }`}
+                    >
+                      {t.tabPdfPreview}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setResumeTab("full")}
@@ -452,10 +691,33 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
                     <X className="h-3 w-3" />
                   </button>
                 )}
+
+                {resumeTab === "pdf" && isPdfFile && (
+                  <a
+                    href={taskFileUrl(task.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                  >
+                    <span>{t.openPdfNewTab}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
 
               <div className="flex-1 overflow-y-auto p-4">
-                {resumeTab === "full" ? (
+                {resumeTab === "pdf" && isPdfFile ? (
+                  <div className="space-y-2.5">
+                    <iframe
+                      title={task.filename}
+                      src={taskFileUrl(task.id)}
+                      className="h-[68vh] w-full rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
+                    />
+                    <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                      {t.pdfFallbackHint}
+                    </p>
+                  </div>
+                ) : resumeTab === "full" ? (
                   <pre className="whitespace-pre-wrap rounded-2xl border border-black/[0.06] bg-white p-4 font-mono text-[12px] leading-[1.6] text-[#1D1D1F] dark:border-white/[0.08] dark:bg-[#161617] dark:text-[#F5F5F7]">
                     {!rawText ? (
                       t.noRawText
@@ -508,401 +770,652 @@ export function CandidateDrawer({ taskId, onClose, onFeedbackSaved }: Props) {
               </div>
             </div>
 
-            {/* Right Pane */}
-            <div className="space-y-6 overflow-y-auto p-6 lg:col-span-7">
-              {isDegraded && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[14px] leading-[1.5] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <div>
-                    <div className="font-semibold">{t.degradedBannerTitle}</div>
-                    <p className="mt-0.5 text-[12px] leading-[1.4] opacity-90">
-                      {t.degradedBannerDesc}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* ATS Stage + Interviewer Notes */}
-              <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-[#161617]">
-                <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  {t.atsStageNotesTitle}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PIPELINE_STAGES.map((stg) => (
+            {/* Right Pane: 3-Tab Scannable Report */}
+            <div className="flex flex-col overflow-hidden lg:col-span-7">
+              <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-6 py-2.5 dark:border-white/[0.08]">
+                <div className="inline-flex rounded-full bg-[#F5F5F7] p-1 dark:bg-[#161617]">
+                  {(
+                    [
+                      { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
+                      { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
+                      { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                    ] as const
+                  ).map(({ key, label, icon: Icon }) => (
                     <button
-                      key={stg}
+                      key={key}
                       type="button"
-                      disabled={savingStage}
-                      onClick={() => handleStageSelect(stg)}
-                      className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
-                        pipelineStage === stg
+                      onClick={() => setRightTab(key)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                        rightTab === key
                           ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                          : "border border-black/[0.08] bg-white text-[#6E6E73] hover:text-[#1D1D1F] dark:border-white/[0.1] dark:bg-black/40 dark:text-[#A1A1A6]"
+                          : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
                       }`}
                     >
-                      {formatPipelineStage(stg)}
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{label}</span>
                     </button>
                   ))}
                 </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={reviewerNotes}
-                    onChange={(e) => setReviewerNotes(e.target.value)}
-                    placeholder={t.reviewerNotesPlaceholder}
-                    className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingStage}
-                    onClick={handleSaveNotes}
-                    className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  >
-                    {t.saveNotesBtn}
-                  </button>
-                </div>
+
+                <span className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {formatStage(task.status)}
+                </span>
               </div>
 
-              {/* Sub-scores */}
-              {task.sub_scores && typeof task.sub_scores === "object" && (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {Object.entries(task.sub_scores).map(([k, v]) => {
-                    const num = Number(v);
-                    return (
-                      <div
-                        key={k}
-                        className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]"
-                      >
-                        <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                          {formatDimension(k)}
-                        </div>
-                        <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {Number.isFinite(num) ? num.toFixed(1) : "-"}
+              <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                {rightTab === "assessment" && (
+                  <>
+                    {isDegraded && (
+                      <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[14px] leading-[1.5] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div>
+                          <div className="font-semibold">{t.degradedBannerTitle}</div>
+                          <p className="mt-0.5 text-[12px] leading-[1.4] opacity-90">
+                            {t.degradedBannerDesc}
+                          </p>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Anti-Inflation Warnings */}
-              {inflationFlags.length > 0 && (
-                <div className="space-y-1.5 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/50 dark:bg-rose-950/25">
-                  <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-rose-800 dark:text-rose-300">
-                    <AlertTriangle className="h-4 w-4" />
-                    <span>{t.inflationWarningsTitle(inflationFlags.length)}</span>
-                  </div>
-                  {inflationFlags.map((flag, i) => (
-                    <div
-                      key={i}
-                      className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-200"
-                    >
-                      • <strong>[{(flag?.severity ?? "medium").toUpperCase()}]</strong>{" "}
-                      {flag?.reason || flag?.matched || t.defaultFlagReason}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Clickable Evidence Quotes */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    <Quote className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
-                    <span>{t.evidenceChainTitle}</span>
-                  </div>
-                  <span className="text-[12px] leading-[1.4] text-[#6E6E73]">
-                    {t.evidenceClickHint}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {evidenceQuotes.map((eq, idx) => {
-                    const isSelected = activeQuote === eq?.quote;
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => eq?.quote && handleLocateQuote(eq.quote)}
-                        className={`w-full rounded-2xl border p-4 text-left transition ${
-                          isSelected
-                            ? "border-amber-400 bg-amber-50/70 dark:border-amber-600 dark:bg-amber-950/30"
-                            : "border-black/[0.07] bg-white hover:border-black/20 dark:border-white/[0.1] dark:bg-[#161617] dark:hover:border-white/25"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Search className="h-3 w-3" />
-                            {formatDimension(eq?.dimension)}
-                          </span>
-                          {eq?.verified_in_resume === true ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> {t.verbatimVerified}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
-                              <AlertTriangle className="h-3.5 w-3.5" /> {t.unverifiedDegraded}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1.5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          &ldquo;{eq?.quote || ""}&rdquo;
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Structured GitHub MCP Verification */}
-              <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    <Github className="h-4 w-4" />
-                    <span>{t.githubMcpTitle}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowRawGithub((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
-                  >
-                    <span>{t.githubRawJson}</span>
-                    {showRawGithub ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
                     )}
-                  </button>
-                </div>
 
-                <div className="mt-2 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
-                  {githubReport.status === "no_github_url" || !githubReport.verified ? (
-                    <span>{t.githubNotProvided}</span>
-                  ) : githubReport.status === "mock_verified" ? (
-                    <div className="space-y-2">
-                      <div className="text-[#0071E3] dark:text-[#2997FF]">{t.githubMockMode}</div>
-                      {Array.isArray(githubReport.urls_detected) && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {githubReport.urls_detected.map((u) => (
-                            <span
-                              key={u}
-                              className="rounded-full bg-[#F5F5F7] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                    {/* ATS Stage + Interviewer Notes */}
+                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-[#161617]">
+                      <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        {t.atsStageNotesTitle}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PIPELINE_STAGES.map((stg) => (
+                          <button
+                            key={stg}
+                            type="button"
+                            disabled={savingStage}
+                            onClick={() => handleStageSelect(stg)}
+                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                              pipelineStage === stg
+                                ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                                : "border border-black/[0.08] bg-white text-[#6E6E73] hover:text-[#1D1D1F] dark:border-white/[0.1] dark:bg-black/40 dark:text-[#A1A1A6]"
+                            }`}
+                          >
+                            {formatPipelineStage(stg)}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={reviewerNotes}
+                          onChange={(e) => setReviewerNotes(e.target.value)}
+                          placeholder={t.reviewerNotesPlaceholder}
+                          className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingStage}
+                          onClick={handleSaveNotes}
+                          className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                        >
+                          {t.saveNotesBtn}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Sub-scores */}
+                    {task.sub_scores && typeof task.sub_scores === "object" && (
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {Object.entries(task.sub_scores).map(([k, v]) => {
+                          const num = Number(v);
+                          return (
+                            <div
+                              key={k}
+                              className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]"
                             >
-                              {u}
-                            </span>
+                              <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                                {formatDimension(k)}
+                              </div>
+                              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {Number.isFinite(num) ? num.toFixed(1) : "-"}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Anti-Inflation Warnings */}
+                    {inflationFlags.length > 0 && (
+                      <div className="space-y-1.5 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/50 dark:bg-rose-950/25">
+                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-rose-800 dark:text-rose-300">
+                          <AlertTriangle className="h-4 w-4" />
+                          <span>{t.inflationWarningsTitle(inflationFlags.length)}</span>
+                        </div>
+                        {inflationFlags.map((flag, i) => (
+                          <div
+                            key={i}
+                            className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-200"
+                          >
+                            • <strong>[{(flag?.severity ?? "medium").toUpperCase()}]</strong>{" "}
+                            {flag?.reason || flag?.matched || t.defaultFlagReason}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Clickable Evidence Quotes */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <Quote className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                          <span>{t.evidenceChainTitle}</span>
+                        </div>
+                        <span className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                          {t.evidenceClickHint}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {evidenceQuotes.map((eq, idx) => {
+                          const isSelected = activeQuote === eq?.quote;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => eq?.quote && handleLocateQuote(eq.quote)}
+                              className={`w-full rounded-2xl border p-4 text-left transition ${
+                                isSelected
+                                  ? "border-amber-400 bg-amber-50/70 dark:border-amber-600 dark:bg-amber-950/30"
+                                  : "border-black/[0.07] bg-white hover:border-black/20 dark:border-white/[0.1] dark:bg-[#161617] dark:hover:border-white/25"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Search className="h-3 w-3" />
+                                  {formatDimension(eq?.dimension)}
+                                </span>
+                                {eq?.verified_in_resume === true ? (
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                                    <CheckCircle2 className="h-3.5 w-3.5" /> {t.verbatimVerified}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                                    <AlertTriangle className="h-3.5 w-3.5" /> {t.unverifiedDegraded}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                &ldquo;{eq?.quote || ""}&rdquo;
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Structured GitHub MCP Verification */}
+                    <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <Github className="h-4 w-4" />
+                          <span>{t.githubMcpTitle}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowRawGithub((prev) => !prev)}
+                          className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+                        >
+                          <span>{t.githubRawJson}</span>
+                          {showRawGithub ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="mt-2 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        {githubReport.status === "no_github_url" || !githubReport.verified ? (
+                          <span>{t.githubNotProvided}</span>
+                        ) : githubReport.status === "mock_verified" ? (
+                          <div className="space-y-2">
+                            <div className="text-[#0071E3] dark:text-[#2997FF]">
+                              {t.githubMockMode}
+                            </div>
+                            {Array.isArray(githubReport.urls_detected) && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {githubReport.urls_detected.map((u) => (
+                                  <span
+                                    key={u}
+                                    className="rounded-full bg-[#F5F5F7] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                                  >
+                                    {u}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="text-emerald-700 dark:text-emerald-400">
+                              {t.githubVerifiedLive}
+                            </div>
+                            {Array.isArray(githubReport.profiles) &&
+                              githubReport.profiles.map((prof, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex flex-wrap items-center gap-4 rounded-xl bg-[#F5F5F7] px-3.5 py-2 text-[12px] leading-[1.4] dark:bg-black/40"
+                                >
+                                  <span className="font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                    @{prof.username}
+                                  </span>
+                                  <span className="tabular-nums">
+                                    {t.githubOriginalRepos}: {prof.original_repos ?? 0}
+                                  </span>
+                                  <span className="tabular-nums">
+                                    {t.githubStars}: {prof.total_original_stars ?? 0}
+                                  </span>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {showRawGithub && (
+                        <pre className="mt-3 overflow-x-auto rounded-xl bg-[#F5F5F7] p-3 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+                          {JSON.stringify(task.github_verification || { verified: false }, null, 2)}
+                        </pre>
+                      )}
+                    </div>
+
+                    {/* Calibration History & Form */}
+                    {feedbackHistory.length > 0 && (
+                      <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <History className="h-4 w-4 text-[#6E6E73]" />
+                          <span>{t.calibrationHistoryTitle(feedbackHistory.length)}</span>
+                        </div>
+                        <div className="space-y-2">
+                          {feedbackHistory.map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-xl bg-[#F5F5F7]/70 px-3.5 py-2.5 dark:bg-black/30"
+                            >
+                              <div className="flex items-center justify-between text-[12px] leading-[1.4]">
+                                <span className="tabular-nums font-semibold text-[#0071E3] dark:text-[#2997FF]">
+                                  {item.original_score.toFixed(1)} → {item.adjusted_score.toFixed(1)}
+                                </span>
+                                <span className="text-[#6E6E73]">
+                                  {item.role_category} ·{" "}
+                                  {new Date(item.created_at).toLocaleString(
+                                    locale === "zh" ? "zh-CN" : "en-US"
+                                  )}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {item.reason}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={handleSaveFeedback}
+                      className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
+                    >
+                      <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <Brain className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <span>{t.calibrationFormTitle}</span>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-4">
+                        <div>
+                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                            {t.labelCalibratedScore}
+                          </label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            max="100"
+                            value={adjustedScore}
+                            onChange={(e) => setAdjustedScore(e.target.value)}
+                            className="tabular-nums h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                            {t.labelCalibrationReason}
+                          </label>
+                          <input
+                            type="text"
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            placeholder={t.placeholderCalibrationReason}
+                            className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={savingFeedback}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                        >
+                          {savingFeedback && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>{t.saveToMemoryBtn}</span>
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+
+                {rightTab === "trace" && (
+                  <div className="space-y-4">
+                    {!trace && (
+                      <div className="rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617] dark:text-[#A1A1A6]">
+                        {t.traceLegacyHint}
+                      </div>
+                    )}
+
+                    {/* Node 1: Planner */}
+                    <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {t.traceStepPlanner}
+                        </span>
+                        <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-[#0071E3] dark:bg-white/[0.08] dark:text-[#2997FF]">
+                          {trace?.planner_cached ? t.traceCachedTag : t.traceGeneratedTag}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-3 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <span>
+                          {t.roleCategoryLabel}:{" "}
+                          <strong className="font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {trace?.role_category || "-"}
+                          </strong>
+                        </span>
+                        <span>
+                          {t.kpiCacheHitRate}:{" "}
+                          <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {task.checkpoint_state?.cache_hit ? "HIT" : "MISS"}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Node 2: Hybrid RAG + Memory */}
+                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {t.traceStepRag}
+                        </span>
+                        <span className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73]">
+                          {trace?.rag_hits?.length ??
+                            Number(task.checkpoint_state?.rag_benchmarks_used ?? 0)}{" "}
+                          hits
+                        </span>
+                      </div>
+
+                      {trace && trace.rag_hits && trace.rag_hits.length > 0 ? (
+                        <div className="space-y-2">
+                          {trace.rag_hits.map((hit, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 dark:border-white/[0.08] dark:bg-black/40"
+                            >
+                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4]">
+                                <div className="flex items-center gap-2">
+                                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#1D1D1F] font-bold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]">
+                                    {hit.tier_label}
+                                  </span>
+                                  <span className="font-mono text-[#6E6E73]">
+                                    {hit.role_category} · {hit.section_type}
+                                  </span>
+                                </div>
+                                <span className="tabular-nums font-mono text-[#0071E3] dark:text-[#2997FF]">
+                                  RRF {hit.rrf_score.toFixed(4)}
+                                  {hit.rerank_score !== null
+                                    ? ` · Rerank ${hit.rerank_score.toFixed(2)}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <p className="text-[12px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {hit.snippet}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[12px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.traceNoHits}
+                        </p>
+                      )}
+
+                      <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                        <div className="mb-1.5 text-[12px] leading-[1.4] font-semibold text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.traceMemoryInjected}
+                        </div>
+                        {trace?.memory_hints && trace.memory_hints.length > 0 ? (
+                          <ul className="space-y-1 text-[12px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {trace.memory_hints.map((hint, idx) => (
+                              <li key={idx}>• {hint}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                            {t.traceNoMemory}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Node 3 & 4: Verifier + Reflector */}
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {t.traceStepVerifier}
+                        </div>
+                        <p className="mt-1.5 font-mono text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          status: {trace?.github_status || githubReport.status || "-"}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {t.traceStepReflector}
+                        </div>
+                        <p className="mt-1.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {formatTier(trace?.model_tier_used || task.model_tier_used)} · loops:{" "}
+                          {trace?.reflection_loops ??
+                            Number(task.checkpoint_state?.reflection_loops ?? 0)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Timings Breakdown */}
+                    {trace?.timings_ms && (
+                      <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span>{t.traceTimingsTitle}</span>
+                          <span className="tabular-nums font-mono text-[12px] text-[#6E6E73]">
+                            {trace.timings_ms.total ?? task.latency_ms}ms total
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          {(
+                            [
+                              ["Parse", trace.timings_ms.parse ?? 0],
+                              ["Hybrid RAG", trace.timings_ms.rag ?? 0],
+                              ["Planner", trace.timings_ms.planner ?? 0],
+                              ["LangGraph", trace.timings_ms.agent_graph ?? 0],
+                            ] as Array<[string, number]>
+                          ).map(([label, ms]) => (
+                            <div
+                              key={label}
+                              className="rounded-xl bg-[#F5F5F7]/80 px-3 py-2 dark:bg-black/40"
+                            >
+                              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                                {label}
+                              </div>
+                              <div className="tabular-nums text-[14px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {ms}ms
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {rightTab === "copilot" && (
+                  <>
+                    {/* Baseline Interview Questions */}
+                    {interviewQuestions.length > 0 && (
+                      <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <HelpCircle className="h-4 w-4 text-[#6E6E73]" />
+                          <span>{t.interviewQuestionsTitle}</span>
+                        </div>
+                        <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {interviewQuestions.map((q, idx) => (
+                            <li key={idx}>{q}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+
+                    {/* Interactive Interview Copilot */}
+                    <div className="space-y-3.5 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div>
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <MessageSquarePlus className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                          <span>{t.copilotTitle}</span>
+                        </div>
+                        <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.copilotSubtitle}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {t.copilotChips.map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => handleAskCopilot(chip)}
+                            disabled={copilotLoading}
+                            className="rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/10 disabled:opacity-50 dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={copilotFocus}
+                          onChange={(e) => setCopilotFocus(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAskCopilot();
+                            }
+                          }}
+                          placeholder={t.copilotFocusPlaceholder}
+                          className="h-9 flex-1 rounded-full border border-black/[0.08] bg-[#F5F5F7]/70 px-4 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAskCopilot()}
+                          disabled={copilotLoading || copilotFocus.trim().length < 2}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                        >
+                          {copilotLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>{copilotLoading ? t.copilotGenerating : t.copilotAskBtn}</span>
+                        </button>
+                      </div>
+
+                      {copilotQuestions.length > 0 && (
+                        <div className="space-y-3 pt-1">
+                          {copilotQuestions.map((cq, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 p-3.5 dark:border-white/[0.08] dark:bg-black/30"
+                            >
+                              <div className="text-[14px] leading-[1.5] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {idx + 1}. {cq.question}
+                              </div>
+                              <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                                {cq.rationale}
+                              </p>
+                              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                                <div className="rounded-lg bg-emerald-50/80 px-3 py-2 text-[12px] leading-[1.4] text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                  <span className="font-semibold">{t.copilotStrongSignal}: </span>
+                                  {cq.strong_signal}
+                                </div>
+                                <div className="rounded-lg bg-rose-50/80 px-3 py-2 text-[12px] leading-[1.4] text-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+                                  <span className="font-semibold">{t.copilotRedFlag}: </span>
+                                  {cq.red_flag}
+                                </div>
+                              </div>
+                            </div>
                           ))}
                         </div>
                       )}
                     </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="text-emerald-700 dark:text-emerald-400">
-                        {t.githubVerifiedLive}
-                      </div>
-                      {Array.isArray(githubReport.profiles) &&
-                        githubReport.profiles.map((prof, idx) => (
-                          <div
-                            key={idx}
-                            className="flex flex-wrap items-center gap-4 rounded-xl bg-[#F5F5F7] px-3.5 py-2 text-[12px] leading-[1.4] dark:bg-black/40"
+
+                    {/* One-Click Outreach Email Generator */}
+                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <Mail className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                          <span>{t.outreachTitle}</span>
+                        </div>
+                        <div className="inline-flex rounded-full bg-[#F5F5F7] p-0.5 dark:bg-black/40">
+                          <button
+                            type="button"
+                            onClick={() => setOutreachMode("invite")}
+                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                              outreachMode === "invite"
+                                ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
+                                : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                            }`}
                           >
-                            <span className="font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                              @{prof.username}
-                            </span>
-                            <span className="tabular-nums">
-                              {t.githubOriginalRepos}: {prof.original_repos ?? 0}
-                            </span>
-                            <span className="tabular-nums">
-                              {t.githubStars}: {prof.total_original_stars ?? 0}
-                            </span>
-                          </div>
-                        ))}
+                            {t.outreachInviteMode}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOutreachMode("reject")}
+                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                              outreachMode === "reject"
+                                ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
+                                : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                            }`}
+                          >
+                            {t.outreachRejectMode}
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={8}
+                        value={outreachDraft}
+                        onChange={(e) => setOutreachDraft(e.target.value)}
+                        className="w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 p-3.5 text-[14px] leading-[1.55] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                      />
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleCopyOutreach}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>{t.outreachCopyBtn}</span>
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
-
-                {showRawGithub && (
-                  <pre className="mt-3 overflow-x-auto rounded-xl bg-[#F5F5F7] p-3 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
-                    {JSON.stringify(task.github_verification || { verified: false }, null, 2)}
-                  </pre>
+                  </>
                 )}
               </div>
-
-              {/* Baseline Interview Questions */}
-              {interviewQuestions.length > 0 && (
-                <div className="space-y-2.5">
-                  <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    <HelpCircle className="h-4 w-4 text-[#6E6E73]" />
-                    <span>{t.interviewQuestionsTitle}</span>
-                  </div>
-                  <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    {interviewQuestions.map((q, idx) => (
-                      <li key={idx}>{q}</li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-
-              {/* Interview Copilot */}
-              <div className="space-y-3.5 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-                <div>
-                  <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    <MessageSquarePlus className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
-                    <span>{t.copilotTitle}</span>
-                  </div>
-                  <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                    {t.copilotSubtitle}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {t.copilotChips.map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => handleAskCopilot(chip)}
-                      disabled={copilotLoading}
-                      className="rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/10 disabled:opacity-50 dark:bg-white/[0.08] dark:text-[#F5F5F7]"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={copilotFocus}
-                    onChange={(e) => setCopilotFocus(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAskCopilot();
-                      }
-                    }}
-                    placeholder={t.copilotFocusPlaceholder}
-                    className="h-9 flex-1 rounded-full border border-black/[0.08] bg-[#F5F5F7]/70 px-4 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleAskCopilot()}
-                    disabled={copilotLoading || copilotFocus.trim().length < 2}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  >
-                    {copilotLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{copilotLoading ? t.copilotGenerating : t.copilotAskBtn}</span>
-                  </button>
-                </div>
-
-                {copilotQuestions.length > 0 && (
-                  <div className="space-y-3 pt-1">
-                    {copilotQuestions.map((cq, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 p-3.5 dark:border-white/[0.08] dark:bg-black/30"
-                      >
-                        <div className="text-[14px] leading-[1.5] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {idx + 1}. {cq.question}
-                        </div>
-                        <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                          {cq.rationale}
-                        </p>
-                        <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                          <div className="rounded-lg bg-emerald-50/80 px-3 py-2 text-[12px] leading-[1.4] text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
-                            <span className="font-semibold">{t.copilotStrongSignal}: </span>
-                            {cq.strong_signal}
-                          </div>
-                          <div className="rounded-lg bg-rose-50/80 px-3 py-2 text-[12px] leading-[1.4] text-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
-                            <span className="font-semibold">{t.copilotRedFlag}: </span>
-                            {cq.red_flag}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Calibration History */}
-              {feedbackHistory.length > 0 && (
-                <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                  <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    <History className="h-4 w-4 text-[#6E6E73]" />
-                    <span>{t.calibrationHistoryTitle(feedbackHistory.length)}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {feedbackHistory.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-xl bg-[#F5F5F7]/70 px-3.5 py-2.5 dark:bg-black/30"
-                      >
-                        <div className="flex items-center justify-between text-[12px] leading-[1.4]">
-                          <span className="tabular-nums font-semibold text-[#0071E3] dark:text-[#2997FF]">
-                            {item.original_score.toFixed(1)} → {item.adjusted_score.toFixed(1)}
-                          </span>
-                          <span className="text-[#6E6E73]">
-                            {item.role_category} ·{" "}
-                            {new Date(item.created_at).toLocaleString(
-                              locale === "zh" ? "zh-CN" : "en-US"
-                            )}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {item.reason}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Calibration Form */}
-              <form
-                onSubmit={handleSaveFeedback}
-                className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
-              >
-                <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  <Brain className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
-                  <span>{t.calibrationFormTitle}</span>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <div>
-                    <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                      {t.labelCalibratedScore}
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max="100"
-                      value={adjustedScore}
-                      onChange={(e) => setAdjustedScore(e.target.value)}
-                      className="tabular-nums h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                      {t.labelCalibrationReason}
-                    </label>
-                    <input
-                      type="text"
-                      value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                      placeholder={t.placeholderCalibrationReason}
-                      className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingFeedback}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  >
-                    {savingFeedback && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{t.saveToMemoryBtn}</span>
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         )}

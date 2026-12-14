@@ -1,16 +1,23 @@
+import logging
+import re
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
+from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch
+from app.db.redis_client import get_redis
 from app.db.session import get_db
+from app.queue.streams import enqueue_task, ensure_consumer_group
 from app.rag.embeddings import EmbeddingServiceError
 from app.router.model_router import TieredModelRouter
 from app.schemas import (
@@ -22,11 +29,21 @@ from app.schemas import (
     TaskDetailResponse,
     TaskFeedbackItem,
     TaskFeedbackListResponse,
+    TaskRerunResponse,
 )
+from app.services.storage import sanitize_filename
+
+logger = logging.getLogger("hirepilot.api.tasks")
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 
 VALID_PIPELINE_STAGES = frozenset({"NEW", "SHORTLISTED", "INTERVIEWING", "OFFER", "REJECTED"})
+INLINE_MEDIA_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/plain; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 
 
 class StageUpdateRequest(BaseModel):
@@ -156,6 +173,122 @@ async def get_task_detail(
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     return TaskDetailResponse.model_validate(task)
+
+
+@router.get("/{task_id}/file")
+async def get_task_original_file(
+    task_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> FileResponse:
+    task = await db.get(ResumeTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    settings = get_settings()
+    upload_root = Path(settings.upload_dir).resolve()
+    safe_name = sanitize_filename(task.filename)
+    candidate_path = (upload_root / str(task.batch_id) / f"{task.id}_{safe_name}").resolve()
+    if not candidate_path.is_relative_to(upload_root) or not candidate_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Original resume file is no longer available on disk.",
+        )
+
+    suffix = candidate_path.suffix.lower()
+    media_type = INLINE_MEDIA_TYPES.get(suffix, "application/octet-stream")
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", safe_name) or f"resume{suffix}"
+    return FileResponse(
+        path=str(candidate_path),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{ascii_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post(
+    "/{task_id}/rerun",
+    response_model=TaskRerunResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def rerun_task(
+    task_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TaskRerunResponse:
+    task_res = await db.execute(
+        select(ResumeTask).where(ResumeTask.id == task_id).with_for_update()
+    )
+    task = task_res.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    batch_res = await db.execute(
+        select(ScreeningBatch).where(ScreeningBatch.id == task.batch_id).with_for_update()
+    )
+    batch = batch_res.scalar_one_or_none()
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent batch not found")
+
+    settings = get_settings()
+    if task.raw_text:
+        task.checkpoint_state = {
+            "cache_hit": True,
+            "completed_stages": ["PARSING"],
+            "raw_text": task.raw_text,
+            "parsed_sections": dict(task.parsed_sections or {}),
+        }
+    else:
+        task.checkpoint_state = None
+
+    task.status = "PENDING"
+    task.retry_count = 0
+    task.error_message = None
+
+    await db.flush()
+    completed_q = await db.execute(
+        select(func.count(ResumeTask.id)).where(
+            ResumeTask.batch_id == batch.id,
+            ResumeTask.status == "SUCCEEDED",
+        )
+    )
+    failed_q = await db.execute(
+        select(func.count(ResumeTask.id)).where(
+            ResumeTask.batch_id == batch.id,
+            ResumeTask.status == "FAILED",
+        )
+    )
+    batch.completed_files = int(completed_q.scalar_one())
+    batch.failed_files = int(failed_q.scalar_one())
+    batch.status = "RUNNING"
+    await db.commit()
+
+    expected_path = (
+        Path(settings.upload_dir)
+        / str(batch.id)
+        / f"{task.id}_{sanitize_filename(task.filename)}"
+    )
+    redis = get_redis()
+    try:
+        await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
+        await enqueue_task(
+            redis,
+            stream_key=settings.redis_stream_key,
+            task_id=str(task.id),
+            batch_id=str(batch.id),
+            file_path=str(expected_path),
+        )
+    except Exception:
+        logger.exception(
+            "Failed to enqueue re-evaluated task %s; left PENDING for orphan sweeper.",
+            task.id,
+        )
+
+    return TaskRerunResponse(
+        task_id=task.id,
+        batch_id=batch.id,
+        status=task.status,
+    )
 
 
 @router.post(

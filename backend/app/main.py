@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -23,7 +23,7 @@ from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, Screeni
 from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
 from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
-from app.schemas import SystemMetricsResponse
+from app.schemas import BatchAnalyticsPoint, SystemMetricsResponse
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
@@ -169,10 +169,15 @@ def create_app() -> FastAPI:
             )
         ).all()
         score_buckets = {"85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0}
+        scored_values: list[float] = []
+        top_pick_count = 0
         for (raw_score,) in score_rows:
             if raw_score is None:
                 continue
             val = float(raw_score)
+            scored_values.append(val)
+            if val >= 72.0:
+                top_pick_count += 1
             if val >= 85.0:
                 score_buckets["85-100"] += 1
             elif val >= 72.0:
@@ -181,6 +186,80 @@ def create_app() -> FastAPI:
                 score_buckets["55-71"] += 1
             else:
                 score_buckets["0-54"] += 1
+
+        analytics_task_rows = (
+            await db.execute(
+                select(
+                    ResumeTask.batch_id,
+                    ResumeTask.status,
+                    ResumeTask.final_score,
+                    ResumeTask.inflation_flags,
+                    ResumeTask.checkpoint_state,
+                    ResumeTask.pipeline_stage,
+                )
+            )
+        ).all()
+        flagged_total = 0
+        cache_hit_total = 0
+        batch_agg: dict[str, dict[str, Any]] = {}
+        for t_batch_id, t_status, t_score, t_flags, t_cp, t_stage in analytics_task_rows:
+            bkey = str(t_batch_id)
+            bucket = batch_agg.setdefault(
+                bkey,
+                {"scores": [], "flagged_count": 0, "shortlisted_count": 0},
+            )
+            has_flags = isinstance(t_flags, list) and len(t_flags) > 0
+            if t_status == "SUCCEEDED" and has_flags:
+                flagged_total += 1
+            if has_flags:
+                bucket["flagged_count"] += 1
+            if isinstance(t_cp, dict) and t_cp.get("cache_hit"):
+                cache_hit_total += 1
+            if t_score is not None:
+                bucket["scores"].append(float(t_score))
+            if str(t_stage or "") in {"SHORTLISTED", "INTERVIEWING", "OFFER"}:
+                bucket["shortlisted_count"] += 1
+
+        recent_batch_rows = (
+            await db.execute(
+                select(
+                    ScreeningBatch.id,
+                    ScreeningBatch.job_title,
+                    ScreeningBatch.total_files,
+                    ScreeningBatch.completed_files,
+                    ScreeningBatch.created_at,
+                )
+                .order_by(desc(ScreeningBatch.created_at))
+                .limit(8)
+            )
+        ).all()
+        recent_batches: list[BatchAnalyticsPoint] = []
+        for b_id, b_title, b_total, b_completed, b_created_at in recent_batch_rows:
+            agg = batch_agg.get(str(b_id), {"scores": [], "flagged_count": 0, "shortlisted_count": 0})
+            scores_list = agg["scores"]
+            recent_batches.append(
+                BatchAnalyticsPoint(
+                    id=str(b_id),
+                    job_title=b_title,
+                    total_files=int(b_total),
+                    completed_files=int(b_completed),
+                    avg_score=round(sum(scores_list) / len(scores_list), 1) if scores_list else None,
+                    flagged_count=int(agg["flagged_count"]),
+                    shortlisted_count=int(agg["shortlisted_count"]),
+                    created_at=b_created_at.isoformat() if b_created_at is not None else "",
+                )
+            )
+
+        avg_score = round(sum(scored_values) / len(scored_values), 1) if scored_values else None
+        top_pick_rate = round((top_pick_count / len(scored_values)) * 100.0, 1) if scored_values else 0.0
+        inflation_rate = round((flagged_total / succeeded_count) * 100.0, 1) if succeeded_count > 0 else 0.0
+        cache_hit_rate = round((cache_hit_total / task_count) * 100.0, 1) if task_count > 0 else 0.0
+        insights = {
+            "avg_score": avg_score,
+            "top_pick_rate": top_pick_rate,
+            "inflation_rate": inflation_rate,
+            "cache_hit_rate": cache_hit_rate,
+        }
 
         stream_length = 0
         dlq_length = 0
@@ -221,6 +300,8 @@ def create_app() -> FastAPI:
             tier_distribution=tier_dist,
             score_buckets=score_buckets,
             pipeline_counts=pipeline_counts,
+            insights=insights,
+            recent_batches=recent_batches,
             queue={
                 "stream_length": stream_length,
                 "dlq_length": dlq_length,

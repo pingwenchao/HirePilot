@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Eye, Loader2, Search, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Search, ShieldCheck } from "lucide-react";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
+import { TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
   PipelineStage,
@@ -147,9 +148,7 @@ export default function TalentPoolPage() {
 
       {/* Results Table */}
       {loading ? (
-        <div className="flex justify-center py-16">
-          <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
-        </div>
+        <TableSkeleton rows={6} />
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
           {t.talentEmpty}
@@ -165,7 +164,6 @@ export default function TalentPoolPage() {
                 <th className="px-5 py-3">{t.colPipelineStage}</th>
                 <th className="px-5 py-3">{t.talentColSkills}</th>
                 <th className="px-5 py-3">{t.colInflation}</th>
-                <th className="px-5 py-3 text-right">{t.colDeepReport}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
@@ -174,23 +172,20 @@ export default function TalentPoolPage() {
                 return (
                   <tr
                     key={cand.id}
-                    className="transition hover:bg-[#F5F5F7]/60 dark:hover:bg-white/[0.03]"
+                    onClick={() => setDrawerTaskId(cand.id)}
+                    className="cursor-pointer transition hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.04]"
                   >
                     <td className="px-5 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTaskId(cand.id)}
-                        className="text-left font-medium text-[#1D1D1F] hover:text-[#0071E3] dark:text-[#F5F5F7] dark:hover:text-[#2997FF]"
-                      >
+                      <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
                         {cand.filename}
-                      </button>
+                      </div>
                       {cand.reviewer_notes && (
                         <div className="line-clamp-1 text-[12px] leading-[1.4] text-[#6E6E73]">
                           {cand.reviewer_notes}
                         </div>
                       )}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
                       <Link
                         href={`/batches/${cand.batch_id}`}
                         className="text-[14px] leading-[1.4] text-[#6E6E73] hover:text-[#0071E3] dark:text-[#A1A1A6]"
@@ -211,7 +206,7 @@ export default function TalentPoolPage() {
                         {cand.final_score !== null ? cand.final_score.toFixed(1) : "-"}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
                       <select
                         value={cand.pipeline_stage || "NEW"}
                         onChange={(e) =>
@@ -251,16 +246,6 @@ export default function TalentPoolPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTaskId(cand.id)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-black dark:text-[#F5F5F7]"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>{t.inspectBtn}</span>
-                      </button>
-                    </td>
                   </tr>
                 );
               })}
@@ -269,13 +254,20 @@ export default function TalentPoolPage() {
         </div>
       )}
 
-      {drawerTaskId && (
-        <CandidateDrawer
-          taskId={drawerTaskId}
-          onClose={() => setDrawerTaskId(null)}
-          onFeedbackSaved={loadPool}
-        />
-      )}
+      {drawerTaskId && (() => {
+        const idx = items.findIndex((c) => c.id === drawerTaskId);
+        return (
+          <CandidateDrawer
+            taskId={drawerTaskId}
+            onClose={() => setDrawerTaskId(null)}
+            onFeedbackSaved={loadPool}
+            onPrev={idx > 0 ? () => setDrawerTaskId(items[idx - 1].id) : undefined}
+            onNext={idx >= 0 && idx < items.length - 1 ? () => setDrawerTaskId(items[idx + 1].id) : undefined}
+            currentIndex={idx >= 0 ? idx : undefined}
+            totalCount={items.length}
+          />
+        );
+      })()}
     </div>
   );
 }

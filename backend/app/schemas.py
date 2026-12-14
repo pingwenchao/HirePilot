@@ -163,13 +163,49 @@ class CopilotResponse(BaseModel):
     degraded: bool = False
 
 
+class BatchAnalyticsPoint(BaseModel):
+    id: str
+    job_title: str
+    total_files: int
+    completed_files: int
+    avg_score: float | None = None
+    flagged_count: int = 0
+    shortlisted_count: int = 0
+    created_at: str
+
+
 class SystemMetricsResponse(BaseModel):
     runtime: dict[str, Any]
     counts: dict[str, Any]
     tier_distribution: dict[str, int]
     score_buckets: dict[str, int] = {}
     pipeline_counts: dict[str, int] = {}
+    insights: dict[str, Any] = {}
+    recent_batches: list[BatchAnalyticsPoint] = []
     queue: dict[str, Any]
+
+
+class TaskRerunResponse(BaseModel):
+    task_id: UUID
+    batch_id: UUID
+    status: str
+
+
+class CandidateCompareHighlight(BaseModel):
+    task_id: UUID
+    filename: str
+    strength: str
+    risk: str
+    interview_focus: str
+
+
+class BatchCompareResponse(BaseModel):
+    batch_id: UUID
+    winner_filename: str
+    executive_summary: str
+    candidate_highlights: list[CandidateCompareHighlight]
+    model_used: str
+    degraded: bool = False
 
 
 class TalentPoolItem(BaseModel):

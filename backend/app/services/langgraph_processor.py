@@ -169,6 +169,7 @@ class LangGraphResumeProcessor:
         parsed_sections = dict(task.parsed_sections or checkpoint.get("parsed_sections", {}))
 
         # Step 1: Parse PDF with section-aware parser & Redis SHA-256 L1 cache
+        parse_started = time.perf_counter()
         if "PARSING" not in completed_stages or not raw_text:
             cached = await get_parse_cache(redis, task.file_sha256)
             if cached and cached.get("raw_text"):
@@ -195,8 +196,10 @@ class LangGraphResumeProcessor:
                 }
             )
             await on_stage("PARSING", {"cached": cache_hit, "checkpoint": dict(checkpoint)})
+        parse_ms = max(0, int((time.perf_counter() - parse_started) * 1000))
 
         # Step 2: Retrieve Hybrid RAG benchmarks + Calibration Memory hints from PostgreSQL
+        rag_started = time.perf_counter()
         role_category = infer_role_category(batch.job_title, batch.jd_text)
         skills_text = " ".join(str(s) for s in parsed_sections.get("skills", [])[:12])
         query_text = (
@@ -224,8 +227,11 @@ class LangGraphResumeProcessor:
                 embedding_client=self.embedding_client,
             )
         memory_hints = [m["prompt_hint"] for m in memory_records]
+        rag_ms = max(0, int((time.perf_counter() - rag_started) * 1000))
 
         # Step 2.5: Ensure batch rubric via single-flight planner lock
+        planner_started = time.perf_counter()
+        planner_cached = bool(batch.rubric_json or checkpoint.get("rubric"))
         initial_rubric = dict(batch.rubric_json or checkpoint.get("rubric") or {})
         planner_tokens = 0
         planner_cost = Decimal(0)
@@ -243,8 +249,12 @@ class LangGraphResumeProcessor:
                 role_category=role_category,
                 redis=redis,
             )
+            if planner_tokens == 0 and batch.rubric_json:
+                planner_cached = True
+        planner_ms = max(0, int((time.perf_counter() - planner_started) * 1000))
 
         # Step 3: Execute 4-node LangGraph state machine with ANALYZING/VERIFYING checkpoints
+        graph_started = time.perf_counter()
         async def stage_notifier(stage: str) -> None:
             await on_stage(stage, {"cached": cache_hit})
 
@@ -285,12 +295,48 @@ class LangGraphResumeProcessor:
             "degraded": initial_degraded,
         }
         final_state = await graph.ainvoke(initial_state)
+        graph_ms = max(0, int((time.perf_counter() - graph_started) * 1000))
 
         # Persist batch rubric on first run so subsequent resumes in same batch skip Planner!
         if not batch.rubric_json and final_state.get("rubric"):
             batch.rubric_json = final_state["rubric"]
 
         final_out = final_state["final_output"]
+        latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+        rag_hits_trace = [
+            {
+                "tier_label": str(item.get("tier_label", "")),
+                "role_category": str(item.get("role_category", "")),
+                "section_type": str(item.get("section_type", "")),
+                "rrf_score": round(float(item.get("rrf_score", 0.0)), 4),
+                "rerank_score": (
+                    round(float(item["rerank_score"]), 4)
+                    if item.get("rerank_score") is not None
+                    else None
+                ),
+                "snippet": str(item.get("content", ""))[:220],
+            }
+            for item in rag_benchmarks[:3]
+            if isinstance(item, dict)
+        ]
+        trace_payload = {
+            "cache_hit": cache_hit,
+            "planner_cached": planner_cached,
+            "role_category": role_category,
+            "rag_hits": rag_hits_trace,
+            "memory_hints": [str(h)[:240] for h in memory_hints[:3]],
+            "github_status": str((final_out.get("github_verification") or {}).get("status", "skipped")),
+            "reflection_loops": int(final_out.get("reflection_loops", 0)),
+            "model_tier_used": str(final_state.get("model_tier_used", "light_only")),
+            "degraded": bool(final_out.get("degraded", False)),
+            "timings_ms": {
+                "parse": parse_ms,
+                "rag": rag_ms,
+                "planner": planner_ms,
+                "agent_graph": graph_ms,
+                "total": latency_ms,
+            },
+        }
         checkpoint.update(
             {
                 "cache_hit": cache_hit,
@@ -300,9 +346,9 @@ class LangGraphResumeProcessor:
                 "reflection_loops": final_out.get("reflection_loops", 0),
                 "low_confidence": final_out.get("low_confidence", False),
                 "degraded": bool(final_out.get("degraded", False)),
+                "trace": trace_payload,
             }
         )
-        latency_ms = max(1, int((time.perf_counter() - started) * 1000))
 
         return ProcessingResult(
             raw_text=raw_text,

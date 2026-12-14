@@ -325,12 +325,25 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_redis.get = AsyncMock(return_value="9999999999.0")
     monkeypatch.setattr("app.main.get_redis", lambda: fake_redis)
 
+    batch_a = uuid4()
+    batch_b = uuid4()
+    now = datetime.now(UTC)
+
     # Scalar query mocks in exact call order of /api/v1/system/metrics
     scalar_values = [3, 12, 10, 1, 15, 4]
     all_sequences = [
         [("light_only", 6), ("light_plus_frontier", 4), ("fallback", 1)],
         [("NEW", 5), ("SHORTLISTED", 4), ("INTERVIEWING", 2), ("REJECTED", 1)],
         [(91.5,), (86.0,), (78.0,), (64.0,), (42.0,)],
+        [
+            (batch_a, "SUCCEEDED", 91.5, [], {"cache_hit": True}, "SHORTLISTED"),
+            (batch_a, "SUCCEEDED", 86.0, [], {"cache_hit": False}, "INTERVIEWING"),
+            (batch_b, "SUCCEEDED", 64.0, [{"type": "buzzword"}], {"cache_hit": True}, "NEW"),
+        ],
+        [
+            (batch_a, "AI Full-Stack Engineer", 2, 2, now),
+            (batch_b, "Backend Engineer", 1, 1, now),
+        ],
     ]
     call_idx = 0
     all_idx = 0
@@ -388,6 +401,14 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
         assert body["score_buckets"]["72-84"] == 1
         assert body["score_buckets"]["55-71"] == 1
         assert body["score_buckets"]["0-54"] == 1
+        assert body["insights"]["avg_score"] == 72.3
+        assert body["insights"]["top_pick_rate"] == 60.0
+        assert body["insights"]["inflation_rate"] == 10.0
+        assert body["insights"]["cache_hit_rate"] == 16.7
+        assert len(body["recent_batches"]) == 2
+        assert body["recent_batches"][0]["avg_score"] == 88.8
+        assert body["recent_batches"][0]["shortlisted_count"] == 2
+        assert body["recent_batches"][1]["flagged_count"] == 1
         assert body["queue"]["stream_length"] == 2
         assert body["queue"]["worker_alive"] is True
 
@@ -517,3 +538,285 @@ async def test_bulk_stage_and_custom_weights_normalization(
         assert bulk_resp.json()["updated_count"] == 2
         assert t1.pipeline_stage == "INTERVIEWING"
         assert t2.pipeline_stage == "INTERVIEWING"
+
+
+@pytest.mark.asyncio
+async def test_task_file_preview_inline_and_404(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upload_root = tmp_path / "uploads"
+    batch_id = uuid4()
+    task_id = uuid4()
+    missing_task_id = uuid4()
+    batch_dir = upload_root / str(batch_id)
+    batch_dir.mkdir(parents=True)
+    pdf_path = batch_dir / f"{task_id}_alice_resume.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n")
+
+    test_settings = Settings(upload_dir=str(upload_root))
+    monkeypatch.setattr("app.api.tasks.get_settings", lambda: test_settings)
+
+    fake_task = SimpleNamespace(
+        id=task_id,
+        batch_id=batch_id,
+        filename="alice_resume.pdf",
+    )
+    fake_db = MagicMock()
+    fake_db.get = AsyncMock(side_effect=[fake_task, None])
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(f"/api/v1/tasks/{task_id}/file")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/pdf")
+        assert "inline" in resp.headers.get("content-disposition", "")
+        assert resp.content.startswith(b"%PDF-1.4")
+
+        missing_resp = await client.get(f"/api/v1/tasks/{missing_task_id}/file")
+        assert missing_resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_task_rerun_resets_checkpoint_and_enqueues(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_settings = Settings(upload_dir=str(tmp_path / "uploads"))
+    monkeypatch.setattr("app.api.tasks.get_settings", lambda: test_settings)
+
+    fake_redis = AsyncMock()
+    monkeypatch.setattr("app.api.tasks.get_redis", lambda: fake_redis)
+    monkeypatch.setattr("app.api.tasks.ensure_consumer_group", AsyncMock())
+    enqueue_mock = AsyncMock()
+    monkeypatch.setattr("app.api.tasks.enqueue_task", enqueue_mock)
+
+    batch_id = uuid4()
+    task_id = uuid4()
+    fake_task = SimpleNamespace(
+        id=task_id,
+        batch_id=batch_id,
+        filename="alice.pdf",
+        raw_text="Python FastAPI LangGraph",
+        parsed_sections={"skills": ["Python", "FastAPI"]},
+        checkpoint_state={
+            "cache_hit": False,
+            "completed_stages": ["PARSING", "ANALYZING", "VERIFYING", "REFLECTING"],
+            "draft_eval": {"score": 80},
+            "github_report": {"status": "ok"},
+        },
+        status="SUCCEEDED",
+        retry_count=1,
+        error_message="old err",
+    )
+    fake_batch = SimpleNamespace(
+        id=batch_id,
+        completed_files=1,
+        failed_files=0,
+        status="COMPLETED",
+    )
+
+    class _ExecResult:
+        def __init__(self, scalar_val=None) -> None:
+            self._scalar_val = scalar_val
+
+        def scalar_one_or_none(self):
+            return self._scalar_val
+
+        def scalar_one(self):
+            return self._scalar_val
+
+    exec_results = [
+        _ExecResult(fake_task),
+        _ExecResult(fake_batch),
+        _ExecResult(0),
+        _ExecResult(0),
+    ]
+    fake_db = MagicMock()
+    fake_db.execute = AsyncMock(side_effect=exec_results)
+    fake_db.flush = AsyncMock()
+    fake_db.commit = AsyncMock()
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(f"/api/v1/tasks/{task_id}/rerun")
+        assert resp.status_code == 202
+        body = resp.json()
+        assert body["task_id"] == str(task_id)
+        assert body["batch_id"] == str(batch_id)
+        assert body["status"] == "PENDING"
+
+    assert fake_task.status == "PENDING"
+    assert fake_task.retry_count == 0
+    assert fake_task.error_message is None
+    assert fake_task.checkpoint_state["completed_stages"] == ["PARSING"]
+    assert "draft_eval" not in fake_task.checkpoint_state
+    assert fake_batch.status == "RUNNING"
+    enqueue_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["en", "zh"])
+async def test_batch_compare_candidates_en_and_zh(
+    locale: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_MOCK_MODE", "true")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    batch_id = uuid4()
+    t1_id = uuid4()
+    t2_id = uuid4()
+    fake_batch = SimpleNamespace(id=batch_id, job_title="AI Full-Stack Engineer")
+    t1 = SimpleNamespace(
+        id=t1_id,
+        batch_id=batch_id,
+        filename="alice_s.pdf",
+        final_score=91.5,
+        sub_scores={"experience": 27, "project_depth": 28, "impact": 23, "originality": 13.5},
+        inflation_flags=[],
+        evidence_quotes=[{"quote": "Built LangGraph 4-node pipeline"}],
+        parsed_sections={"skills": ["Python", "LangGraph", "pgvector"]},
+        interview_questions=["How did you verify RRF recall?"],
+    )
+    t2 = SimpleNamespace(
+        id=t2_id,
+        batch_id=batch_id,
+        filename="bob_b.pdf",
+        final_score=74.0,
+        sub_scores={"experience": 21, "project_depth": 22, "impact": 18, "originality": 13.0},
+        inflation_flags=[{"type": "vague_scale"}],
+        evidence_quotes=[{"quote": "Implemented REST API"}],
+        parsed_sections={"skills": ["Python", "Docker"]},
+        interview_questions=["Walk through your bottleneck benchmarks."],
+    )
+
+    scalars_res = MagicMock()
+    scalars_res.all.return_value = [t2, t1]
+    exec_res = MagicMock()
+    exec_res.scalars.return_value = scalars_res
+
+    fake_db = MagicMock()
+    fake_db.get = AsyncMock(return_value=fake_batch)
+    fake_db.execute = AsyncMock(return_value=exec_res)
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                f"/api/v1/batches/{batch_id}/compare",
+                json={"task_ids": [str(t1_id), str(t2_id)], "locale": locale},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["batch_id"] == str(batch_id)
+            assert data["winner_filename"] == "alice_s.pdf"
+            assert data["executive_summary"]
+            assert len(data["candidate_highlights"]) == 2
+            assert data["candidate_highlights"][0]["filename"] == "alice_s.pdf"
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_langgraph_processor_persists_trace_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_MOCK_MODE", "true")
+    from app.config import get_settings
+    from app.services.langgraph_processor import LangGraphResumeProcessor
+
+    get_settings.cache_clear()
+
+    resume_file = tmp_path / "cand.txt"
+    resume_file.write_text(
+        "Chen Lin\nExperience\nBuilt LangGraph + FastAPI + Redis Streams.\nSkills\nPython, FastAPI, Redis",
+        encoding="utf-8",
+    )
+
+    class _DummySessionCtx:
+        async def __aenter__(self):
+            return MagicMock()
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr("app.services.langgraph_processor.get_parse_cache", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.services.langgraph_processor.set_parse_cache", AsyncMock())
+    monkeypatch.setattr(
+        "app.services.langgraph_processor.hybrid_search_benchmarks",
+        AsyncMock(
+            return_value=[
+                {
+                    "tier_label": "S",
+                    "role_category": "agent",
+                    "section_type": "project",
+                    "rrf_score": 0.0328,
+                    "rerank_score": 0.91,
+                    "content": "Architected LangGraph 4-node agent with hybrid RAG and SSRF-hardened MCP.",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.langgraph_processor.retrieve_calibration_hints",
+        AsyncMock(return_value=[{"prompt_hint": "Calibration rule: reward real eval benchmarks."}]),
+    )
+
+    fake_redis = AsyncMock()
+    task = SimpleNamespace(
+        id=uuid4(),
+        file_sha256="abc123",
+        raw_text=None,
+        parsed_sections=None,
+        checkpoint_state=None,
+    )
+    batch = SimpleNamespace(
+        id=uuid4(),
+        job_title="AI Agent Engineer",
+        jd_text="Python LangGraph RAG",
+        rubric_json={"role_category": "agent", "weights": {"experience": 30, "project_depth": 30, "impact": 25, "originality": 15}},
+    )
+
+    processor = LangGraphResumeProcessor(session_factory=lambda: _DummySessionCtx())
+    try:
+        result = await processor.process(
+            task=task,
+            batch=batch,
+            file_path=str(resume_file),
+            redis=fake_redis,
+            on_stage=AsyncMock(),
+        )
+        trace = result.checkpoint_state.get("trace")
+        assert isinstance(trace, dict)
+        assert trace["planner_cached"] is True
+        assert len(trace["rag_hits"]) == 1
+        assert trace["rag_hits"][0]["tier_label"] == "S"
+        assert trace["rag_hits"][0]["rerank_score"] == 0.91
+        assert trace["memory_hints"] == ["Calibration rule: reward real eval benchmarks."]
+        assert isinstance(trace["timings_ms"], dict)
+        assert trace["timings_ms"]["total"] >= 1
+    finally:
+        await processor.router.aclose()
+        get_settings.cache_clear()

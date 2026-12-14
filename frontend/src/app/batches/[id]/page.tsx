@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   ChevronRight,
   Download,
-  Eye,
+  GripVertical,
   Kanban,
   Loader2,
   Radar,
@@ -20,11 +21,13 @@ import {
 } from "lucide-react";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { RadarComparePanel } from "@/components/RadarComparePanel";
+import { KpiRowSkeleton, TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
   BatchDetail,
   CustomWeights,
   PipelineStage,
+  SSEProgressEvent,
   TaskSummary,
   batchEventsUrl,
   bulkUpdateBatchStage,
@@ -99,6 +102,7 @@ export default function BatchDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
+  const [liveEventText, setLiveEventText] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "top" | "flagged">("all");
@@ -118,6 +122,9 @@ export default function BatchDetailPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showRadar, setShowRadar] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
 
   const loadBatch = useCallback(async () => {
     try {
@@ -160,7 +167,10 @@ export default function BatchDetailPage() {
 
   const batchStatus = batch?.status;
   useEffect(() => {
-    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") return;
+    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") {
+      setLiveEventText(null);
+      return;
+    }
 
     const es = new EventSource(batchEventsUrl(batchId));
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -172,9 +182,22 @@ export default function BatchDetailPage() {
       }, 250);
     };
 
-    es.addEventListener("progress", scheduleRefresh);
+    es.addEventListener("progress", (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
+        if (data.filename || data.stage) {
+          const stg = formatStage(data.stage || data.status);
+          setLiveEventText(data.filename ? `${data.filename} · ${stg}` : stg);
+        }
+      } catch {
+        // Ignore parse error on keepalive frames
+      }
+      scheduleRefresh();
+    });
+
     es.addEventListener("done", () => {
       es.close();
+      setLiveEventText(null);
       loadBatch();
     });
 
@@ -184,7 +207,7 @@ export default function BatchDetailPage() {
       clearInterval(pollInterval);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
-  }, [batchId, batchStatus, loadBatch]);
+  }, [batchId, batchStatus, loadBatch, formatStage]);
 
   const handleRetryFailed = async () => {
     setRetrying(true);
@@ -320,8 +343,9 @@ export default function BatchDetailPage() {
 
   if (loading && !batch) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
+      <div className="space-y-7">
+        <KpiRowSkeleton count={4} />
+        <TableSkeleton rows={6} />
       </div>
     );
   }
@@ -360,9 +384,21 @@ export default function BatchDetailPage() {
 
   if (!batch) return null;
 
+  const isRunning = batch.status === "PENDING" || batch.status === "RUNNING";
+  const progressPct =
+    batch.total_files > 0
+      ? Math.round(((batch.completed_files + batch.failed_files) / batch.total_files) * 100)
+      : 0;
+
   const selectedCandidates = batch.tasks.filter((item) => selectedIds.includes(item.id)).slice(0, 3);
   const simTotal =
     simWeights.experience + simWeights.project_depth + simWeights.impact + simWeights.originality;
+
+  const drawerIdx = drawerTaskId
+    ? visibleTasks.findIndex(({ task }) => task.id === drawerTaskId)
+    : -1;
+  const hasPrev = drawerIdx > 0;
+  const hasNext = drawerIdx >= 0 && drawerIdx < visibleTasks.length - 1;
 
   return (
     <div className="space-y-7">
@@ -372,6 +408,32 @@ export default function BatchDetailPage() {
           <button type="button" onClick={() => loadBatch()} className="font-medium underline">
             {t.retryBtn}
           </button>
+        </div>
+      )}
+
+      {/* Live SSE Stream Banner */}
+      {isRunning && (
+        <div className="space-y-2.5 rounded-2xl border border-[#0071E3]/25 bg-white p-4 shadow-sm dark:border-[#2997FF]/30 dark:bg-[#161617]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#0071E3] dark:text-[#2997FF]" />
+              <span>{t.sseBannerRunning}</span>
+              {liveEventText && (
+                <span className="font-normal text-[#6E6E73] dark:text-[#A1A1A6]">
+                  · {liveEventText}
+                </span>
+              )}
+            </div>
+            <span className="tabular-nums text-[12px] leading-[1.4] font-medium text-[#0071E3] dark:text-[#2997FF]">
+              {batch.completed_files}/{batch.total_files} ({progressPct}%)
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+            <div
+              className="h-full rounded-full bg-[#0071E3] transition-all duration-300 dark:bg-[#2997FF]"
+              style={{ width: `${Math.max(5, progressPct)}%` }}
+            />
+          </div>
         </div>
       )}
 
@@ -435,9 +497,11 @@ export default function BatchDetailPage() {
           </div>
           <div className="mt-1.5 flex items-center gap-2 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             <span>{formatBatchStatus(batch.status)}</span>
-            {(batch.status === "PENDING" || batch.status === "RUNNING") && (
+            {isRunning ? (
               <Loader2 className="h-5 w-5 animate-spin text-[#0071E3]" />
-            )}
+            ) : batch.status === "COMPLETED" ? (
+              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+            ) : null}
           </div>
           <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.kpiStatusCaption(batch.completed_files, batch.total_files, batch.failed_files)}
@@ -580,16 +644,17 @@ export default function BatchDetailPage() {
         </div>
       )}
 
-      {/* Dual Matrix & Radar Comparison Panel */}
+      {/* Dual Matrix, Radar & Executive Verdict */}
       {showRadar && selectedCandidates.length >= 2 && (
         <RadarComparePanel
+          batchId={batch.id}
           candidates={selectedCandidates}
           weights={rubric?.weights ?? null}
           onClose={() => setShowRadar(false)}
         />
       )}
 
-      {/* Toolbar: Search, Filter, View Toggle, Simulator & Rubric */}
+      {/* Toolbar: Search, Filter, Sort, Simulator, Rubric, Table/Board */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-56">
@@ -721,247 +786,292 @@ export default function BatchDetailPage() {
         </div>
       )}
 
-      {/* Main Content: Table OR Kanban Board */}
+      {/* Main Content: 6-Column Clickable Table OR Drag-and-Drop Kanban */}
       {viewMode === "table" ? (
-        <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
-          <table className="w-full text-left">
-            <thead className="border-b border-black/[0.06] text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:text-[#A1A1A6]">
-              <tr>
-                <th className="w-10 px-4 py-3">{t.colCmp}</th>
-                <th className="px-4 py-3">{t.colRankResume}</th>
-                <th className="px-4 py-3">{t.colScore}</th>
-                <th className="px-4 py-3">{t.colVerdict}</th>
-                <th className="px-4 py-3">{t.colPipelineStage}</th>
-                <th className="px-4 py-3">{t.colInflation}</th>
-                <th className="px-4 py-3">{t.colModelTier}</th>
-                <th className="px-4 py-3">{t.colLatencyTokens}</th>
-                <th className="px-4 py-3 text-right">{t.colDeepReport}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
-              {visibleTasks.map(({ task: taskItem, displayScore }, index) => {
-                const flags = Array.isArray(taskItem.inflation_flags)
-                  ? taskItem.inflation_flags
-                  : [];
-                const flagCount = flags.length;
-                const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
-                const tier = getCandidateTier(taskItem, displayScore);
-                const verdictText =
-                  tier === "S"
-                    ? t.verdictStrongHire
-                    : tier === "A"
-                      ? t.verdictInterview
-                      : tier === "B"
-                        ? t.verdictReview
-                        : t.verdictRisk;
+        <div className="space-y-2">
+          <div className="flex justify-end text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.rowClickHint}
+          </div>
+          <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
+            <table className="w-full text-left">
+              <thead className="border-b border-black/[0.06] text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:text-[#A1A1A6]">
+                <tr>
+                  <th className="w-10 px-4 py-3">{t.colCmp}</th>
+                  <th className="px-4 py-3">{t.colRankResume}</th>
+                  <th className="px-4 py-3">{t.colVerdict}</th>
+                  <th className="px-4 py-3">{t.colPipelineStage}</th>
+                  <th className="px-4 py-3">{t.colInflation}</th>
+                  <th className="px-4 py-3 text-right">{t.colLatencyTokens}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
+                {visibleTasks.map(({ task: taskItem, displayScore }, index) => {
+                  const flags = Array.isArray(taskItem.inflation_flags)
+                    ? taskItem.inflation_flags
+                    : [];
+                  const flagCount = flags.length;
+                  const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
+                  const tier = getCandidateTier(taskItem, displayScore);
+                  const verdictText =
+                    tier === "S"
+                      ? t.verdictStrongHire
+                      : tier === "A"
+                        ? t.verdictInterview
+                        : tier === "B"
+                          ? t.verdictReview
+                          : t.verdictRisk;
 
-                return (
-                  <tr
-                    key={taskItem.id}
-                    className="transition hover:bg-[#F5F5F7]/60 dark:hover:bg-white/[0.03]"
-                  >
-                    <td className="px-4 py-3.5">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(taskItem.id)}
-                        onChange={() => toggleSelect(taskItem.id)}
-                        disabled={taskItem.status !== "SUCCEEDED"}
-                        className="rounded border-black/20 dark:border-white/20"
-                      />
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTaskId(taskItem.id)}
-                        className="text-left font-medium text-[#1D1D1F] hover:text-[#0071E3] dark:text-[#F5F5F7] dark:hover:text-[#2997FF]"
+                  return (
+                    <tr
+                      key={taskItem.id}
+                      onClick={() => setDrawerTaskId(taskItem.id)}
+                      className="cursor-pointer transition hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.04]"
+                    >
+                      <td
+                        className="px-4 py-3.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <span className="tabular-nums mr-1.5 text-[#6E6E73]">#{index + 1}</span>
-                        {taskItem.filename}
-                      </button>
-                      <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
-                        {formatStage(taskItem.status)}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="inline-flex items-center gap-1.5">
-                        <span
-                          className={`tabular-nums inline-flex min-w-[3.2rem] justify-center rounded-full px-2.5 py-0.5 text-[14px] leading-[1.4] font-semibold ${
-                            (displayScore ?? 0) >= 85
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : (displayScore ?? 0) >= 72
-                                ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                                : "bg-[#F5F5F7] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
-                          }`}
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(taskItem.id)}
+                          onChange={() => toggleSelect(taskItem.id)}
+                          disabled={taskItem.status !== "SUCCEEDED"}
+                          className="rounded border-black/20 dark:border-white/20"
+                        />
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span className="tabular-nums mr-1.5 text-[#6E6E73]">#{index + 1}</span>
+                          {taskItem.filename}
+                        </div>
+                        <div className="flex items-center gap-2 text-[12px] leading-[1.4] text-[#6E6E73]">
+                          <span>{formatStage(taskItem.status)}</span>
+                          {taskItem.reviewer_notes && (
+                            <span className="line-clamp-1 max-w-[220px] text-[#0071E3] dark:text-[#2997FF]">
+                              · {taskItem.reviewer_notes}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <div className="inline-flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[12px] leading-[1] font-bold ${
+                              tier === "S"
+                                ? "bg-emerald-600 text-white"
+                                : tier === "A"
+                                  ? "bg-[#0071E3] text-white"
+                                  : tier === "B"
+                                    ? "bg-[#6E6E73] text-white"
+                                    : "bg-rose-600 text-white"
+                            }`}
+                          >
+                            {tier}
+                          </span>
+                          <span
+                            className={`tabular-nums inline-flex min-w-[3.2rem] justify-center rounded-full px-2.5 py-0.5 text-[14px] leading-[1.4] font-semibold ${
+                              (displayScore ?? 0) >= 85
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                : (displayScore ?? 0) >= 72
+                                  ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                  : "bg-[#F5F5F7] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                            }`}
+                          >
+                            {displayScore !== null ? displayScore.toFixed(1) : "-"}
+                          </span>
+                          <span className="hidden text-[12px] leading-[1.4] font-medium text-[#6E6E73] sm:inline dark:text-[#A1A1A6]">
+                            {simActive ? t.whatIfActiveBadge : verdictText}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td
+                        className="px-4 py-3.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <select
+                          value={taskItem.pipeline_stage || "NEW"}
+                          onChange={(e) =>
+                            handleStageChange(taskItem.id, e.target.value as PipelineStage)
+                          }
+                          className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
                         >
-                          {displayScore !== null ? displayScore.toFixed(1) : "-"}
-                        </span>
-                        {simActive && (
-                          <span className="text-[12px] leading-[1.4] text-[#0071E3] dark:text-[#2997FF]">
-                            {t.whatIfActiveBadge}
+                          {PIPELINE_STAGES.map((stg) => (
+                            <option key={stg} value={stg}>
+                              {formatPipelineStage(stg)}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        {flagCount > 0 ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium ${
+                              highFlag
+                                ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                            }`}
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            <span>{t.flagsCount(flagCount)}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>{t.cleanLabel}</span>
                           </span>
                         )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="inline-flex items-center gap-2">
-                        <span
-                          className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[12px] leading-[1] font-bold ${
-                            tier === "S"
-                              ? "bg-emerald-600 text-white"
-                              : tier === "A"
-                                ? "bg-[#0071E3] text-white"
-                                : tier === "B"
-                                  ? "bg-[#6E6E73] text-white"
-                                  : "bg-rose-600 text-white"
-                          }`}
-                        >
-                          {tier}
-                        </span>
-                        <span className="text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          {verdictText}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <select
-                        value={taskItem.pipeline_stage || "NEW"}
-                        onChange={(e) =>
-                          handleStageChange(taskItem.id, e.target.value as PipelineStage)
-                        }
-                        className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
-                      >
-                        {PIPELINE_STAGES.map((stg) => (
-                          <option key={stg} value={stg}>
-                            {formatPipelineStage(stg)}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      {flagCount > 0 ? (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium ${
-                            highFlag
-                              ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
-                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                          }`}
-                        >
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          <span>{t.flagsCount(flagCount)}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>{t.cleanLabel}</span>
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                      {formatTier(taskItem.model_tier_used)}
-                    </td>
-                    <td className="tabular-nums px-4 py-3.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                      {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerTaskId(taskItem.id)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-black dark:text-[#F5F5F7]"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>{t.inspectBtn}</span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="text-[12px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          {formatTier(taskItem.model_tier_used)}
+                        </div>
+                        <div className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()} tok
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : (
-        /* Kanban Board View */
-        <div className="grid gap-4 md:grid-cols-5">
-          {PIPELINE_STAGES.map((stage, stageIdx) => {
-            const colItems = visibleTasks.filter(
-              ({ task: item }) => (item.pipeline_stage || "NEW") === stage
-            );
-            const nextStage =
-              stageIdx < PIPELINE_STAGES.length - 2 ? PIPELINE_STAGES[stageIdx + 1] : null;
-            return (
-              <div
-                key={stage}
-                className="flex flex-col rounded-2xl border border-black/[0.07] bg-white p-3.5 dark:border-white/[0.1] dark:bg-[#161617]"
-              >
-                <div className="mb-3 flex items-center justify-between px-1">
-                  <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    {formatPipelineStage(stage)}
-                  </span>
-                  <span className="tabular-nums rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]">
-                    {colItems.length}
-                  </span>
-                </div>
+        /* Native HTML5 Drag-and-Drop Kanban Board */
+        <div className="space-y-3">
+          <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+            {t.kanbanDragHint}
+          </div>
+          <div className="grid gap-4 md:grid-cols-5">
+            {PIPELINE_STAGES.map((stage, stageIdx) => {
+              const colItems = visibleTasks.filter(
+                ({ task: item }) => (item.pipeline_stage || "NEW") === stage
+              );
+              const nextStage =
+                stageIdx < PIPELINE_STAGES.length - 2 ? PIPELINE_STAGES[stageIdx + 1] : null;
+              const isDropTarget = dragOverStage === stage;
 
-                <div className="flex-1 space-y-2.5">
-                  {colItems.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-black/[0.08] py-8 text-center text-[12px] leading-[1.4] text-[#6E6E73] dark:border-white/[0.1]">
-                      {t.emptyBoardColumn}
-                    </div>
-                  ) : (
-                    colItems.map(({ task: item, displayScore }) => {
-                      const tier = getCandidateTier(item, displayScore);
-                      return (
-                        <div
-                          key={item.id}
-                          className="space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 dark:border-white/[0.08] dark:bg-black/40"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setDrawerTaskId(item.id)}
-                              className="line-clamp-2 text-left text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:text-[#0071E3] dark:text-[#F5F5F7]"
-                            >
-                              {item.filename}
-                            </button>
-                            <span
-                              className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-[1.4] font-semibold ${
-                                tier === "S"
-                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                  : tier === "A"
-                                    ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                                    : "bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
-                              }`}
-                            >
-                              {displayScore !== null ? displayScore.toFixed(1) : "-"}
-                            </span>
-                          </div>
+              return (
+                <div
+                  key={stage}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (dragOverStage !== stage) setDragOverStage(stage);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverStage === stage) setDragOverStage(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const droppedId =
+                      e.dataTransfer.getData("text/plain") || draggingTaskId;
+                    setDragOverStage(null);
+                    setDraggingTaskId(null);
+                    if (droppedId) {
+                      const existing = batch.tasks.find((tItem) => tItem.id === droppedId);
+                      if (existing && (existing.pipeline_stage || "NEW") !== stage) {
+                        handleStageChange(droppedId, stage);
+                      }
+                    }
+                  }}
+                  className={`flex min-h-[260px] flex-col rounded-2xl border p-3.5 transition ${
+                    isDropTarget
+                      ? "border-[#0071E3] bg-[#0071E3]/[0.04] ring-2 ring-[#0071E3]/30 dark:border-[#2997FF] dark:bg-[#2997FF]/[0.06]"
+                      : "border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]"
+                  }`}
+                >
+                  <div className="mb-3 flex items-center justify-between px-1">
+                    <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      {formatPipelineStage(stage)}
+                    </span>
+                    <span className="tabular-nums rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]">
+                      {colItems.length}
+                    </span>
+                  </div>
 
-                          <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]">
-                            <button
-                              type="button"
-                              onClick={() => setDrawerTaskId(item.id)}
-                              className="font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                  <div className="flex-1 space-y-2.5">
+                    {colItems.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-black/[0.08] py-8 text-center text-[12px] leading-[1.4] text-[#6E6E73] dark:border-white/[0.1]">
+                        {t.emptyBoardColumn}
+                      </div>
+                    ) : (
+                      colItems.map(({ task: item, displayScore }) => {
+                        const tier = getCandidateTier(item, displayScore);
+                        const isDragging = draggingTaskId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData("text/plain", item.id);
+                              e.dataTransfer.effectAllowed = "move";
+                              setDraggingTaskId(item.id);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingTaskId(null);
+                              setDragOverStage(null);
+                            }}
+                            onClick={() => setDrawerTaskId(item.id)}
+                            className={`cursor-grab space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 transition hover:border-black/20 active:cursor-grabbing dark:border-white/[0.08] dark:bg-black/40 dark:hover:border-white/25 ${
+                              isDragging ? "opacity-50" : ""
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 items-start gap-1.5">
+                                <GripVertical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6E6E73]" />
+                                <span className="line-clamp-2 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  {item.filename}
+                                </span>
+                              </div>
+                              <span
+                                className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-[1.4] font-semibold ${
+                                  tier === "S"
+                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                    : tier === "A"
+                                      ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                      : "bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                                }`}
+                              >
+                                {displayScore !== null ? displayScore.toFixed(1) : "-"}
+                              </span>
+                            </div>
+
+                            <div
+                              className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {t.inspectBtn}
-                            </button>
-                            {nextStage && (
                               <button
                                 type="button"
-                                onClick={() => handleStageChange(item.id, nextStage)}
-                                className="inline-flex items-center gap-0.5 rounded-full bg-white px-2.5 py-0.5 font-medium text-[#1D1D1F] shadow-sm hover:bg-black/[0.04] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                onClick={() => setDrawerTaskId(item.id)}
+                                className="font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
                               >
-                                <span>{formatPipelineStage(nextStage)}</span>
-                                <ChevronRight className="h-3 w-3" />
+                                {t.inspectBtn}
                               </button>
-                            )}
+                              {nextStage && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStageChange(item.id, nextStage)}
+                                  className="inline-flex items-center gap-0.5 rounded-full bg-white px-2.5 py-0.5 font-medium text-[#1D1D1F] shadow-sm hover:bg-black/[0.04] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                >
+                                  <span>{formatPipelineStage(nextStage)}</span>
+                                  <ChevronRight className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -970,6 +1080,18 @@ export default function BatchDetailPage() {
           taskId={drawerTaskId}
           onClose={() => setDrawerTaskId(null)}
           onFeedbackSaved={loadBatch}
+          onPrev={
+            hasPrev
+              ? () => setDrawerTaskId(visibleTasks[drawerIdx - 1].task.id)
+              : undefined
+          }
+          onNext={
+            hasNext
+              ? () => setDrawerTaskId(visibleTasks[drawerIdx + 1].task.id)
+              : undefined
+          }
+          currentIndex={drawerIdx >= 0 ? drawerIdx : undefined}
+          totalCount={visibleTasks.length}
         />
       )}
     </div>

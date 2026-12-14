@@ -176,6 +176,62 @@ export interface SystemHealthResponse {
   };
 }
 
+export interface AgentTraceRagHit {
+  tier_label: string;
+  role_category: string;
+  section_type: string;
+  rrf_score: number;
+  rerank_score: number | null;
+  snippet: string;
+}
+
+export interface AgentTrace {
+  cache_hit: boolean;
+  planner_cached: boolean;
+  role_category: string;
+  rag_hits: AgentTraceRagHit[];
+  memory_hints: string[];
+  github_status: string;
+  reflection_loops: number;
+  model_tier_used: string;
+  degraded: boolean;
+  timings_ms: {
+    parse?: number;
+    rag?: number;
+    planner?: number;
+    agent_graph?: number;
+    total?: number;
+  };
+}
+
+export interface CandidateCompareHighlight {
+  task_id: string;
+  filename: string;
+  strength: string;
+  risk: string;
+  interview_focus: string;
+}
+
+export interface BatchCompareResponse {
+  batch_id: string;
+  winner_filename: string;
+  executive_summary: string;
+  candidate_highlights: CandidateCompareHighlight[];
+  model_used: string;
+  degraded: boolean;
+}
+
+export interface BatchAnalyticsPoint {
+  id: string;
+  job_title: string;
+  total_files: number;
+  completed_files: number;
+  avg_score: number | null;
+  flagged_count: number;
+  shortlisted_count: number;
+  created_at: string;
+}
+
 export interface SystemMetricsResponse {
   runtime: {
     llm_mock_mode: boolean;
@@ -204,6 +260,13 @@ export interface SystemMetricsResponse {
   };
   score_buckets: Record<string, number>;
   pipeline_counts: Record<string, number>;
+  insights?: {
+    avg_score: number | null;
+    top_pick_rate: number;
+    inflation_rate: number;
+    cache_hit_rate: number;
+  };
+  recent_batches?: BatchAnalyticsPoint[];
   queue: {
     stream_length: number;
     dlq_length: number;
@@ -451,6 +514,34 @@ export async function getSystemHealth(): Promise<SystemHealthResponse> {
 export async function getSystemMetrics(): Promise<SystemMetricsResponse> {
   const res = await fetch(`${API_BASE}/api/v1/system/metrics`, { cache: "no-store" });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch system metrics"));
+  return res.json();
+}
+
+export function taskFileUrl(taskId: string): string {
+  return `${API_BASE}/api/v1/tasks/${taskId}/file`;
+}
+
+export async function rerunTask(
+  taskId: string
+): Promise<{ task_id: string; batch_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/rerun`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to re-evaluate candidate"));
+  return res.json();
+}
+
+export async function compareBatchCandidates(
+  batchId: string,
+  taskIds: string[],
+  locale: "en" | "zh"
+): Promise<BatchCompareResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/compare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task_ids: taskIds, locale }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to generate comparison"));
   return res.json();
 }
 

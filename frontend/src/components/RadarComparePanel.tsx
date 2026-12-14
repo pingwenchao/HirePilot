@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { Loader2, Sparkles, Trophy } from "lucide-react";
 import {
   Legend,
   PolarAngleAxis,
@@ -10,7 +12,8 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from "recharts";
-import { TaskSummary } from "@/lib/api";
+import { useToast } from "@/components/ToastProvider";
+import { BatchCompareResponse, TaskSummary, compareBatchCandidates } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
@@ -18,6 +21,7 @@ const COLORS = ["#1d1d1f", "#0071e3", "#10b981"];
 const DARK_COLORS = ["#f5f5f7", "#2997ff", "#34d399"];
 
 interface Props {
+  batchId: string;
   candidates: TaskSummary[];
   weights?: Record<string, number> | null;
   onClose: () => void;
@@ -32,11 +36,36 @@ function resolveWeight(
   return Number.isFinite(val) && val > 0 ? val : fallback;
 }
 
-export function RadarComparePanel({ candidates, weights, onClose }: Props) {
-  const { t, formatDimension, formatPipelineStage, formatTier } = useI18n();
+export function RadarComparePanel({ batchId, candidates, weights, onClose }: Props) {
+  const { locale, t, formatDimension, formatPipelineStage, formatTier } = useI18n();
   const { theme } = useTheme();
+  const { toast } = useToast();
   const isDark = theme === "dark";
   const palette = isDark ? DARK_COLORS : COLORS;
+
+  const [verdict, setVerdict] = useState<BatchCompareResponse | null>(null);
+  const [generating, setGenerating] = useState(false);
+
+  const idsKey = candidates.map((c) => c.id).join(",");
+  useEffect(() => {
+    setVerdict(null);
+  }, [idsKey]);
+
+  const handleGenerateVerdict = async () => {
+    setGenerating(true);
+    try {
+      const res = await compareBatchCandidates(
+        batchId,
+        candidates.map((c) => c.id),
+        locale
+      );
+      setVerdict(res);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Comparison failed.");
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const expMax = resolveWeight(weights, "experience", 30);
   const projMax = resolveWeight(weights, "project_depth", 30);
@@ -61,7 +90,7 @@ export function RadarComparePanel({ candidates, weights, onClose }: Props) {
 
   return (
     <div className="space-y-6 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h3 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
             {t.radarTitle}
@@ -70,14 +99,81 @@ export function RadarComparePanel({ candidates, weights, onClose }: Props) {
             {t.radarSubtitle(candidates.length)}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full border border-black/[0.08] px-3.5 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
-        >
-          {t.closeBtn}
-        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={generating}
+            onClick={handleGenerateVerdict}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+          >
+            {generating ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{generating ? t.aiVerdictGenerating : t.aiVerdictBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-black/[0.08] px-3.5 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+          >
+            {t.closeBtn}
+          </button>
+        </div>
       </div>
+
+      {/* Executive AI Comparison Verdict */}
+      {verdict && (
+        <div className="space-y-4 rounded-2xl border border-[#0071E3]/25 bg-[#F5F5F7]/70 p-5 dark:border-[#2997FF]/30 dark:bg-black/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <Trophy className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+              <span>{t.aiVerdictTitle}</span>
+            </div>
+            <span className="rounded-full bg-emerald-100 px-3 py-0.5 text-[12px] leading-[1.4] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+              {t.aiVerdictWinner}: {verdict.winner_filename}
+            </span>
+          </div>
+
+          <p className="text-[14px] leading-[1.55] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            {verdict.executive_summary}
+          </p>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            {verdict.candidate_highlights.map((item) => (
+              <div
+                key={item.task_id}
+                className="space-y-2 rounded-xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#161617]"
+              >
+                <div className="truncate text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {item.filename}
+                </div>
+                <div className="text-[12px] leading-[1.45] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    {t.aiVerdictStrength}:{" "}
+                  </span>
+                  {item.strength}
+                </div>
+                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <span className="font-semibold text-amber-700 dark:text-amber-400">
+                    {t.aiVerdictRisk}:{" "}
+                  </span>
+                  {item.risk}
+                </div>
+                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <span className="font-semibold text-[#0071E3] dark:text-[#2997FF]">
+                    {t.aiVerdictFocus}:{" "}
+                  </span>
+                  {item.interview_focus}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid items-center gap-6 lg:grid-cols-12">
         {/* Side-by-Side Comparison Matrix */}

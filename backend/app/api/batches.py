@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.graph import PROMPT_INJECTION_GUARD
 from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.redis_client import get_redis
@@ -36,12 +37,15 @@ from app.queue.streams import (
     ensure_consumer_group,
     get_parse_cache,
 )
+from app.router.model_router import TieredModelRouter
 from app.schemas import (
+    BatchCompareResponse,
     BatchCreateResponse,
     BatchDetailResponse,
     BatchListItem,
     BatchListResponse,
     BulkStageResponse,
+    CandidateCompareHighlight,
     RetryFailedResponse,
     TaskSummary,
 )
@@ -594,6 +598,206 @@ async def bulk_update_stage(
         batch_id=batch_id,
         pipeline_stage=payload.pipeline_stage,
         updated_count=len(tasks),
+    )
+
+
+class BatchCompareRequest(BaseModel):
+    task_ids: list[UUID] = Field(..., min_length=2, max_length=3)
+    locale: Literal["en", "zh"] = "en"
+
+
+def _build_compare_fallback(
+    batch: ScreeningBatch,
+    tasks: list[ResumeTask],
+    locale: str,
+) -> dict[str, Any]:
+    ordered = sorted(
+        tasks,
+        key=lambda t: (float(t.final_score or 0.0), -len(t.inflation_flags or [])),
+        reverse=True,
+    )
+    winner = ordered[0]
+    runner_up = ordered[1]
+    winner_score = float(winner.final_score or 0.0)
+    runner_score = float(runner_up.final_score or 0.0)
+    gap = round(winner_score - runner_score, 1)
+
+    dim_names_zh = {
+        "experience": "工程经验",
+        "project_depth": "系统深度",
+        "impact": "量化产出",
+        "originality": "真实原创度",
+    }
+    dim_names_en = {
+        "experience": "experience",
+        "project_depth": "project depth",
+        "impact": "quantified impact",
+        "originality": "originality",
+    }
+
+    highlights: list[dict[str, Any]] = []
+    for task in ordered:
+        subs = task.sub_scores if isinstance(task.sub_scores, dict) else {}
+        best_dim = max(subs.items(), key=lambda kv: float(kv[1] or 0.0))[0] if subs else "project_depth"
+        weak_dim = min(subs.items(), key=lambda kv: float(kv[1] or 0.0))[0] if subs else "impact"
+        flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
+        skills_raw = (task.parsed_sections or {}).get("skills") if isinstance(task.parsed_sections, dict) else []
+        top_skills = ", ".join(str(s) for s in (skills_raw or [])[:4]) or "core stack"
+        questions = task.interview_questions if isinstance(task.interview_questions, list) else []
+        first_q = str(questions[0]) if questions else ""
+
+        if locale == "zh":
+            strength = f"最高分维度为{dim_names_zh.get(best_dim, best_dim)}，技术栈覆盖 {top_skills}。"
+            risk = (
+                f"存在 {len(flags)} 项灌水/真实性风险警示，需重点核验。"
+                if flags
+                else f"相对薄弱项为{dim_names_zh.get(weak_dim, weak_dim)}，需追问生产规模细节。"
+            )
+            focus = first_q or f"针对 {top_skills} 深挖线上故障排查、并发边界与架构权衡。"
+        else:
+            strength = f"Strongest on {dim_names_en.get(best_dim, best_dim)} with verified {top_skills} exposure."
+            risk = (
+                f"{len(flags)} anti-inflation warning(s) flagged; verify hands-on authorship."
+                if flags
+                else f"Comparatively lighter on {dim_names_en.get(weak_dim, weak_dim)}; probe production scale."
+            )
+            focus = first_q or f"Probe production failure handling and trade-offs across {top_skills}."
+
+        highlights.append(
+            {
+                "task_id": str(task.id),
+                "filename": task.filename,
+                "strength": strength,
+                "risk": risk,
+                "interview_focus": focus,
+            }
+        )
+
+    if locale == "zh":
+        summary = (
+            f"在「{batch.job_title}」{len(ordered)} 位对比候选人中，{winner.filename} 以 {winner_score:.1f} 分领先"
+            f"（较次选 {runner_up.filename} 高 {gap:.1f} 分），综合技术落地深度与证据可信度最优，建议优先推进面试。"
+        )
+    else:
+        summary = (
+            f"Across {len(ordered)} shortlisted candidates for '{batch.job_title}', {winner.filename} "
+            f"leads at {winner_score:.1f} (+{gap:.1f} vs {runner_up.filename}) with stronger execution depth "
+            "and verifiable signal; prioritize for the next interview round."
+        )
+
+    return {
+        "winner_filename": winner.filename,
+        "executive_summary": summary,
+        "candidate_highlights": highlights,
+    }
+
+
+@router.post("/{batch_id}/compare", response_model=BatchCompareResponse)
+async def compare_batch_candidates(
+    batch_id: UUID,
+    payload: BatchCompareRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BatchCompareResponse:
+    batch = await db.get(ScreeningBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+
+    result = await db.execute(
+        select(ResumeTask).where(
+            ResumeTask.batch_id == batch_id,
+            ResumeTask.id.in_(payload.task_ids),
+        )
+    )
+    tasks = list(result.scalars().all())
+    if len(tasks) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least 2 matching candidates in this batch are required to compare.",
+        )
+
+    fallback = _build_compare_fallback(batch, tasks, payload.locale)
+    lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    candidates_digest = [
+        {
+            "task_id": str(t.id),
+            "filename": t.filename,
+            "final_score": float(t.final_score) if t.final_score is not None else None,
+            "sub_scores": t.sub_scores or {},
+            "inflation_flags": t.inflation_flags or [],
+            "evidence_quotes": (t.evidence_quotes or [])[:3],
+            "skills": ((t.parsed_sections or {}).get("skills") or [])[:8]
+            if isinstance(t.parsed_sections, dict)
+            else [],
+        }
+        for t in tasks
+    ]
+    system_prompt = (
+        "You are a principal engineering hiring bar-raiser. Compare the shortlisted candidates side-by-side "
+        f"and deliver a concise hiring verdict in {lang_hint}. {PROMPT_INJECTION_GUARD} "
+        'Return strict JSON: {"winner_filename": str, "executive_summary": str, '
+        '"candidate_highlights": [{"task_id": str, "filename": str, "strength": str, "risk": str, "interview_focus": str}]}.'
+    )
+    user_prompt = (
+        f"Job Title: {batch.job_title}\n"
+        f"Output Language: {lang_hint}\n"
+        f"Candidates JSON:\n{json.dumps(candidates_digest, ensure_ascii=False)}"
+    )
+
+    router_client = TieredModelRouter()
+    try:
+        res = await router_client.call_json(
+            tier="light",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mock_payload=fallback,
+        )
+    finally:
+        await router_client.aclose()
+
+    parsed = res.parsed_json if isinstance(res.parsed_json, dict) else {}
+    winner_filename = str(parsed.get("winner_filename") or fallback["winner_filename"]).strip()
+    executive_summary = str(parsed.get("executive_summary") or fallback["executive_summary"]).strip()
+
+    fallback_by_id = {str(item["task_id"]): item for item in fallback["candidate_highlights"]}
+    raw_highlights = parsed.get("candidate_highlights")
+    highlights_by_id: dict[str, CandidateCompareHighlight] = {}
+    if isinstance(raw_highlights, list):
+        for entry in raw_highlights:
+            if not isinstance(entry, dict):
+                continue
+            tid = str(entry.get("task_id") or "").strip()
+            if tid in fallback_by_id:
+                fb = fallback_by_id[tid]
+                highlights_by_id[tid] = CandidateCompareHighlight(
+                    task_id=UUID(tid),
+                    filename=str(entry.get("filename") or fb["filename"]),
+                    strength=str(entry.get("strength") or fb["strength"]).strip() or fb["strength"],
+                    risk=str(entry.get("risk") or fb["risk"]).strip() or fb["risk"],
+                    interview_focus=str(entry.get("interview_focus") or fb["interview_focus"]).strip()
+                    or fb["interview_focus"],
+                )
+
+    ordered_highlights = [
+        highlights_by_id.get(
+            str(fb["task_id"]),
+            CandidateCompareHighlight(
+                task_id=UUID(str(fb["task_id"])),
+                filename=str(fb["filename"]),
+                strength=str(fb["strength"]),
+                risk=str(fb["risk"]),
+                interview_focus=str(fb["interview_focus"]),
+            ),
+        )
+        for fb in fallback["candidate_highlights"]
+    ]
+
+    return BatchCompareResponse(
+        batch_id=batch_id,
+        winner_filename=winner_filename,
+        executive_summary=executive_summary,
+        candidate_highlights=ordered_highlights,
+        model_used=res.model_used,
+        degraded=res.degraded,
     )
 
 

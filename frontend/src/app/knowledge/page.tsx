@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Brain, Database, Loader2, Plus, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CardGridSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
   BenchmarkItem,
@@ -35,6 +37,10 @@ export default function KnowledgePage() {
   const [submitting, setSubmitting] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<{
+    kind: "benchmark" | "memory";
+    id: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -270,9 +276,7 @@ export default function KnowledgePage() {
           </form>
 
           {loading ? (
-            <div className="flex justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
-            </div>
+            <CardGridSkeleton count={4} />
           ) : benchmarks.length === 0 ? (
             <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
               {t.emptyBenchmarks}
@@ -311,7 +315,7 @@ export default function KnowledgePage() {
 
                   <button
                     type="button"
-                    onClick={() => handleDeleteBenchmark(item.id)}
+                    onClick={() => setConfirmTarget({ kind: "benchmark", id: item.id })}
                     disabled={deletingId === item.id}
                     aria-label={t.deleteBtn}
                     className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
@@ -328,9 +332,7 @@ export default function KnowledgePage() {
           )}
         </div>
       ) : loading ? (
-        <div className="flex justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
-        </div>
+        <CardGridSkeleton count={4} />
       ) : memoryRules.length === 0 ? (
         <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
           {t.emptyMemory}
@@ -361,7 +363,7 @@ export default function KnowledgePage() {
 
               <button
                 type="button"
-                onClick={() => handleDeleteMemory(rule.id)}
+                onClick={() => setConfirmTarget({ kind: "memory", id: rule.id })}
                 disabled={deletingId === rule.id}
                 aria-label={t.deleteBtn}
                 className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
@@ -376,6 +378,33 @@ export default function KnowledgePage() {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmTarget !== null}
+        title={
+          confirmTarget?.kind === "benchmark"
+            ? t.confirmDeleteBenchmarkTitle
+            : t.confirmDeleteMemoryTitle
+        }
+        description={
+          confirmTarget?.kind === "benchmark"
+            ? t.confirmDeleteBenchmarkDesc
+            : t.confirmDeleteMemoryDesc
+        }
+        confirmLabel={t.deleteBtn}
+        cancelLabel={t.confirmCancelBtn}
+        busy={deletingId !== null}
+        onConfirm={async () => {
+          if (!confirmTarget) return;
+          if (confirmTarget.kind === "benchmark") {
+            await handleDeleteBenchmark(confirmTarget.id);
+          } else {
+            await handleDeleteMemory(confirmTarget.id);
+          }
+          setConfirmTarget(null);
+        }}
+        onCancel={() => setConfirmTarget(null)}
+      />
     </div>
   );
 }
