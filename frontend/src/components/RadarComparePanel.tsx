@@ -11,6 +11,7 @@ import {
   Tooltip,
 } from "recharts";
 import { TaskSummary } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 const COLORS = ["#6366f1", "#10b981", "#f59e0b"];
 
@@ -26,16 +27,17 @@ function resolveWeight(weights: Record<string, number> | null | undefined, key: 
 }
 
 export function RadarComparePanel({ candidates, weights, onClose }: Props) {
+  const { t, formatDimension } = useI18n();
   const expMax = resolveWeight(weights, "experience", 30);
   const projMax = resolveWeight(weights, "project_depth", 30);
   const impactMax = resolveWeight(weights, "impact", 25);
   const origMax = resolveWeight(weights, "originality", 15);
 
   const dimensions = [
-    { key: "experience", label: `Experience (${expMax})`, max: expMax },
-    { key: "project_depth", label: `Project Depth (${projMax})`, max: projMax },
-    { key: "impact", label: `Impact (${impactMax})`, max: impactMax },
-    { key: "originality", label: `Originality (${origMax})`, max: origMax },
+    { key: "experience", label: `${formatDimension("experience")} (${expMax})`, max: expMax },
+    { key: "project_depth", label: `${formatDimension("project_depth")} (${projMax})`, max: projMax },
+    { key: "impact", label: `${formatDimension("impact")} (${impactMax})`, max: impactMax },
+    { key: "originality", label: `${formatDimension("originality")} (${origMax})`, max: origMax },
   ];
 
   // Normalize each dimension to 0–100% for fair visual comparison across different weights.
@@ -53,20 +55,15 @@ export function RadarComparePanel({ candidates, weights, onClose }: Props) {
     <div className="rounded-xl border border-indigo-500/40 bg-slate-900 p-5">
       <div className="mb-4 flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-white">
-            Side-by-Side Multi-Dimensional Radar Comparison (% of Dimension Max)
-          </h3>
-          <p className="text-xs text-slate-400">
-            Comparing {candidates.length} selected candidates across Experience, Project Depth,
-            Quantified Impact, and Originality
-          </p>
+          <h3 className="text-sm font-semibold text-white">{t.radarTitle}</h3>
+          <p className="text-xs text-slate-400">{t.radarSubtitle(candidates.length)}</p>
         </div>
         <button
           type="button"
           onClick={onClose}
           className="rounded-md border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
         >
-          Close
+          {t.closeBtn}
         </button>
       </div>
       <div className="h-80 w-full">

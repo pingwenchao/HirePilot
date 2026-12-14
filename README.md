@@ -2,7 +2,9 @@
 
 [![HirePilot CI](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml/badge.svg)](https://github.com/pingwenchao/HirePilot/actions/workflows/ci.yml)
 
-> Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **IP-Pinned SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, and **Human Calibration Memory**.
+**English** | [简体中文](README_ZH.md)
+
+> Batch asynchronous technical resume evaluation platform featuring **LangGraph 4-Node Multi-Agent Orchestration**, **Code-Level Hybrid RAG (BM25 + `pgvector` HNSW + RRF + Cross-Encoder Rerank)**, **Redis Streams (`XREADGROUP` / `XAUTOCLAIM` / DLQ) Zero-Loss Queue**, **IP-Pinned SSRF-Hardened GitHub MCP Verifier**, **Tiered LLM Routing with Sliding-Window Circuit Breaker**, **Human Calibration Memory**, and a **Bilingual (`EN / 中文`) Next.js 15 UI**.
 
 ---
 
@@ -87,7 +89,7 @@ Executed via `uv run python ../eval/run_eval.py --live --sample 10` against real
 
 ---
 
-## Live UI Showcase
+## Live UI Showcase (`EN / 中文` Bilingual Support)
 
 ### 1. Batch Upload & Real-Time SSE Progress Console (`/`)
 Bulk multi-PDF upload with SHA-256 L1 parse-cache detection, 1-click RAG benchmark seeding, and Redis Pub/Sub → SSE stage streaming (`PARSING → ANALYZING → VERIFYING → REFLECTING → SUCCEEDED`).
@@ -117,7 +119,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Frontend UI: `http://localhost:3000`
+- Frontend UI: `http://localhost:3000` (with instant top-right **EN / 中文** language switcher)
 - FastAPI Swagger Docs: `http://localhost:8000/docs`
 - Health Check (Postgres + pgvector + Redis): `http://localhost:8000/health`
 
@@ -162,6 +164,8 @@ uv run python ../eval/run_eval.py --live --sample 10
 
 ```text
 HirePilot/
+├── README.md                     # English documentation
+├── README_ZH.md                  # 简体中文文档
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
@@ -169,12 +173,12 @@ HirePilot/
 │   ├── app/
 │   │   ├── api/                  # batches, tasks (+ feedback), benchmarks endpoints & SSE
 │   │   ├── agent/                # LangGraph 4-node state machine & pgvector calibration memory
-│   │   ├── mcp_tools/            # FastMCP GitHub verifier & DNS-level SSRF defense
+│   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
 │   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, L1 cache
 │   │   ├── rag/                  # Section-aware PDF parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router + sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
 │   └── tests/                    # 82 PyTest unit, security, regression, and live container integration tests
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 3-view UI
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 3-view UI (EN / 中文 i18n)
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

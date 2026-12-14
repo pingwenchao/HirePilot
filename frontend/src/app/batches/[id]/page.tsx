@@ -19,8 +19,10 @@ import {
   getBatch,
   retryFailedBatch,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 export default function BatchDetailPage() {
+  const { t, formatBatchStatus, formatStage, formatTier } = useI18n();
   const params = useParams<{ id: string }>();
   const batchId = params.id;
 
@@ -39,11 +41,11 @@ export default function BatchDetailPage() {
       const data = await getBatch(batchId);
       setBatch(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load batch details.");
+      setError(err instanceof Error ? err.message : t.loadBatchDefaultError);
     } finally {
       setLoading(false);
     }
-  }, [batchId]);
+  }, [batchId, t.loadBatchDefaultError]);
 
   useEffect(() => {
     setLoading(true);
@@ -92,7 +94,7 @@ export default function BatchDetailPage() {
       await retryFailedBatch(batchId);
       await loadBatch();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to requeue failed tasks.");
+      setError(err instanceof Error ? err.message : t.requeueDefaultError);
     } finally {
       setRetrying(false);
     }
@@ -118,7 +120,7 @@ export default function BatchDetailPage() {
     return (
       <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-center">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-400" />
-        <h2 className="text-base font-semibold text-white">Failed to load screening batch</h2>
+        <h2 className="text-base font-semibold text-white">{t.loadFailedTitle}</h2>
         <p className="text-xs text-rose-200">{error}</p>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
@@ -130,14 +132,14 @@ export default function BatchDetailPage() {
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Retry
+            {t.retryBtn}
           </button>
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Back to Console
+            {t.backToConsole}
           </Link>
         </div>
       </div>
@@ -169,7 +171,7 @@ export default function BatchDetailPage() {
             onClick={() => loadBatch()}
             className="font-semibold text-rose-100 underline hover:text-white"
           >
-            Retry
+            {t.retryBtn}
           </button>
         </div>
       )}
@@ -180,10 +182,12 @@ export default function BatchDetailPage() {
             href="/"
             className="mb-1 inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to Console
+            <ArrowLeft className="h-3.5 w-3.5" /> {t.backToConsole}
           </Link>
           <h1 className="text-2xl font-bold text-white">{batch.job_title}</h1>
-          <p className="text-xs text-slate-400">Batch ID: {batch.id}</p>
+          <p className="text-xs text-slate-400">
+            {t.batchIdPrefix} {batch.id}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -195,7 +199,7 @@ export default function BatchDetailPage() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
-              Retry Failed ({batch.failed_files})
+              {t.retryFailedBtn(batch.failed_files)}
             </button>
           )}
           <button
@@ -205,7 +209,7 @@ export default function BatchDetailPage() {
             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-40"
           >
             <Radar className="h-3.5 w-3.5" />
-            Compare Radar ({selectedCandidates.length}/3)
+            {t.compareRadarBtn(selectedCandidates.length)}
           </button>
         </div>
       </div>
@@ -213,39 +217,39 @@ export default function BatchDetailPage() {
       {/* KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Batch Status</div>
+          <div className="text-xs text-slate-400">{t.kpiBatchStatus}</div>
           <div className="mt-1 flex items-center gap-2 text-lg font-bold text-white">
-            <span>{batch.status}</span>
+            <span>{formatBatchStatus(batch.status)}</span>
             {(batch.status === "PENDING" || batch.status === "RUNNING") && (
               <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
             )}
           </div>
           <div className="text-[11px] text-slate-400">
-            {batch.completed_files}/{batch.total_files} succeeded · {batch.failed_files} failed
+            {t.kpiStatusCaption(batch.completed_files, batch.total_files, batch.failed_files)}
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">L1 SHA-256 Cache Hit Rate</div>
+          <div className="text-xs text-slate-400">{t.kpiCacheHitRate}</div>
           <div className="mt-1 text-lg font-bold text-emerald-300">
             {(batch.cache_hit_rate * 100).toFixed(1)}%
           </div>
           <div className="text-[11px] text-slate-400">
-            {batch.cache_hit_count} / {batch.total_files} skipped redundant parse
+            {t.kpiCacheCaption(batch.cache_hit_count, batch.total_files)}
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Total Token Usage</div>
+          <div className="text-xs text-slate-400">{t.kpiTokenUsage}</div>
           <div className="mt-1 text-lg font-bold text-white">
             {batch.total_tokens.toLocaleString()}
           </div>
-          <div className="text-[11px] text-slate-400">Tiered Light + Frontier Routing</div>
+          <div className="text-[11px] text-slate-400">{t.kpiTokenCaption}</div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Estimated Cost</div>
+          <div className="text-xs text-slate-400">{t.kpiEstCost}</div>
           <div className="mt-1 text-lg font-bold text-indigo-300">
             ${batch.estimated_cost.toFixed(4)}
           </div>
-          <div className="text-[11px] text-slate-400">Batch Planner rubric cached once</div>
+          <div className="text-[11px] text-slate-400">{t.kpiCostCaption}</div>
         </div>
       </div>
 
@@ -260,9 +264,7 @@ export default function BatchDetailPage() {
 
       {/* Filter Bar */}
       <div className="flex items-center justify-between">
-        <div className="text-xs text-slate-400">
-          Select 2–3 candidates using checkboxes to launch Recharts multi-dimensional comparison.
-        </div>
+        <div className="text-xs text-slate-400">{t.radarSelectHint}</div>
         <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
           <input
             type="checkbox"
@@ -270,7 +272,7 @@ export default function BatchDetailPage() {
             onChange={(e) => setOnlyFlagged(e.target.checked)}
             className="rounded border-slate-700 bg-slate-900 text-rose-500"
           />
-          Show Inflation-Flagged Only
+          {t.onlyFlaggedLabel}
         </label>
       </div>
 
@@ -279,48 +281,48 @@ export default function BatchDetailPage() {
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-800 bg-slate-950/70 text-slate-400">
             <tr>
-              <th className="w-10 px-4 py-3">Cmp</th>
-              <th className="px-4 py-3">Rank &amp; Resume</th>
-              <th className="px-4 py-3">Score</th>
-              <th className="px-4 py-3">Inflation / Risk</th>
-              <th className="px-4 py-3">Model Tier</th>
-              <th className="px-4 py-3">Latency / Tokens</th>
-              <th className="px-4 py-3 text-right">Deep Report</th>
+              <th className="w-10 px-4 py-3">{t.colCmp}</th>
+              <th className="px-4 py-3">{t.colRankResume}</th>
+              <th className="px-4 py-3">{t.colScore}</th>
+              <th className="px-4 py-3">{t.colInflation}</th>
+              <th className="px-4 py-3">{t.colModelTier}</th>
+              <th className="px-4 py-3">{t.colLatencyTokens}</th>
+              <th className="px-4 py-3 text-right">{t.colDeepReport}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/80">
-            {visibleTasks.map((t, index) => {
-              const flags = Array.isArray(t.inflation_flags) ? t.inflation_flags : [];
+            {visibleTasks.map((taskItem, index) => {
+              const flags = Array.isArray(taskItem.inflation_flags) ? taskItem.inflation_flags : [];
               const flagCount = flags.length;
               const highFlag = flags.some((f) => (f?.severity ?? "").toLowerCase() === "high");
               return (
-                <tr key={t.id} className="hover:bg-slate-800/30">
+                <tr key={taskItem.id} className="hover:bg-slate-800/30">
                   <td className="px-4 py-3">
                     <input
                       type="checkbox"
-                      checked={selectedIds.includes(t.id)}
-                      onChange={() => toggleSelect(t.id)}
-                      disabled={t.status !== "SUCCEEDED"}
+                      checked={selectedIds.includes(taskItem.id)}
+                      onChange={() => toggleSelect(taskItem.id)}
+                      disabled={taskItem.status !== "SUCCEEDED"}
                       className="rounded border-slate-600 bg-slate-950"
                     />
                   </td>
                   <td className="px-4 py-3">
                     <div className="font-medium text-white">
-                      #{index + 1} · {t.filename}
+                      #{index + 1} · {taskItem.filename}
                     </div>
-                    <div className="text-[10px] text-slate-500">{t.status}</div>
+                    <div className="text-[10px] text-slate-500">{formatStage(taskItem.status)}</div>
                   </td>
                   <td className="px-4 py-3">
                     <span
                       className={`inline-block rounded-md px-2.5 py-1 text-sm font-bold ${
-                        (t.final_score ?? 0) >= 80
+                        (taskItem.final_score ?? 0) >= 80
                           ? "bg-emerald-500/15 text-emerald-300"
-                          : (t.final_score ?? 0) >= 60
+                          : (taskItem.final_score ?? 0) >= 60
                             ? "bg-indigo-500/15 text-indigo-300"
                             : "bg-slate-800 text-slate-300"
                       }`}
                     >
-                      {t.final_score !== null ? t.final_score.toFixed(1) : "-"}
+                      {taskItem.final_score !== null ? taskItem.final_score.toFixed(1) : "-"}
                     </span>
                   </td>
                   <td className="px-4 py-3">
@@ -333,23 +335,25 @@ export default function BatchDetailPage() {
                         }`}
                       >
                         <AlertTriangle className="h-3 w-3" />
-                        {flagCount} flag(s)
+                        {t.flagsCount(flagCount)}
                       </span>
                     ) : (
-                      <span className="text-emerald-400">Clean</span>
+                      <span className="text-emerald-400">{t.cleanLabel}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-slate-300">{t.model_tier_used || "-"}</td>
+                  <td className="px-4 py-3 text-slate-300">
+                    {formatTier(taskItem.model_tier_used)}
+                  </td>
                   <td className="px-4 py-3 text-slate-400">
-                    {t.latency_ms}ms · {t.token_usage.toLocaleString()} tok
+                    {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()} {t.tokUnit}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <button
                       type="button"
-                      onClick={() => setDrawerTaskId(t.id)}
+                      onClick={() => setDrawerTaskId(taskItem.id)}
                       className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white"
                     >
-                      <Eye className="h-3.5 w-3.5" /> Inspect
+                      <Eye className="h-3.5 w-3.5" /> {t.inspectBtn}
                     </button>
                   </td>
                 </tr>

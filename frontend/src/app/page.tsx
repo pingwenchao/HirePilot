@@ -21,16 +21,7 @@ import {
   listBatches,
   seedDemoBenchmarks,
 } from "@/lib/api";
-
-const SAMPLE_JOB_TITLE = "AI Application & Backend Engineering Intern";
-const SAMPLE_JD = `Requirements:
-- Strong foundation in Python (FastAPI) or Java (Spring Boot) and SQL (PostgreSQL / MySQL).
-- Hands-on experience building LLM Agents (LangGraph / MCP / Reflection / Memory) or Hybrid RAG (BM25 + pgvector / reranking).
-- Solid grasp of Redis (Streams / Lua), Kafka, async concurrency, idempotency, Docker, and automated testing (PyTest / Testcontainers / k6).
-- Quantifiable engineering impact (latency, throughput, retrieval accuracy, cost reduction) strongly preferred.
-Red Flags:
-- Pure CRUD / tutorial clones without concurrency, eval, or architectural depth.
-- Unverified buzzwords without concrete engineering metrics.`;
+import { Locale, MESSAGES, useI18n } from "@/lib/i18n";
 
 interface LiveTaskState {
   task_id: string;
@@ -44,8 +35,17 @@ interface LiveTaskState {
 const STAGE_ORDER = ["PARSING", "ANALYZING", "VERIFYING", "REFLECTING", "SUCCEEDED"];
 
 export default function HomePage() {
-  const [jobTitle, setJobTitle] = useState(SAMPLE_JOB_TITLE);
-  const [jdText, setJdText] = useState(SAMPLE_JD);
+  const { locale, t, formatStage, formatBatchStatus } = useI18n();
+  const [jobTitle, setJobTitle] = useState<string>(MESSAGES.en.sampleJobTitle);
+  const [jdText, setJdText] = useState<string>(MESSAGES.en.sampleJd);
+
+  useEffect(() => {
+    const other: Locale = locale === "en" ? "zh" : "en";
+    setJobTitle((prev) =>
+      prev === MESSAGES[other].sampleJobTitle ? MESSAGES[locale].sampleJobTitle : prev
+    );
+    setJdText((prev) => (prev === MESSAGES[other].sampleJd ? MESSAGES[locale].sampleJd : prev));
+  }, [locale]);
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -181,11 +181,11 @@ export default function HomePage() {
     e.preventDefault();
     setError(null);
     if (!jobTitle.trim() || !jdText.trim()) {
-      setError("Please fill in both Job Title and JD.");
+      setError(t.submitMissingFields);
       return;
     }
     if (files.length === 0) {
-      setError("Please drop or select at least one PDF resume.");
+      setError(t.submitMissingFiles);
       return;
     }
 
@@ -197,7 +197,7 @@ export default function HomePage() {
       setFiles([]);
       refreshBatches();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create screening batch.");
+      setError(err instanceof Error ? err.message : t.submitDefaultError);
     } finally {
       setSubmitting(false);
     }
@@ -208,9 +208,9 @@ export default function HomePage() {
     setSeedMessage(null);
     try {
       const res = await seedDemoBenchmarks();
-      setSeedMessage(`Imported ${res.imported_count} benchmark chunks into pgvector!`);
+      setSeedMessage(t.seedSuccessMsg(res.imported_count));
     } catch (err) {
-      setSeedMessage(err instanceof Error ? err.message : "Failed to seed benchmarks.");
+      setSeedMessage(err instanceof Error ? err.message : t.seedFailedDefault);
     } finally {
       setSeeding(false);
     }
@@ -235,13 +235,8 @@ export default function HomePage() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Batch Resume Screening Console
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Upload technical resumes in bulk for LangGraph multi-agent evaluation, Hybrid RAG
-            benchmarking, GitHub MCP verification, and real-time SSE tracking.
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight text-white">{t.consoleTitle}</h1>
+          <p className="mt-1 text-sm text-slate-400">{t.consoleSubtitle}</p>
         </div>
         <button
           type="button"
@@ -250,7 +245,7 @@ export default function HomePage() {
           className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white disabled:opacity-50"
         >
           {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5 text-indigo-400" />}
-          Seed Demo RAG Benchmarks
+          {t.seedBenchmarksBtn}
         </button>
       </div>
 
@@ -270,31 +265,33 @@ export default function HomePage() {
         {/* Left: JD Input */}
         <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">1. Target Role &amp; JD</h2>
+            <h2 className="text-sm font-semibold text-white">{t.sectionRoleJd}</h2>
             <button
               type="button"
               onClick={() => {
-                setJobTitle(SAMPLE_JOB_TITLE);
-                setJdText(SAMPLE_JD);
+                setJobTitle(t.sampleJobTitle);
+                setJdText(t.sampleJd);
               }}
               className="text-xs text-indigo-400 hover:text-indigo-300"
             >
-              Reset Sample JD
+              {t.resetSampleJd}
             </button>
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">Job Title</label>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              {t.labelJobTitle}
+            </label>
             <input
               type="text"
               value={jobTitle}
               onChange={(e) => setJobTitle(e.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white outline-none focus:border-indigo-500"
-              placeholder="e.g. AI Backend & Agent Engineer"
+              placeholder={t.placeholderJobTitle}
             />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-300">
-              Job Description &amp; Red Flags
+              {t.labelJdAndRedFlags}
             </label>
             <textarea
               rows={9}
@@ -308,7 +305,7 @@ export default function HomePage() {
         {/* Right: Multi-PDF Uploader */}
         <div className="flex flex-col justify-between space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
           <div className="space-y-4">
-            <h2 className="text-sm font-semibold text-white">2. Batch Resume PDFs</h2>
+            <h2 className="text-sm font-semibold text-white">{t.sectionBatchPdfs}</h2>
             <div
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
@@ -316,12 +313,8 @@ export default function HomePage() {
               className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700 bg-slate-950/60 px-6 py-10 text-center transition hover:border-indigo-500 hover:bg-slate-950"
             >
               <UploadCloud className="mb-3 h-10 w-10 text-indigo-400" />
-              <p className="text-sm font-medium text-slate-200">
-                Drop multiple PDF resumes here, or click to browse
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                SHA-256 content-hash L1 cache automatically skips redundant parsing
-              </p>
+              <p className="text-sm font-medium text-slate-200">{t.dropzonePrimary}</p>
+              <p className="mt-1 text-xs text-slate-400">{t.dropzoneSecondary}</p>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -339,13 +332,13 @@ export default function HomePage() {
             {files.length > 0 && (
               <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-3">
                 <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>{files.length} file(s) staged</span>
+                  <span>{t.filesStaged(files.length)}</span>
                   <button
                     type="button"
                     onClick={() => setFiles([])}
                     className="text-rose-400 hover:text-rose-300"
                   >
-                    Clear
+                    {t.clearBtn}
                   </button>
                 </div>
                 {files.map((f, idx) => (
@@ -372,12 +365,12 @@ export default function HomePage() {
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Enqueuing to Redis Streams...
+                {t.submittingBtn}
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4" />
-                Start Multi-Agent Screening Batch
+                {t.startBatchBtn}
               </>
             )}
           </button>
@@ -392,21 +385,25 @@ export default function HomePage() {
               <Activity className="h-5 w-5 text-indigo-400" />
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <span>Live SSE Execution Stream · {batchProgress.status}</span>
+                  <span>{t.liveStreamTitle(formatBatchStatus(batchProgress.status))}</span>
                   {sseConnection === "reconnecting" && (
                     <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                      Reconnecting...
+                      {t.sseReconnecting}
                     </span>
                   )}
                   {sseConnection === "live" && (
                     <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                      Live
+                      {t.sseLive}
                     </span>
                   )}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Completed {batchProgress.completed}/{batchProgress.total} · Failed{" "}
-                  {batchProgress.failed} · L1 Cache Hits {batchProgress.cachedFiles}
+                  {t.liveStats(
+                    batchProgress.completed,
+                    batchProgress.total,
+                    batchProgress.failed,
+                    batchProgress.cachedFiles
+                  )}
                 </p>
               </div>
             </div>
@@ -414,7 +411,7 @@ export default function HomePage() {
               href={`/batches/${activeBatchId}`}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
             >
-              Open Leaderboard &amp; Radar
+              {t.openLeaderboardBtn}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -427,28 +424,28 @@ export default function HomePage() {
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {Object.values(liveTasks).map((t) => {
-              const stageIdx = STAGE_ORDER.indexOf(t.stage);
+            {Object.values(liveTasks).map((tItem) => {
+              const stageIdx = STAGE_ORDER.indexOf(tItem.stage);
               return (
                 <div
-                  key={t.task_id}
+                  key={tItem.task_id}
                   className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium text-slate-100">{t.filename}</span>
-                    {t.stage === "SUCCEEDED" ? (
+                    <span className="truncate font-medium text-slate-100">{tItem.filename}</span>
+                    {tItem.stage === "SUCCEEDED" ? (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
                         <CheckCircle2 className="h-3 w-3" />
-                        {t.score?.toFixed(1)}
+                        {tItem.score?.toFixed(1)}
                       </span>
-                    ) : t.stage === "FAILED" ? (
+                    ) : tItem.stage === "FAILED" ? (
                       <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-rose-300">
                         <XCircle className="h-3 w-3" />
-                        FAILED
+                        {formatStage("FAILED")}
                       </span>
                     ) : (
                       <span className="rounded bg-indigo-500/15 px-2 py-0.5 text-indigo-300">
-                        {t.stage}
+                        {formatStage(tItem.stage)}
                       </span>
                     )}
                   </div>
@@ -457,18 +454,18 @@ export default function HomePage() {
                       <div
                         key={s}
                         className={`h-1.5 flex-1 rounded-full ${
-                          t.stage === "FAILED"
+                          tItem.stage === "FAILED"
                             ? "bg-rose-500/50"
                             : idx <= stageIdx
                               ? "bg-indigo-500"
                               : "bg-slate-800"
                         }`}
-                        title={s}
+                        title={formatStage(s)}
                       />
                     ))}
                   </div>
-                  {t.cached && (
-                    <div className="mt-1.5 text-[10px] text-amber-300">L1 SHA-256 Cache Hit</div>
+                  {tItem.cached && (
+                    <div className="mt-1.5 text-[10px] text-amber-300">{t.l1CacheHitBadge}</div>
                   )}
                 </div>
               );
@@ -479,23 +476,23 @@ export default function HomePage() {
 
       {/* Recent Screening Batches */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-slate-200">Recent Screening Batches</h2>
+        <h2 className="text-sm font-semibold text-slate-200">{t.recentBatchesTitle}</h2>
         {recentBatches.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
-            No screening batches yet. Upload resumes above (try the 50 synthetic PDFs in{" "}
-            <code className="text-slate-300">eval/dataset/resumes/</code>) to see live SSE &amp;
-            ranking!
+            {t.emptyBatchesBefore}
+            <code className="text-slate-300">eval/dataset/resumes/</code>
+            {t.emptyBatchesAfter}
           </div>
         ) : (
           <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-800 bg-slate-950/70 text-slate-400">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Job Title</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Progress</th>
-                  <th className="px-4 py-3 font-medium">Tokens / Est. Cost</th>
-                  <th className="px-4 py-3 text-right font-medium">Action</th>
+                  <th className="px-4 py-3 font-medium">{t.colJobTitle}</th>
+                  <th className="px-4 py-3 font-medium">{t.colStatus}</th>
+                  <th className="px-4 py-3 font-medium">{t.colProgress}</th>
+                  <th className="px-4 py-3 font-medium">{t.colTokensCost}</th>
+                  <th className="px-4 py-3 text-right font-medium">{t.colAction}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
@@ -512,24 +509,26 @@ export default function HomePage() {
                               : "bg-indigo-500/15 text-indigo-300"
                         }`}
                       >
-                        {b.status}
+                        {formatBatchStatus(b.status)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-300">
                       {b.completed_files}/{b.total_files}
                       {b.failed_files > 0 && (
-                        <span className="ml-1.5 text-rose-400">({b.failed_files} failed)</span>
+                        <span className="ml-1.5 text-rose-400">
+                          {t.failedCount(b.failed_files)}
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-slate-400">
-                      {b.total_tokens.toLocaleString()} tok · ${b.estimated_cost.toFixed(4)}
+                      {b.total_tokens.toLocaleString()} {t.tokUnit} · ${b.estimated_cost.toFixed(4)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link
                         href={`/batches/${b.id}`}
                         className="inline-flex items-center gap-1 font-medium text-indigo-400 hover:text-indigo-300"
                       >
-                        View Ranking <ArrowRight className="h-3.5 w-3.5" />
+                        {t.viewRankingBtn} <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     </td>
                   </tr>
