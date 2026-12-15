@@ -43,6 +43,12 @@ class User(Base):
     role: Mapped[str] = mapped_column(
         String(24), nullable=False, default="user", server_default=text("'user'")
     )
+    free_resumes_used: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    free_ai_calls_used: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     preferences_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

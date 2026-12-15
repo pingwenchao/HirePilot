@@ -462,6 +462,29 @@ export const MESSAGES = {
     privateBenchmarkTag: "Personal",
     systemDeleteTooltip: "Built-in system benchmarks are read-only.",
     welcomeGreeting: (name: string) => `Welcome back, ${name}`,
+    headerQuotaByok: "BYOK Unlimited",
+    headerQuotaFree: (left: number, limit: number) => `Free ${left}/${limit}`,
+    freeQuotaBannerTitle: "Free Quota Running Low",
+    freeQuotaBannerDesc: (left: number, limit: number) =>
+      `You have ${left}/${limit} free resume screenings left. Connect your own OpenAI-compatible API key to unlock unlimited screening and 50 files/batch.`,
+    connectByokBtn: "Connect API to Unlock",
+    byokPlanStatusUnlocked: "Unlimited Plan Active (BYOK)",
+    byokPlanStatusFree: (resumesLeft: number, resumesLimit: number, aiLeft: number, aiLimit: number) =>
+      `Free Tier: ${resumesLeft}/${resumesLimit} resumes · ${aiLeft}/${aiLimit} AI calls left`,
+    byokPresetsLabel: "Quick Provider Presets",
+    byokTestBtn: "Test Connection",
+    byokTestingBtn: "Testing...",
+    byokTestSuccess: (model: string, ms: number) => `Connected (${model}) · ${ms}ms`,
+    quotaResumesLabel: (used: number, limit: number) => `${used} / ${limit} free resumes used`,
+    quotaAiCallsLabel: (used: number, limit: number) => `${used} / ${limit} free Copilot/Compare calls`,
+    quotaUnlimitedLabel: "Unlimited (via your connected API Key)",
+    quotaUnlockCtaTitle: "Unlock Unlimited Resumes & AI Calls",
+    quotaUnlockCtaDesc: "Switch from the shared free tier to your own API key (OpenAI, Gemini, SiliconFlow, DeepSeek, OpenRouter) with encrypted storage and up to 200 batches / 50 resumes per batch.",
+    quotaExceededInlineTitle: "Free Quota Exceeded",
+    drawerFreeRemaining: (left: number, limit: number, maxFiles: number) =>
+      `Free tier: ${left}/${limit} resumes left · up to ${maxFiles} files/batch`,
+    drawerByokUnlimited: (maxFiles: number) =>
+      `BYOK Unlimited active · up to ${maxFiles} files/batch`,
   },
   zh: {
     brandName: "HirePilot",
@@ -815,6 +838,29 @@ export const MESSAGES = {
     privateBenchmarkTag: "个人私有",
     systemDeleteTooltip: "系统内置标杆切片不可删除。",
     welcomeGreeting: (name: string) => `你好，${name}`,
+    headerQuotaByok: "BYOK 无限额度",
+    headerQuotaFree: (left: number, limit: number) => `免费余 ${left}/${limit}`,
+    freeQuotaBannerTitle: "免费体验额度即将用完",
+    freeQuotaBannerDesc: (left: number, limit: number) =>
+      `您当前剩余 ${left}/${limit} 份免费简历评估额度。连接您自己的 OpenAI 兼容 API Key 即可解锁无限评估与单批 50 份扩容。`,
+    connectByokBtn: "连接 API 解锁无限",
+    byokPlanStatusUnlocked: "已通过个人 API Key 解锁无限额度",
+    byokPlanStatusFree: (resumesLeft: number, resumesLimit: number, aiLeft: number, aiLimit: number) =>
+      `当前免费额度：剩余 ${resumesLeft}/${resumesLimit} 份简历 · ${aiLeft}/${aiLimit} 次 AI 追问/对比`,
+    byokPresetsLabel: "快捷服务商预设",
+    byokTestBtn: "测试连接",
+    byokTestingBtn: "测试中...",
+    byokTestSuccess: (model: string, ms: number) => `连接成功 (${model}) · ${ms}ms`,
+    quotaResumesLabel: (used: number, limit: number) => `累计已评估 ${used} / ${limit} 份免费简历`,
+    quotaAiCallsLabel: (used: number, limit: number) => `已用 ${used} / ${limit} 次免费 AI 追问/对比`,
+    quotaUnlimitedLabel: "无限制（已使用个人 API 密钥）",
+    quotaUnlockCtaTitle: "连接个人 API 解锁无限评估额度",
+    quotaUnlockCtaDesc: "免费用户与游客受平台公共额度限制；绑定自己的 OpenAI / Gemini / 硅基流动 / DeepSeek / OpenRouter 密钥（AES 加密存储），即可解锁无限简历、无限 AI 追问及单批 50 份容量。",
+    quotaExceededInlineTitle: "免费额度不足或已用完",
+    drawerFreeRemaining: (left: number, limit: number, maxFiles: number) =>
+      `免费剩余 ${left}/${limit} 份 · 单批上限 ${maxFiles} 份`,
+    drawerByokUnlimited: (maxFiles: number) =>
+      `个人 API 已解锁无限评估 · 单批上限 ${maxFiles} 份`,
   },
 } as const;
 

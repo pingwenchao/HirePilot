@@ -180,9 +180,22 @@ export interface SystemHealthResponse {
 
 export interface UserQuota {
   role: string;
+  plan?: string;
+  byok_unlocked?: boolean;
   batches_used: number;
   max_batches: number;
   max_files_per_batch: number;
+  free_resumes_used?: number;
+  free_resumes_limit?: number | null;
+  free_ai_calls_used?: number;
+  free_ai_calls_limit?: number | null;
+}
+
+export interface ByokTestResult {
+  ok: boolean;
+  latency_ms: number;
+  model: string;
+  detail: string;
 }
 
 export interface UserPreferences {
@@ -423,15 +436,69 @@ async function apiFetch(
   return res;
 }
 
-async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  action?: string;
+  quotaType?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    meta?: { code?: string; action?: string; quotaType?: string }
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = meta?.code;
+    this.action = meta?.action;
+    this.quotaType = meta?.quotaType;
+  }
+}
+
+export function isQuotaExceededError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.code === "QUOTA_EXCEEDED" || err.status === 402;
+  }
+  return false;
+}
+
+export function openAccountSettingsModal(tab: "profile" | "byok" | "quota" = "byok"): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("hirepilot:open-settings", { detail: { tab } }));
+}
+
+async function buildApiError(res: Response, fallback: string): Promise<ApiError> {
   try {
     const text = await res.text();
-    if (!text) return `${fallback} (${res.status})`;
-    const parsed = JSON.parse(text) as { detail?: string };
-    return parsed?.detail || text;
+    if (!text) return new ApiError(`${fallback} (${res.status})`, res.status);
+    const parsed = JSON.parse(text) as {
+      detail?:
+        | string
+        | {
+            code?: string;
+            message?: string;
+            action?: string;
+            quota_type?: string;
+          };
+    };
+    const detail = parsed?.detail;
+    if (detail && typeof detail === "object") {
+      return new ApiError(detail.message || `${fallback} (${res.status})`, res.status, {
+        code: detail.code,
+        action: detail.action,
+        quotaType: detail.quota_type,
+      });
+    }
+    return new ApiError((typeof detail === "string" && detail) || text, res.status);
   } catch {
-    return `${fallback} (${res.status})`;
+    return new ApiError(`${fallback} (${res.status})`, res.status);
   }
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  const err = await buildApiError(res, fallback);
+  return err.message;
 }
 
 export async function authRegister(
@@ -519,7 +586,21 @@ export async function authUpdateMe(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to update account"));
+  if (!res.ok) throw await buildApiError(res, "Failed to update account");
+  return res.json();
+}
+
+export async function authTestByok(payload: {
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+}): Promise<ByokTestResult> {
+  const res = await apiFetch("/api/v1/auth/byok/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "API connection test failed");
   return res.json();
 }
 
@@ -627,7 +708,7 @@ export async function createBatch(
     method: "POST",
     body: form,
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Upload failed"));
+  if (!res.ok) throw await buildApiError(res, "Upload failed");
   return res.json();
 }
 
@@ -635,7 +716,7 @@ export async function createDemoBatch(lang: "en" | "zh"): Promise<BatchCreateRes
   const res = await apiFetch(`/api/v1/batches/demo?lang=${lang}`, {
     method: "POST",
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to start demo batch"));
+  if (!res.ok) throw await buildApiError(res, "Failed to start demo batch");
   return res.json();
 }
 
@@ -743,7 +824,7 @@ export async function askTaskCopilot(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ focus, locale }),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Copilot request failed"));
+  if (!res.ok) throw await buildApiError(res, "Copilot request failed");
   return res.json();
 }
 
@@ -836,7 +917,7 @@ export async function rerunTask(
   const res = await apiFetch(`/api/v1/tasks/${taskId}/rerun`, {
     method: "POST",
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to re-evaluate candidate"));
+  if (!res.ok) throw await buildApiError(res, "Failed to re-evaluate candidate");
   return res.json();
 }
 
@@ -850,7 +931,7 @@ export async function compareBatchCandidates(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ task_ids: taskIds, locale }),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to generate comparison"));
+  if (!res.ok) throw await buildApiError(res, "Failed to generate comparison");
   return res.json();
 }
 

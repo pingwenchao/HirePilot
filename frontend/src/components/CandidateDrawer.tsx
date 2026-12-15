@@ -17,6 +17,7 @@ import {
   Github,
   HelpCircle,
   History,
+  KeyRound,
   Loader2,
   Mail,
   MessageSquarePlus,
@@ -40,11 +41,14 @@ import {
   getResourceToken,
   getTaskDetail,
   getTaskFeedback,
+  isQuotaExceededError,
+  openAccountSettingsModal,
   rerunTask,
   submitTaskFeedback,
   taskFileUrl,
   updateTaskStage,
 } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { Locale, PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 
 interface Props {
@@ -227,6 +231,7 @@ export function CandidateDrawer({
   totalCount,
 }: Props) {
   const { locale, t, formatDimension, formatTier, formatPipelineStage, formatStage } = useI18n();
+  const { refreshUser } = useAuth();
   const { toast } = useToast();
 
   const [task, setTask] = useState<TaskDetail | null>(null);
@@ -250,6 +255,7 @@ export function CandidateDrawer({
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotQuestions, setCopilotQuestions] = useState<CopilotQuestion[]>([]);
+  const [copilotQuotaError, setCopilotQuotaError] = useState<string | null>(null);
 
   const [outreachMode, setOutreachMode] = useState<"invite" | "reject">("invite");
   const [outreachDraft, setOutreachDraft] = useState("");
@@ -345,6 +351,7 @@ export function CandidateDrawer({
     setRerunning(true);
     try {
       await rerunTask(task.id);
+      refreshUser().catch(() => {});
       toast.success(t.rerunQueuedMsg);
       if (pollRef.current) clearInterval(pollRef.current);
       let attempts = 0;
@@ -375,6 +382,9 @@ export function CandidateDrawer({
       }, 2500);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to re-evaluate candidate.");
+      if (isQuotaExceededError(err)) {
+        openAccountSettingsModal("byok");
+      }
       setRerunning(false);
     }
   };
@@ -453,11 +463,17 @@ export function CandidateDrawer({
     if (focus.length < 2) return;
     if (topicOverride) setCopilotFocus(topicOverride);
     setCopilotLoading(true);
+    setCopilotQuotaError(null);
     try {
       const res = await askTaskCopilot(task.id, focus, locale);
       setCopilotQuestions(res.questions || []);
+      refreshUser().catch(() => {});
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Copilot request failed.");
+      const msg = err instanceof Error ? err.message : "Copilot request failed.";
+      toast.error(msg);
+      if (isQuotaExceededError(err)) {
+        setCopilotQuotaError(msg);
+      }
     } finally {
       setCopilotLoading(false);
     }
@@ -883,6 +899,22 @@ export function CandidateDrawer({
                           {t.saveNotesBtn}
                         </button>
                       </div>
+
+                      {copilotQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {copilotQuotaError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAccountSettingsModal("byok")}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {/* Sub-scores */}
@@ -996,6 +1028,22 @@ export function CandidateDrawer({
                           )}
                         </button>
                       </div>
+
+                      {copilotQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {copilotQuotaError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAccountSettingsModal("byok")}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
 
                       <div className="mt-2 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
                         {githubReport.status === "no_github_url" || !githubReport.verified ? (
@@ -1130,6 +1178,22 @@ export function CandidateDrawer({
                           <span>{t.saveToMemoryBtn}</span>
                         </button>
                       </div>
+
+                      {copilotQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {copilotQuotaError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAccountSettingsModal("byok")}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
                     </form>
                   </>
                 )}
@@ -1360,6 +1424,22 @@ export function CandidateDrawer({
                         </button>
                       </div>
 
+                      {copilotQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {copilotQuotaError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAccountSettingsModal("byok")}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
+
                       {copilotQuestions.length > 0 && (
                         <div className="space-y-3 pt-1">
                           {copilotQuestions.map((cq, idx) => (
@@ -1439,6 +1519,22 @@ export function CandidateDrawer({
                           <span>{t.outreachCopyBtn}</span>
                         </button>
                       </div>
+
+                      {copilotQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {copilotQuotaError}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAccountSettingsModal("byok")}
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

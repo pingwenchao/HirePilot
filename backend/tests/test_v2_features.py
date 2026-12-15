@@ -316,6 +316,7 @@ async def test_task_copilot_endpoint_mock_mode(
     pair_res.one_or_none.return_value = (fake_task, fake_batch)
     fake_db = MagicMock()
     fake_db.execute = AsyncMock(return_value=pair_res)
+    fake_db.commit = AsyncMock()
 
     app = create_app()
 
@@ -541,7 +542,7 @@ async def test_bulk_stage_and_custom_weights_normalization(
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
     fake_db.get = AsyncMock(return_value=SimpleNamespace(id=batch_id, owner_id=owner_id))
-    fake_db.execute = AsyncMock(side_effect=[cnt_res, exec_res])
+    fake_db.execute = AsyncMock(side_effect=[cnt_res, cnt_res, exec_res])
 
     async def override_db():
         yield fake_db
@@ -694,6 +695,7 @@ async def test_task_rerun_resets_checkpoint_and_enqueues(
         _ExecResult(fake_batch),
         _ExecResult(0),
         _ExecResult(0),
+        _ExecResult(1),
     ]
     fake_db = MagicMock()
     fake_db.execute = AsyncMock(side_effect=exec_results)
@@ -773,6 +775,7 @@ async def test_batch_compare_candidates_en_and_zh(
     fake_db = MagicMock()
     fake_db.get = AsyncMock(return_value=fake_batch)
     fake_db.execute = AsyncMock(return_value=exec_res)
+    fake_db.commit = AsyncMock()
 
     app = create_app()
 

@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowRight,
   Database,
+  KeyRound,
   Loader2,
   Play,
   Plus,
@@ -24,7 +25,9 @@ import {
   createDemoBatch,
   deleteBatch,
   getSystemMetrics,
+  isQuotaExceededError,
   listBatches,
+  openAccountSettingsModal,
   seedDemoBenchmarks,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -82,6 +85,9 @@ function HomeWorkspace() {
       router.push(`/batches/${created.batch_id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to start demo batch.");
+      if (isQuotaExceededError(err)) {
+        openAccountSettingsModal("byok");
+      }
       setRunningDemo(false);
     }
   };
@@ -184,6 +190,34 @@ function HomeWorkspace() {
         </div>
       </section>
 
+      {user &&
+        !user.quota?.byok_unlocked &&
+        (() => {
+          const limit = user.quota?.free_resumes_limit ?? 20;
+          const left = Math.max(0, limit - (user.quota?.free_resumes_used ?? 0));
+          if (left > 2) return null;
+          return (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-5 py-3.5 dark:border-amber-700/40 dark:bg-amber-950/30">
+              <div className="space-y-0.5">
+                <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {t.freeQuotaBannerTitle}
+                </div>
+                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {t.freeQuotaBannerDesc(left, limit)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openAccountSettingsModal("byok")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{t.connectByokBtn}</span>
+              </button>
+            </section>
+          );
+        })()}
+
       {/* Lightweight Workspace Status Strip */}
       <section className="grid gap-3 rounded-2xl border border-black/[0.07] bg-white px-5 py-3.5 sm:grid-cols-2 lg:grid-cols-4 dark:border-white/[0.1] dark:bg-[#161617]">
         <div className="flex items-center justify-between sm:border-r sm:border-black/[0.06] sm:pr-4 dark:sm:border-white/[0.08]">
@@ -236,6 +270,34 @@ function HomeWorkspace() {
           </Link>
         </div>
       </section>
+
+      {user &&
+        !user.quota?.byok_unlocked &&
+        (() => {
+          const limit = user.quota?.free_resumes_limit ?? 20;
+          const left = Math.max(0, limit - (user.quota?.free_resumes_used ?? 0));
+          if (left > 2) return null;
+          return (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-5 py-3.5 dark:border-amber-700/40 dark:bg-amber-950/30">
+              <div className="space-y-0.5">
+                <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {t.freeQuotaBannerTitle}
+                </div>
+                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {t.freeQuotaBannerDesc(left, limit)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openAccountSettingsModal("byok")}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>{t.connectByokBtn}</span>
+              </button>
+            </section>
+          );
+        })()}
 
       {/* Screening History Workspace */}
       <section className="space-y-4">

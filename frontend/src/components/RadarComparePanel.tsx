@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Sparkles, Trophy } from "lucide-react";
+import { KeyRound, Loader2, Sparkles, Trophy } from "lucide-react";
 import {
   Legend,
   PolarAngleAxis,
@@ -13,7 +13,14 @@ import {
   Tooltip,
 } from "recharts";
 import { useToast } from "@/components/ToastProvider";
-import { BatchCompareResponse, TaskSummary, compareBatchCandidates } from "@/lib/api";
+import {
+  BatchCompareResponse,
+  TaskSummary,
+  compareBatchCandidates,
+  isQuotaExceededError,
+  openAccountSettingsModal,
+} from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
@@ -38,6 +45,7 @@ function resolveWeight(
 
 export function RadarComparePanel({ batchId, candidates, weights, onClose }: Props) {
   const { locale, t, formatDimension, formatPipelineStage, formatTier } = useI18n();
+  const { refreshUser } = useAuth();
   const { theme } = useTheme();
   const { toast } = useToast();
   const isDark = theme === "dark";
@@ -45,14 +53,17 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
 
   const [verdict, setVerdict] = useState<BatchCompareResponse | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
 
   const idsKey = candidates.map((c) => c.id).join(",");
   useEffect(() => {
     setVerdict(null);
+    setQuotaError(null);
   }, [idsKey]);
 
   const handleGenerateVerdict = async () => {
     setGenerating(true);
+    setQuotaError(null);
     try {
       const res = await compareBatchCandidates(
         batchId,
@@ -60,8 +71,13 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
         locale
       );
       setVerdict(res);
+      refreshUser().catch(() => {});
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Comparison failed.");
+      const msg = err instanceof Error ? err.message : "Comparison failed.";
+      toast.error(msg);
+      if (isQuotaExceededError(err)) {
+        setQuotaError(msg);
+      }
     } finally {
       setGenerating(false);
     }
@@ -126,6 +142,20 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
       </div>
 
       {/* Executive AI Comparison Verdict */}
+      {quotaError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">{quotaError}</span>
+          <button
+            type="button"
+            onClick={() => openAccountSettingsModal("byok")}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>{t.connectByokBtn}</span>
+          </button>
+        </div>
+      )}
+
       {verdict && (
         <div className="space-y-4 rounded-2xl border border-[#0071E3]/25 bg-[#F5F5F7]/70 p-5 dark:border-[#2997FF]/30 dark:bg-black/40">
           <div className="flex flex-wrap items-center justify-between gap-2">

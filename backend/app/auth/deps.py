@@ -2,6 +2,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Request, status
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import SecretDecryptError, TokenError, decode_token, decrypt_secret
@@ -131,17 +132,162 @@ def get_task_access_dependency():
     return _dep
 
 
-def get_user_quota(user: User) -> dict[str, int]:
+def is_user_byok_active(user: User | None) -> bool:
+    """Return True when the user has enabled BYOK with a valid decrypted API key."""
+    return extract_user_byok_override(user) is not None
+
+
+def get_user_quota(user: User) -> dict[str, Any]:
     settings = get_settings()
+    byok_unlocked = is_user_byok_active(user)
+    free_resumes_used = int(getattr(user, "free_resumes_used", 0) or 0)
+    free_ai_calls_used = int(getattr(user, "free_ai_calls_used", 0) or 0)
+
+    if byok_unlocked:
+        return {
+            "plan": "byok",
+            "byok_unlocked": True,
+            "max_batches": settings.byok_max_batches,
+            "max_files_per_batch": settings.max_batch_files,
+            "free_resumes_used": free_resumes_used,
+            "free_resumes_limit": None,
+            "free_ai_calls_used": free_ai_calls_used,
+            "free_ai_calls_limit": None,
+        }
     if user.role == "guest":
         return {
+            "plan": "guest_free",
+            "byok_unlocked": False,
             "max_batches": settings.guest_max_batches,
             "max_files_per_batch": settings.guest_max_files_per_batch,
+            "free_resumes_used": free_resumes_used,
+            "free_resumes_limit": settings.guest_free_resumes,
+            "free_ai_calls_used": free_ai_calls_used,
+            "free_ai_calls_limit": settings.guest_free_ai_calls,
         }
     return {
+        "plan": "free",
+        "byok_unlocked": False,
         "max_batches": settings.user_max_batches,
-        "max_files_per_batch": settings.max_batch_files,
+        "max_files_per_batch": settings.user_free_max_files_per_batch,
+        "free_resumes_used": free_resumes_used,
+        "free_resumes_limit": settings.user_free_resumes,
+        "free_ai_calls_used": free_ai_calls_used,
+        "free_ai_calls_limit": settings.user_free_ai_calls,
     }
+
+
+def build_quota_exceeded_exception(
+    *,
+    status_code: int,
+    quota_type: str,
+    used: int,
+    limit: int,
+    requested: int = 1,
+    message: str,
+) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail={
+            "code": "QUOTA_EXCEEDED",
+            "quota_type": quota_type,
+            "used": used,
+            "limit": limit,
+            "requested": requested,
+            "action": "connect_byok",
+            "message": message,
+        },
+    )
+
+
+async def consume_free_resume_quota(db: AsyncSession, user: User, count: int) -> bool:
+    """Atomically reserve `count` free resume slots unless the user has active BYOK."""
+    if count <= 0 or is_user_byok_active(user):
+        return False
+
+    settings = get_settings()
+    limit = settings.guest_free_resumes if user.role == "guest" else settings.user_free_resumes
+    used = int(getattr(user, "free_resumes_used", 0) or 0)
+    if used + count > limit:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            quota_type="free_resumes",
+            used=used,
+            limit=limit,
+            requested=count,
+            message=(
+                f"Free resume quota exceeded ({used}/{limit} used, need {count}). "
+                "Connect your own API key in Account Settings to unlock unlimited screening."
+            ),
+        )
+
+    res = await db.execute(
+        update(User)
+        .where(User.id == user.id, (User.free_resumes_used + count) <= limit)
+        .values(free_resumes_used=User.free_resumes_used + count)
+        .returning(User.free_resumes_used)
+    )
+    updated_val = res.scalar_one_or_none()
+    if updated_val is None:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            quota_type="free_resumes",
+            used=used,
+            limit=limit,
+            requested=count,
+            message=(
+                f"Free resume quota exceeded ({used}/{limit} used, need {count}). "
+                "Connect your own API key in Account Settings to unlock unlimited screening."
+            ),
+        )
+    if isinstance(updated_val, int):
+        user.free_resumes_used = updated_val
+    return True
+
+
+async def consume_free_ai_call_quota(db: AsyncSession, user: User, count: int = 1) -> bool:
+    """Atomically reserve `count` free AI copilot/compare calls unless BYOK is active."""
+    if count <= 0 or is_user_byok_active(user):
+        return False
+
+    settings = get_settings()
+    limit = settings.guest_free_ai_calls if user.role == "guest" else settings.user_free_ai_calls
+    used = int(getattr(user, "free_ai_calls_used", 0) or 0)
+    if used + count > limit:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            quota_type="free_ai_calls",
+            used=used,
+            limit=limit,
+            requested=count,
+            message=(
+                f"Free AI Copilot/Compare quota exceeded ({used}/{limit} used). "
+                "Connect your own API key in Account Settings for unlimited AI calls."
+            ),
+        )
+
+    res = await db.execute(
+        update(User)
+        .where(User.id == user.id, (User.free_ai_calls_used + count) <= limit)
+        .values(free_ai_calls_used=User.free_ai_calls_used + count)
+        .returning(User.free_ai_calls_used)
+    )
+    updated_val = res.scalar_one_or_none()
+    if updated_val is None:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            quota_type="free_ai_calls",
+            used=used,
+            limit=limit,
+            requested=count,
+            message=(
+                f"Free AI Copilot/Compare quota exceeded ({used}/{limit} used). "
+                "Connect your own API key in Account Settings for unlimited AI calls."
+            ),
+        )
+    if isinstance(updated_val, int):
+        user.free_ai_calls_used = updated_val
+    return True
 
 
 def extract_user_byok_override(user: User | None) -> dict[str, str] | None:

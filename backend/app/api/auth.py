@@ -1,8 +1,10 @@
 import re
+import time
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import get_current_user, get_user_quota
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import (
+    SecretDecryptError,
     create_access_token,
     create_resource_token,
+    decrypt_secret,
     encrypt_secret,
     hash_password,
     mask_api_key,
@@ -20,8 +24,14 @@ from app.auth.security import (
 from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch, User
 from app.db.session import get_db
+from app.mcp_tools.ssrf import (
+    SSRFBlockedError,
+    validate_public_api_base_url_async,
+    validate_public_api_base_url_syntax,
+)
 from app.schemas import (
     AuthTokenResponse,
+    ByokTestResponse,
     ResourceTokenResponse,
     UserPreferencesOut,
     UserProfileOut,
@@ -75,6 +85,12 @@ class UpdateMeRequest(BaseModel):
 class ResourceTokenRequest(BaseModel):
     resource_type: Literal["batch", "task"]
     resource_id: UUID
+
+
+class ByokTestRequest(BaseModel):
+    base_url: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=160)
+    api_key: str | None = Field(default=None, max_length=400)
 
 
 def _normalize_email(raw: str) -> str:
@@ -145,9 +161,15 @@ async def _build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         preferences=_sanitize_preferences(user.preferences_json),
         quota=UserQuotaOut(
             role=user.role,
+            plan=str(quota_cfg["plan"]),
+            byok_unlocked=bool(quota_cfg["byok_unlocked"]),
             batches_used=batches_used,
-            max_batches=quota_cfg["max_batches"],
-            max_files_per_batch=quota_cfg["max_files_per_batch"],
+            max_batches=int(quota_cfg["max_batches"]),
+            max_files_per_batch=int(quota_cfg["max_files_per_batch"]),
+            free_resumes_used=int(quota_cfg["free_resumes_used"]),
+            free_resumes_limit=quota_cfg["free_resumes_limit"],
+            free_ai_calls_used=int(quota_cfg["free_ai_calls_used"]),
+            free_ai_calls_limit=quota_cfg["free_ai_calls_limit"],
         ),
         created_at=user.created_at,
     )
@@ -322,15 +344,16 @@ async def update_me(
         elif p.default_weights is not None:
             prefs["default_weights"] = _normalize_default_weights(p.default_weights)
 
-        if p.byok_enabled is not None:
-            prefs["byok_enabled"] = p.byok_enabled
         if p.byok_base_url is not None:
             clean_url = p.byok_base_url.strip()
-            if clean_url and not clean_url.startswith(("https://", "http://")):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="BYOK Base URL must start with https:// or http://.",
-                )
+            if clean_url:
+                try:
+                    clean_url = validate_public_api_base_url_syntax(clean_url)
+                except SSRFBlockedError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    ) from exc
             prefs["byok_base_url"] = clean_url
         if p.byok_model is not None:
             prefs["byok_model"] = p.byok_model.strip()
@@ -343,6 +366,16 @@ async def update_me(
             raw_key = p.byok_api_key.strip()
             prefs["byok_api_key_enc"] = encrypt_secret(raw_key)
             prefs["byok_key_hint"] = mask_api_key(raw_key)
+            if p.byok_enabled is None:
+                prefs["byok_enabled"] = True
+
+        if p.byok_enabled is not None:
+            if p.byok_enabled and not prefs.get("byok_api_key_enc"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter an API key before enabling Bring Your Own API Key.",
+                )
+            prefs["byok_enabled"] = p.byok_enabled
 
         current_user.preferences_json = prefs
 
@@ -383,4 +416,66 @@ async def issue_resource_token(
     return ResourceTokenResponse(
         token=token,
         expires_in_seconds=settings.resource_token_ttl_seconds,
+    )
+
+
+@router.post("/byok/test", response_model=ByokTestResponse)
+async def test_byok_connection(
+    payload: ByokTestRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ByokTestResponse:
+    await enforce_rate_limit(request, bucket="auth_byok_test", max_requests=12, window_seconds=600)
+
+    prefs = current_user.preferences_json if isinstance(current_user.preferences_json, dict) else {}
+    base_url = (payload.base_url or str(prefs.get("byok_base_url") or "")).strip() or "https://api.openai.com/v1"
+    model = (payload.model or str(prefs.get("byok_model") or "")).strip() or "gpt-4o-mini"
+
+    api_key = (payload.api_key or "").strip()
+    if not api_key:
+        enc_key = str(prefs.get("byok_api_key_enc") or "").strip()
+        if enc_key:
+            try:
+                api_key = decrypt_secret(enc_key).strip()
+            except SecretDecryptError:
+                api_key = ""
+
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter an API key to test the connection.",
+        )
+
+    try:
+        base_url = await validate_public_api_base_url_async(base_url)
+    except SSRFBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0)
+    started = time.perf_counter()
+    try:
+        await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "Reply with OK"}],
+            max_tokens=8,
+            temperature=0,
+        )
+    except Exception as exc:
+        clean_err = str(exc).replace(api_key, "***")[:220]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"API connection failed: {clean_err}",
+        ) from exc
+    finally:
+        await client.close()
+
+    latency_ms = max(1, round((time.perf_counter() - started) * 1000))
+    return ByokTestResponse(
+        ok=True,
+        latency_ms=latency_ms,
+        model=model,
+        detail="Connection verified.",
     )

@@ -414,3 +414,272 @@ def test_tenant_parse_cache_isolation_and_byok_router_override() -> None:
         },
     )
     assert router.mock_mode is False
+
+
+@pytest.mark.asyncio
+async def test_free_quota_enforcement_and_byok_unlock(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_settings = Settings(
+        upload_dir=str(tmp_path / "uploads"),
+        user_max_batches=10,
+        user_free_max_files_per_batch=10,
+        user_free_resumes=5,
+        user_free_ai_calls=2,
+        byok_max_batches=200,
+        max_batch_files=50,
+    )
+    monkeypatch.setattr("app.auth.deps.get_settings", lambda: test_settings)
+    monkeypatch.setattr("app.api.batches.get_settings", lambda: test_settings)
+
+    fake_redis = AsyncMock()
+    fake_redis.get = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.api.batches.get_redis", lambda: fake_redis)
+    monkeypatch.setattr("app.api.batches.ensure_consumer_group", AsyncMock())
+    monkeypatch.setattr("app.api.batches.enqueue_task", AsyncMock())
+
+    # User deleted all prior batches (batches_used == 0), but already consumed 4/5 free resumes!
+    user = SimpleNamespace(
+        id=uuid4(),
+        role="user",
+        free_resumes_used=4,
+        free_ai_calls_used=2,
+        preferences_json={},
+    )
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
+    upd_res = MagicMock()
+    upd_res.scalar_one_or_none.return_value = 5
+
+    fake_db = MagicMock()
+    fake_db.execute = AsyncMock(side_effect=[cnt_res, cnt_res, upd_res, cnt_res, cnt_res])
+    fake_db.add = MagicMock()
+    fake_db.commit = AsyncMock()
+    fake_db.rollback = AsyncMock()
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Uploading 2 files needs 2 slots (4+2 > 5) -> 402 QUOTA_EXCEEDED even though batches_used == 0
+        resp_over = await client.post(
+            "/api/v1/batches",
+            data={"job_title": "AI", "jd_text": "Python FastAPI"},
+            files=[
+                ("files", ("r1.txt", b"Resume 1", "text/plain")),
+                ("files", ("r2.txt", b"Resume 2", "text/plain")),
+            ],
+        )
+        assert resp_over.status_code == 402
+        detail = resp_over.json()["detail"]
+        assert detail["code"] == "QUOTA_EXCEEDED"
+        assert detail["action"] == "connect_byok"
+        assert detail["quota_type"] == "free_resumes"
+
+        # 2. Uploading 1 file consumes the last free slot (4 -> 5) -> 202
+        resp_one = await client.post(
+            "/api/v1/batches",
+            data={"job_title": "AI", "jd_text": "Python FastAPI"},
+            files=[("files", ("r1.txt", b"Resume 1", "text/plain"))],
+        )
+        assert resp_one.status_code == 202
+        assert user.free_resumes_used == 5
+
+        # 3. Any further batch while on free tier -> 402
+        resp_exhausted = await client.post(
+            "/api/v1/batches",
+            data={"job_title": "AI", "jd_text": "Python FastAPI"},
+            files=[("files", ("r3.txt", b"Resume 3", "text/plain"))],
+        )
+        assert resp_exhausted.status_code == 402
+
+        # 4. Enabling BYOK unlocks unlimited resumes & expanded limits -> 202
+        user.preferences_json = {
+            "byok_enabled": True,
+            "byok_base_url": "https://api.openai.com/v1",
+            "byok_model": "gpt-4o-mini",
+            "byok_api_key_enc": encrypt_secret("sk-user-own-key-1234"),
+            "byok_key_hint": "sk-••••1234",
+        }
+        resp_unlocked = await client.post(
+            "/api/v1/batches",
+            data={"job_title": "AI", "jd_text": "Python FastAPI"},
+            files=[
+                ("files", ("r4.txt", b"Resume 4", "text/plain")),
+                ("files", ("r5.txt", b"Resume 5", "text/plain")),
+            ],
+        )
+        assert resp_unlocked.status_code == 202
+        # Free resume counter was NOT incremented after BYOK unlock
+        assert user.free_resumes_used == 5
+
+
+@pytest.mark.asyncio
+async def test_free_ai_call_quota_on_copilot_and_compare() -> None:
+    owner_id = uuid4()
+    batch_id = uuid4()
+    task_id = uuid4()
+    t2_id = uuid4()
+
+    user = SimpleNamespace(
+        id=owner_id,
+        role="guest",
+        free_resumes_used=0,
+        free_ai_calls_used=5,  # Already reached guest limit (5)
+        preferences_json={},
+    )
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id, job_title="AI Engineer")
+    fake_task = SimpleNamespace(
+        id=task_id,
+        batch_id=batch_id,
+        filename="a.pdf",
+        final_score=88.0,
+        sub_scores={},
+        parsed_sections=None,
+        raw_text="",
+        inflation_flags=[],
+        evidence_quotes=[],
+        interview_questions=[],
+    )
+    fake_task2 = SimpleNamespace(
+        id=t2_id,
+        batch_id=batch_id,
+        filename="b.pdf",
+        final_score=82.0,
+        sub_scores={},
+        parsed_sections=None,
+        raw_text="",
+        inflation_flags=[],
+        evidence_quotes=[],
+        interview_questions=[],
+    )
+
+    pair_res = MagicMock()
+    pair_res.one_or_none.return_value = (fake_task, fake_batch)
+    compare_scalars = MagicMock()
+    compare_scalars.all.return_value = [fake_task, fake_task2]
+    compare_res = MagicMock()
+    compare_res.scalars.return_value = compare_scalars
+
+    fake_db = MagicMock()
+    fake_db.get = AsyncMock(return_value=fake_batch)
+    fake_db.execute = AsyncMock(side_effect=[pair_res, compare_res])
+    fake_db.commit = AsyncMock()
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        copilot_resp = await client.post(
+            f"/api/v1/tasks/{task_id}/copilot",
+            json={"focus": "Redis Streams", "locale": "en"},
+        )
+        assert copilot_resp.status_code == 402
+        assert copilot_resp.json()["detail"]["quota_type"] == "free_ai_calls"
+
+        compare_resp = await client.post(
+            f"/api/v1/batches/{batch_id}/compare",
+            json={"task_ids": [str(task_id), str(t2_id)], "locale": "en"},
+        )
+        assert compare_resp.status_code == 402
+        assert compare_resp.json()["detail"]["action"] == "connect_byok"
+
+
+@pytest.mark.asyncio
+async def test_byok_ssrf_validation_and_live_connection_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.api.auth.enforce_rate_limit", AsyncMock())
+
+    async def fake_validate_url(url: str) -> str:
+        from app.mcp_tools.ssrf import validate_public_api_base_url_async
+
+        return await validate_public_api_base_url_async(
+            url,
+            resolver=lambda _host, _port: ["93.184.216.34"],
+        )
+
+    monkeypatch.setattr("app.api.auth.validate_public_api_base_url_async", fake_validate_url)
+
+    class _FakeCompletions:
+        async def create(self, **_kwargs):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="OK"))])
+
+    class _FakeOpenAI:
+        def __init__(self, **_kwargs) -> None:
+            self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("app.api.auth.AsyncOpenAI", _FakeOpenAI)
+
+    user = SimpleNamespace(
+        id=uuid4(),
+        email="dev@example.com",
+        name="Dev",
+        role="user",
+        password_hash=None,
+        free_resumes_used=0,
+        free_ai_calls_used=0,
+        preferences_json={},
+        created_at=datetime.now(UTC),
+    )
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
+    fake_db = MagicMock()
+    fake_db.execute = AsyncMock(return_value=cnt_res)
+    fake_db.commit = AsyncMock()
+    fake_db.refresh = AsyncMock()
+
+    app = create_app()
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for bad_url in [
+            "http://api.openai.com/v1",
+            "https://127.0.0.1/v1",
+            "https://169.254.169.254/latest",
+            "https://metadata.google.internal/v1",
+        ]:
+            bad_patch = await client.patch(
+                "/api/v1/auth/me",
+                json={"preferences": {"byok_base_url": bad_url}},
+            )
+            assert bad_patch.status_code == 400, f"{bad_url} should be rejected"
+
+            bad_test = await client.post(
+                "/api/v1/auth/byok/test",
+                json={"base_url": bad_url, "model": "gpt-4o-mini", "api_key": "sk-test-1234"},
+            )
+            assert bad_test.status_code == 400, f"{bad_url} test should be rejected"
+
+        ok_test = await client.post(
+            "/api/v1/auth/byok/test",
+            json={
+                "base_url": "https://api.openai.com/v1",
+                "model": "gpt-4o-mini",
+                "api_key": "sk-test-1234",
+            },
+        )
+        assert ok_test.status_code == 200
+        body = ok_test.json()
+        assert body["ok"] is True
+        assert body["model"] == "gpt-4o-mini"
+        assert body["latency_ms"] >= 1

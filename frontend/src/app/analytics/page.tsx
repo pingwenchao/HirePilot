@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity } from "lucide-react";
+import { Activity, KeyRound } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -13,7 +13,7 @@ import {
 } from "recharts";
 import { AuthGate } from "@/components/AuthGate";
 import { AnalyticsSkeleton } from "@/components/Skeletons";
-import { SystemMetricsResponse, getSystemMetrics } from "@/lib/api";
+import { SystemMetricsResponse, getSystemMetrics, openAccountSettingsModal } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
@@ -352,9 +352,28 @@ function AnalyticsWorkspace() {
 
           <div className="rounded-xl bg-[#F5F5F7]/80 p-3.5 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
             {metrics?.quota && (
-              <div className="mb-1 text-[#1D1D1F] dark:text-[#F5F5F7]">
-                {t.quotaBatchesLabel(metrics.quota.batches_used, metrics.quota.max_batches)} ·{" "}
-                {t.quotaFilesLabel(metrics.quota.max_files_per_batch)}
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                <span>
+                  {metrics.quota.byok_unlocked
+                    ? t.byokPlanStatusUnlocked
+                    : `${t.quotaResumesLabel(
+                        metrics.quota.free_resumes_used ?? 0,
+                        metrics.quota.free_resumes_limit ?? 20
+                      )} · ${t.quotaAiCallsLabel(
+                        metrics.quota.free_ai_calls_used ?? 0,
+                        metrics.quota.free_ai_calls_limit ?? 15
+                      )}`}
+                </span>
+                {!metrics.quota.byok_unlocked && (
+                  <button
+                    type="button"
+                    onClick={() => openAccountSettingsModal("byok")}
+                    className="inline-flex items-center gap-1 font-sans text-[12px] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    <span>{t.connectByokBtn}</span>
+                  </button>
+                )}
               </div>
             )}
             Tier-1: {metrics?.runtime.tier1_model || "-"} · Tier-2:{" "}

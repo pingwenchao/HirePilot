@@ -247,9 +247,22 @@ class BulkStageResponse(BaseModel):
 
 class UserQuotaOut(BaseModel):
     role: str
+    plan: str = "free"  # "guest_free" | "free" | "byok"
+    byok_unlocked: bool = False
     batches_used: int = 0
     max_batches: int
     max_files_per_batch: int
+    free_resumes_used: int = 0
+    free_resumes_limit: int | None = None
+    free_ai_calls_used: int = 0
+    free_ai_calls_limit: int | None = None
+
+
+class ByokTestResponse(BaseModel):
+    ok: bool
+    latency_ms: int
+    model: str
+    detail: str
 
 
 class UserPreferencesOut(BaseModel):

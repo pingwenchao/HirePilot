@@ -1,11 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Loader2, Shield, SlidersHorizontal, Trash2, User, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Loader2,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  User,
+  X,
+} from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import {
+  ByokTestResult,
   CustomWeights,
   ShareLinkItem,
+  authTestByok,
   authUpdateMe,
   deleteShareLink,
   listShareLinks,
@@ -19,6 +32,34 @@ const DEFAULT_WEIGHTS: CustomWeights = {
   impact: 25,
   originality: 15,
 };
+
+const BYOK_PRESETS = [
+  {
+    label: "OpenAI",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    label: "Google Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    model: "gemini-2.5-flash",
+  },
+  {
+    label: "SiliconFlow",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    model: "Qwen/Qwen2.5-7B-Instruct",
+  },
+  {
+    label: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  },
+  {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+  },
+] as const;
 
 interface Props {
   open: boolean;
@@ -51,6 +92,9 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
   const [shares, setShares] = useState<ShareLinkItem[]>([]);
   const [loadingShares, setLoadingShares] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [testingByok, setTestingByok] = useState(false);
+  const [testResult, setTestResult] = useState<ByokTestResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !user) return;
@@ -63,6 +107,8 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
     setWeights(user.preferences.default_weights || DEFAULT_WEIGHTS);
     setCurrentPassword("");
     setNewPassword("");
+    setTestResult(null);
+    setTestError(null);
   }, [open, initialTab, user]);
 
   useEffect(() => {
@@ -154,11 +200,34 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
       await authUpdateMe({ preferences: { clear_byok_key: true, byok_enabled: false } });
       await refreshUser();
       setByokEnabled(false);
+      setTestResult(null);
+      setTestError(null);
       toast.success(t.settingsProfileUpdated);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to remove key.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestByok = async () => {
+    setTestingByok(true);
+    setTestResult(null);
+    setTestError(null);
+    try {
+      const res = await authTestByok({
+        base_url: byokBaseUrl.trim() || undefined,
+        model: byokModel.trim() || undefined,
+        api_key: byokApiKey.trim() || undefined,
+      });
+      setTestResult(res);
+      toast.success(t.byokTestSuccess(res.model, res.latency_ms));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Connection test failed.";
+      setTestError(msg);
+      toast.error(msg);
+    } finally {
+      setTestingByok(false);
     }
   };
 
@@ -339,6 +408,31 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
           {tab === "byok" && (
             <form onSubmit={handleSaveByok} className="space-y-6">
+              {(() => {
+                const q = user.quota;
+                const unlocked = Boolean(q.byok_unlocked);
+                const rLimit = q.free_resumes_limit ?? 20;
+                const rLeft = Math.max(0, rLimit - (q.free_resumes_used ?? 0));
+                const aLimit = q.free_ai_calls_limit ?? 15;
+                const aLeft = Math.max(0, aLimit - (q.free_ai_calls_used ?? 0));
+                return (
+                  <div
+                    className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-[12px] leading-[1.45] font-medium ${
+                      unlocked
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "border-[#0071E3]/25 bg-[#0071E3]/[0.05] text-[#1D1D1F] dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08] dark:text-[#F5F5F7]"
+                    }`}
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>
+                      {unlocked
+                        ? t.byokPlanStatusUnlocked
+                        : t.byokPlanStatusFree(rLeft, rLimit, aLeft, aLimit)}
+                    </span>
+                  </div>
+                );
+              })()}
+
               <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-black/30">
                 <div>
                   <h3 className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -347,6 +441,36 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   <p className="mt-1 text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
                     {t.settingsByokDesc}
                   </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                    {t.byokPresetsLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {BYOK_PRESETS.map((preset) => {
+                      const active = byokBaseUrl.trim() === preset.baseUrl;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setByokBaseUrl(preset.baseUrl);
+                            setByokModel(preset.model);
+                            setTestResult(null);
+                            setTestError(null);
+                          }}
+                          className={`rounded-full border px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                            active
+                              ? "border-[#1D1D1F] bg-[#1D1D1F] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                              : "border-black/[0.08] bg-white text-[#1D1D1F] hover:bg-black/[0.04] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <label className="flex cursor-pointer items-center gap-2.5 text-[14px] leading-[1.4] text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -399,17 +523,43 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                       </button>
                     )}
                   </div>
-                  <input
-                    type="password"
-                    value={byokApiKey}
-                    onChange={(e) => setByokApiKey(e.target.value)}
-                    placeholder={
-                      user.preferences.byok_has_key
-                        ? t.settingsByokStoredHint(user.preferences.byok_key_hint)
-                        : "sk-..."
-                    }
-                    className="h-9 w-full rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
-                  />
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="password"
+                      value={byokApiKey}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setByokApiKey(v);
+                        if (v.trim()) setByokEnabled(true);
+                      }}
+                      placeholder={
+                        user.preferences.byok_has_key
+                          ? t.settingsByokStoredHint(user.preferences.byok_key_hint)
+                          : "sk-..."
+                      }
+                      className="h-9 min-w-[200px] flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    />
+                    <button
+                      type="button"
+                      disabled={testingByok || (!byokApiKey.trim() && !user.preferences.byok_has_key)}
+                      onClick={handleTestByok}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    >
+                      {testingByok && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{testingByok ? t.byokTestingBtn : t.byokTestBtn}</span>
+                    </button>
+                  </div>
+                  {testResult && (
+                    <div className="mt-2 inline-flex items-center gap-1.5 text-[12px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>{t.byokTestSuccess(testResult.model, testResult.latency_ms)}</span>
+                    </div>
+                  )}
+                  {testError && (
+                    <div className="mt-2 text-[12px] leading-[1.4] text-rose-600 dark:text-rose-400">
+                      {testError}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -467,7 +617,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
           {tab === "quota" && (
             <div className="space-y-6">
-              <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 dark:border-white/[0.08] dark:bg-black/30">
+              <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 dark:border-white/[0.08] dark:bg-black/30">
                 <div className="flex items-center justify-between text-[14px] leading-[1.4]">
                   <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                     {t.quotaSectionTitle}
@@ -476,20 +626,94 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                     {t.quotaBatchesLabel(user.quota.batches_used, user.quota.max_batches)}
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]">
-                  <div
-                    className="h-full rounded-full bg-[#0071E3] dark:bg-[#2997FF]"
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.round((user.quota.batches_used / Math.max(1, user.quota.max_batches)) * 100)
-                      )}%`,
-                    }}
-                  />
-                </div>
-                <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                  {t.quotaFilesLabel(user.quota.max_files_per_batch)}
-                </div>
+
+                {(() => {
+                  const unlocked = Boolean(user.quota.byok_unlocked);
+                  const rUsed = user.quota.free_resumes_used ?? 0;
+                  const rLimit = user.quota.free_resumes_limit ?? null;
+                  const aUsed = user.quota.free_ai_calls_used ?? 0;
+                  const aLimit = user.quota.free_ai_calls_limit ?? null;
+                  return (
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          <span>
+                            {unlocked || rLimit === null
+                              ? t.quotaUnlimitedLabel
+                              : t.quotaResumesLabel(rUsed, rLimit)}
+                          </span>
+                          <span className="tabular-nums font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {unlocked || rLimit === null ? "∞" : `${rUsed}/${rLimit}`}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]">
+                          <div
+                            className={`h-full rounded-full ${
+                              unlocked ? "bg-emerald-500" : "bg-[#0071E3] dark:bg-[#2997FF]"
+                            }`}
+                            style={{
+                              width: `${
+                                unlocked || rLimit === null
+                                  ? 100
+                                  : Math.min(100, Math.round((rUsed / Math.max(1, rLimit)) * 100))
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          <span>
+                            {unlocked || aLimit === null
+                              ? t.quotaUnlimitedLabel
+                              : t.quotaAiCallsLabel(aUsed, aLimit)}
+                          </span>
+                          <span className="tabular-nums font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {unlocked || aLimit === null ? "∞" : `${aUsed}/${aLimit}`}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]">
+                          <div
+                            className={`h-full rounded-full ${
+                              unlocked ? "bg-emerald-500" : "bg-[#1D1D1F] dark:bg-[#F5F5F7]"
+                            }`}
+                            style={{
+                              width: `${
+                                unlocked || aLimit === null
+                                  ? 100
+                                  : Math.min(100, Math.round((aUsed / Math.max(1, aLimit)) * 100))
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        {t.quotaFilesLabel(user.quota.max_files_per_batch)}
+                      </div>
+
+                      {!unlocked && (
+                        <div className="mt-2 space-y-2 rounded-xl border border-[#0071E3]/25 bg-white p-3.5 dark:border-[#2997FF]/30 dark:bg-[#161617]">
+                          <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {t.quotaUnlockCtaTitle}
+                          </div>
+                          <p className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                            {t.quotaUnlockCtaDesc}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setTab("byok")}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0071E3] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#0071E3]/90 dark:bg-[#2997FF] dark:text-[#1D1D1F]"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>{t.connectByokBtn}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="space-y-3">

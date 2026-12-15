@@ -311,9 +311,15 @@ def create_app() -> FastAPI:
         quota_cfg = get_user_quota(current_user)
         quota_info = {
             "role": current_user.role,
+            "plan": quota_cfg["plan"],
+            "byok_unlocked": quota_cfg["byok_unlocked"],
             "batches_used": batch_count,
             "max_batches": quota_cfg["max_batches"],
             "max_files_per_batch": quota_cfg["max_files_per_batch"],
+            "free_resumes_used": quota_cfg["free_resumes_used"],
+            "free_resumes_limit": quota_cfg["free_resumes_limit"],
+            "free_ai_calls_used": quota_cfg["free_ai_calls_used"],
+            "free_ai_calls_limit": quota_cfg["free_ai_calls_limit"],
         }
 
         stream_length = 0

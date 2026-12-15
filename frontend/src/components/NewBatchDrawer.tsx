@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  KeyRound,
   Loader2,
   SlidersHorizontal,
   UploadCloud,
@@ -18,7 +19,9 @@ import {
   createBatch,
   createJobTemplate,
   deleteJobTemplate,
+  isQuotaExceededError,
   listJobTemplates,
+  openAccountSettingsModal,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
@@ -90,6 +93,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   const [pasteContent, setPasteContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quotaBlocked, setQuotaBlocked] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -178,6 +182,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
       const lower = file.name.toLowerCase();
       return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
     });
+    const maxBatchFiles = user?.quota?.max_files_per_batch ?? 50;
     setFiles((prev) => {
       const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
       const combined = [...prev];
@@ -188,7 +193,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
           combined.push(f);
         }
       }
-      return combined.slice(0, 50);
+      return combined.slice(0, maxBatchFiles);
     });
   };
 
@@ -217,6 +222,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
     }
 
     setSubmitting(true);
+    setQuotaBlocked(false);
     try {
       const normalized = weightsModified ? normalizeWeightsTo100(weights) : null;
       const res = await createBatch(jobTitle.trim(), jdText.trim(), uploadFiles, normalized);
@@ -227,6 +233,9 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to create batch.";
       setError(msg);
+      if (isQuotaExceededError(err)) {
+        setQuotaBlocked(true);
+      }
       toast.error(msg);
     } finally {
       setSubmitting(false);
@@ -268,8 +277,18 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-6 overflow-y-auto p-6">
           {error && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[14px] leading-[1.5] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
-              {error}
+            <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[14px] leading-[1.5] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+              <div>{error}</div>
+              {quotaBlocked && (
+                <button
+                  type="button"
+                  onClick={() => openAccountSettingsModal("byok")}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>{t.connectByokBtn}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -446,6 +465,32 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
           {/* Candidate Input */}
           <div className="space-y-4 border-t border-black/[0.07] pt-5 dark:border-white/[0.1]">
+            {user?.quota && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#161617]">
+                <span className="text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {user.quota.byok_unlocked
+                    ? t.drawerByokUnlimited(user.quota.max_files_per_batch)
+                    : t.drawerFreeRemaining(
+                        Math.max(
+                          0,
+                          (user.quota.free_resumes_limit ?? 20) - (user.quota.free_resumes_used ?? 0)
+                        ),
+                        user.quota.free_resumes_limit ?? 20,
+                        user.quota.max_files_per_batch
+                      )}
+                </span>
+                {!user.quota.byok_unlocked && (
+                  <button
+                    type="button"
+                    onClick={() => openAccountSettingsModal("byok")}
+                    className="inline-flex items-center gap-1 font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    <span>{t.connectByokBtn}</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                 {t.sectionCandidateInput}

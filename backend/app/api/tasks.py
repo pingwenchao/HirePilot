@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.auth.deps import (
+    consume_free_ai_call_quota,
+    consume_free_resume_quota,
     extract_user_byok_override,
     get_current_user,
     get_user_from_header_or_resource_token,
@@ -299,6 +301,7 @@ async def rerun_task(
     batch.completed_files = int(completed_q.scalar_one())
     batch.failed_files = int(failed_q.scalar_one())
     batch.status = "RUNNING"
+    await consume_free_resume_quota(db, current_user, 1)
     await db.commit()
 
     expected_path = (
@@ -494,6 +497,8 @@ async def run_interview_copilot(
     )
 
     byok_override = extract_user_byok_override(current_user)
+    if await consume_free_ai_call_quota(db, current_user, 1):
+        await db.commit()
     router_client = TieredModelRouter(byok_override=byok_override)
     try:
         res = await router_client.call_json(

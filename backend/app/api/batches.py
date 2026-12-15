@@ -28,6 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD
 from app.auth.deps import (
+    build_quota_exceeded_exception,
+    consume_free_ai_call_quota,
+    consume_free_resume_quota,
     extract_user_byok_override,
     get_current_user,
     get_user_from_header_or_resource_token,
@@ -380,11 +383,15 @@ async def _persist_and_enqueue_batch(
 ) -> BatchCreateResponse:
     quota = get_user_quota(owner)
     if len(staged_uploads) > quota["max_files_per_batch"]:
-        raise HTTPException(
+        raise build_quota_exceeded_exception(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
+            quota_type="max_files_per_batch",
+            used=len(staged_uploads),
+            limit=int(quota["max_files_per_batch"]),
+            requested=len(staged_uploads),
+            message=(
                 f"Your plan allows up to {quota['max_files_per_batch']} files per batch. "
-                "Upgrade your account for higher limits."
+                "Connect your own API key to unlock up to 50 files per batch."
             ),
         )
     existing_batches = int(
@@ -395,11 +402,15 @@ async def _persist_and_enqueue_batch(
         ).scalar_one()
     )
     if existing_batches >= quota["max_batches"]:
-        raise HTTPException(
+        raise build_quota_exceeded_exception(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                f"Batch limit ({quota['max_batches']}) reached for {owner.role} account. "
-                "Delete an old batch or upgrade your account."
+            quota_type="max_batches",
+            used=existing_batches,
+            limit=int(quota["max_batches"]),
+            requested=1,
+            message=(
+                f"Batch limit ({quota['max_batches']}) reached for your plan. "
+                "Delete an old batch or connect your own API key to expand limits."
             ),
         )
 
@@ -467,6 +478,7 @@ async def _persist_and_enqueue_batch(
             db.add(task)
             enqueued_payloads.append((task_id, str(saved_path)))
 
+        await consume_free_resume_quota(db, owner, len(staged_uploads))
         await db.commit()
     except Exception:
         await db.rollback()
@@ -787,6 +799,8 @@ async def compare_batch_candidates(
     )
 
     byok_override = extract_user_byok_override(current_user)
+    if await consume_free_ai_call_quota(db, current_user, 1):
+        await db.commit()
     router_client = TieredModelRouter(byok_override=byok_override)
     try:
         res = await router_client.call_json(

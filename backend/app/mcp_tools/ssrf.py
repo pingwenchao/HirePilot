@@ -84,11 +84,14 @@ def _validate_url_syntax_and_host(
         raise SSRFBlockedError("Missing hostname in URL.")
 
     # Reject raw IP literals immediately (e.g. 127.0.0.1, 169.254.169.254, ::1)
+    is_ip_literal = False
     try:
         ipaddress.ip_address(host)
-        raise SSRFBlockedError(f"Blocked direct IP literal host: '{host}'.")
+        is_ip_literal = True
     except ValueError:
         pass
+    if is_ip_literal:
+        raise SSRFBlockedError(f"Blocked direct IP literal host: '{host}'.")
 
     if host not in allowed_hosts:
         raise SSRFBlockedError(f"Blocked host outside GitHub allowlist: '{host}'.")
@@ -105,6 +108,63 @@ def _verify_resolved_ips(host: str, resolved_ips: list[str]) -> None:
             raise SSRFBlockedError(
                 f"Blocked DNS resolution to private/reserved IP '{ip_str}' for '{host}'."
             )
+
+
+def validate_public_api_base_url_syntax(url: str) -> str:
+    """Ensure a user-supplied BYOK OpenAI-compatible base URL is HTTPS and non-internal."""
+    if not url or not isinstance(url, str):
+        raise SSRFBlockedError("API Base URL cannot be empty.")
+
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() != "https":
+        raise SSRFBlockedError("API Base URL must use https://.")
+
+    if parsed.username or parsed.password:
+        raise SSRFBlockedError("Blocked API Base URL containing embedded credentials.")
+
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise SSRFBlockedError("Missing hostname in API Base URL.")
+
+    is_ip_literal = False
+    try:
+        ipaddress.ip_address(host)
+        is_ip_literal = True
+    except ValueError:
+        pass
+    if is_ip_literal:
+        raise SSRFBlockedError(f"Direct IP literal hosts are not allowed: '{host}'.")
+
+    if host in {"localhost", "metadata.google.internal"} or host.endswith(
+        (".local", ".internal", ".localhost")
+    ):
+        raise SSRFBlockedError(f"Internal or reserved hostname is not allowed: '{host}'.")
+
+    return cleaned
+
+
+async def validate_public_api_base_url_async(
+    url: str,
+    *,
+    resolver: ResolverFn | None = None,
+) -> str:
+    """Validate BYOK API Base URL syntax and verify DNS resolves exclusively to public IPs."""
+    cleaned = validate_public_api_base_url_syntax(url)
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = parsed.port or 443
+
+    try:
+        if resolver is None or resolver is _default_dns_resolve:
+            resolved_ips = await _async_dns_resolve(host, port)
+        else:
+            resolved_ips = resolver(host, port)
+    except OSError as exc:
+        raise SSRFBlockedError(f"DNS resolution failed for '{host}': {exc}") from exc
+
+    _verify_resolved_ips(host, resolved_ips)
+    return cleaned
 
 
 def validate_github_url(

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   ChevronDown,
+  KeyRound,
   Languages,
   LogOut,
   Moon,
@@ -58,8 +59,18 @@ export function AppHeader() {
         setMenuOpen(false);
       }
     };
+    const onOpenSettings = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: "profile" | "byok" | "quota" }>).detail;
+      setSettingsTab(detail?.tab || "byok");
+      setSettingsOpen(true);
+      setMenuOpen(false);
+    };
     window.addEventListener("mousedown", onClickOutside);
-    return () => window.removeEventListener("mousedown", onClickOutside);
+    window.addEventListener("hirepilot:open-settings", onOpenSettings);
+    return () => {
+      window.removeEventListener("mousedown", onClickOutside);
+      window.removeEventListener("hirepilot:open-settings", onOpenSettings);
+    };
   }, []);
 
   const navItems = [
@@ -174,7 +185,38 @@ export function AppHeader() {
             </a>
 
             {isAuthenticated && user && (
-              <div ref={menuRef} className="relative">
+              <>
+                {(() => {
+                  const q = user.quota;
+                  const byokUnlocked = Boolean(q?.byok_unlocked);
+                  const limit = q?.free_resumes_limit ?? 20;
+                  const used = q?.free_resumes_used ?? 0;
+                  const left = Math.max(0, limit - used);
+                  const low = !byokUnlocked && left <= 2;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsTab("byok");
+                        setSettingsOpen(true);
+                      }}
+                      className={`hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] leading-[1.4] font-medium transition sm:inline-flex ${
+                        byokUnlocked
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/50 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : low
+                            ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-300"
+                            : "border-black/[0.08] bg-[#F5F5F7] text-[#1D1D1F] hover:bg-black/[0.06] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                      }`}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>
+                        {byokUnlocked ? t.headerQuotaByok : t.headerQuotaFree(left, limit)}
+                      </span>
+                    </button>
+                  );
+                })()}
+
+                <div ref={menuRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
@@ -234,7 +276,8 @@ export function AppHeader() {
                     </button>
                   </div>
                 )}
-              </div>
+                </div>
+              </>
             )}
           </div>
         </div>
