@@ -136,7 +136,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (111 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (112 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -181,7 +181,7 @@ HirePilot/
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router (+ BYOK override) & sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 122 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
+│   └── tests/                    # 123 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token], /join/[code])
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

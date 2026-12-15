@@ -15,8 +15,9 @@ from app.agent.graph import (
     build_screening_graph,
 )
 from app.agent.memory import retrieve_calibration_hints
+from app.auth.security import create_access_token
 from app.config import Settings, get_settings
-from app.db.models import CalibrationMemory
+from app.db.models import CalibrationMemory, User
 from app.db.redis_client import close_redis, get_redis
 from app.db.session import close_engine, get_session_factory
 from app.main import create_app
@@ -263,8 +264,26 @@ async def test_full_langgraph_pipeline_and_calibration_memory_loop(
         "Revolutionary 100x world-class Todo App and Library CRUD management system built from tutorial.\n"
     )
 
+    user_id = None
     try:
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
+        async with session_factory() as session:
+            user = User(
+                email=f"p4-{suffix}@example.com",
+                name="Phase4 Tester",
+                role="user",
+                token_version=1,
+            )
+            session.add(user)
+            await session.commit()
+            await session.refresh(user)
+            user_id = user.id
+
+        token = create_access_token(user_id, role="user", token_version=1)
+        async with AsyncClient(
+            transport=transport,
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             create_resp = await client.post(
                 "/api/v1/batches",
                 data={
@@ -276,7 +295,7 @@ async def test_full_langgraph_pipeline_and_calibration_memory_loop(
                     ("files", ("inflated_crud.pdf", inflated_crud, "application/pdf")),
                 ],
             )
-            assert create_resp.status_code == 202
+            assert create_resp.status_code == 202, create_resp.text
             batch_id = create_resp.json()["batch_id"]
 
             processor = LangGraphResumeProcessor(
@@ -319,17 +338,20 @@ async def test_full_langgraph_pipeline_and_calibration_memory_loop(
                     session,
                     query_text="Todo App Library CRUD tutorial buzzwords",
                     role_category=role_cat,
+                    owner_id=user_id,
                     top_k=2,
                 )
                 assert len(hints) == 1
                 assert "Pure CRUD tutorial clone" in hints[0]["reason"]
                 assert Decimal(str(hints[0]["adjusted_score"])) == Decimal("28.5")
-
-                await session.execute(
-                    delete(CalibrationMemory).where(CalibrationMemory.role_category == role_cat)
-                )
-                await session.commit()
     finally:
+        async with session_factory() as session:
+            await session.execute(
+                delete(CalibrationMemory).where(CalibrationMemory.role_category == role_cat)
+            )
+            if user_id is not None:
+                await session.execute(delete(User).where(User.id == user_id))
+            await session.commit()
         await redis.delete(stream_key, dlq_key)
         await close_redis()
         await close_engine()

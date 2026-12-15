@@ -1,7 +1,7 @@
 """Production hardening: token_version, batch billing_mode, workspace creator SET NULL, composite & trigram indexes.
 
 Revision ID: 0007_production_hardening
-Revises: 0006_team_workspaces_and_comments
+Revises: 0006_team_workspaces
 Create Date: 2026-12-15
 """
 
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0007_production_hardening"
-down_revision: str | Sequence[str] | None = "0006_team_workspaces_and_comments"
+down_revision: str | Sequence[str] | None = "0006_team_workspaces"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

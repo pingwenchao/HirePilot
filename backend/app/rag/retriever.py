@@ -147,8 +147,8 @@ HYBRID_RRF_SQL = text(
         SELECT id, content, tier_label, section_type,
                ROW_NUMBER() OVER (
                    ORDER BY GREATEST(
-                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))), 0.0),
-                       CASE WHEN :trgm_query <> '' THEN word_similarity(:trgm_query, content) ELSE 0.0 END
+                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), ''))), 0.0::real),
+                       CASE WHEN CAST(:trgm_query AS text) <> '' THEN word_similarity(CAST(:trgm_query AS text), content) ELSE 0.0::real END
                    ) DESC
                ) AS r_bm25
         FROM benchmark_chunks
@@ -159,8 +159,8 @@ HYBRID_RRF_SQL = text(
               OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
           )
           AND (
-              (:bm25_query <> '' AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, '')))
-              OR (:trgm_query <> '' AND word_similarity(:trgm_query, content) >= 0.18)
+              (CAST(:bm25_query AS text) <> '' AND tsv @@ to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), '')))
+              OR (CAST(:trgm_query AS text) <> '' AND word_similarity(CAST(:trgm_query AS text), content) >= 0.18)
           )
         ORDER BY r_bm25 ASC
         LIMIT 20
@@ -205,8 +205,8 @@ BM25_ONLY_SQL = text(
         SELECT id, content, tier_label, section_type,
                ROW_NUMBER() OVER (
                    ORDER BY GREATEST(
-                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))), 0.0),
-                       CASE WHEN :trgm_query <> '' THEN word_similarity(:trgm_query, content) ELSE 0.0 END
+                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), ''))), 0.0::real),
+                       CASE WHEN CAST(:trgm_query AS text) <> '' THEN word_similarity(CAST(:trgm_query AS text), content) ELSE 0.0::real END
                    ) DESC
                ) AS r_bm25
         FROM benchmark_chunks
@@ -217,8 +217,8 @@ BM25_ONLY_SQL = text(
               OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
           )
           AND (
-              (:bm25_query <> '' AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, '')))
-              OR (:trgm_query <> '' AND word_similarity(:trgm_query, content) >= 0.18)
+              (CAST(:bm25_query AS text) <> '' AND tsv @@ to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), '')))
+              OR (CAST(:trgm_query AS text) <> '' AND word_similarity(CAST(:trgm_query AS text), content) >= 0.18)
           )
         ORDER BY r_bm25 ASC
         LIMIT :rrf_limit

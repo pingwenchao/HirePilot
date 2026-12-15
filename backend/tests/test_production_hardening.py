@@ -437,3 +437,42 @@ def test_parser_role_language_and_filename_hardening(tmp_path) -> None:
             extract_text_from_docx_bytes(buf.getvalue())
     finally:
         parser_mod.DOCX_MAX_UNCOMPRESSED_BYTES = orig_limit
+
+
+def test_alembic_revisions_fit_varchar32_and_form_single_linear_chain() -> None:
+    import ast
+    from pathlib import Path
+
+    versions_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    revisions: dict[str, str | None] = {}
+    for path in sorted(versions_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rev: str | None = None
+        down: str | None = None
+        for node in tree.body:
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+                name = node.target.id
+                val = ast.literal_eval(node.value)
+            elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                val = ast.literal_eval(node.value)
+            else:
+                continue
+            if name == "revision":
+                rev = val
+            elif name == "down_revision":
+                down = val
+        assert rev is not None and len(rev) <= 32, f"{path.name} revision {rev!r} exceeds 32 chars"
+        assert rev not in revisions, f"Duplicate revision {rev!r}"
+        revisions[rev] = down
+
+    roots = [r for r, d in revisions.items() if d is None]
+    assert len(roots) == 1
+    children: dict[str, list[str]] = {r: [] for r in revisions}
+    for r, d in revisions.items():
+        if d is not None:
+            assert d in revisions, f"Missing down_revision {d!r} for {r!r}"
+            children[d].append(r)
+    heads = [r for r, ch in children.items() if not ch]
+    assert len(heads) == 1
+    assert all(len(ch) <= 1 for ch in children.values())

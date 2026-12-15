@@ -6,9 +6,11 @@ from uuid import UUID, uuid4
 import pytest
 import redis.asyncio as aioredis
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete
 
+from app.auth.security import create_access_token
 from app.config import Settings, get_settings
-from app.db.models import ResumeTask, ScreeningBatch
+from app.db.models import ResumeTask, ScreeningBatch, User
 from app.db.redis_client import close_redis, get_redis
 from app.db.session import close_engine, get_session_factory
 from app.main import create_app
@@ -84,7 +86,25 @@ async def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     redis = get_redis()
     session_factory = get_session_factory()
 
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with session_factory() as s:
+        user = User(
+            email=f"p2-{suffix}@example.com",
+            name="Phase2 Tester",
+            role="user",
+            token_version=1,
+        )
+        s.add(user)
+        await s.commit()
+        await s.refresh(user)
+        user_id = user.id
+
+    token = create_access_token(user_id, role="user", token_version=1)
+
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as ac:
         yield {
             "client": ac,
             "redis": redis,
@@ -93,9 +113,13 @@ async def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "stream_key": stream_key,
             "dlq_key": dlq_key,
             "group_name": group_name,
+            "user_id": str(user_id),
         }
 
-    # Cleanup test Redis keys
+    # Cleanup test Redis keys & ephemeral user
+    async with session_factory() as s:
+        await s.execute(delete(User).where(User.id == user_id))
+        await s.commit()
     await redis.delete(stream_key, dlq_key)
     await close_redis()
     await close_engine()
@@ -223,7 +247,7 @@ async def test_3_sha256_l1_parse_cache_reuses_parsed_resume_and_skips_parsing(is
 
     # Cleanup cached key
     sha = b2["tasks"][0]["file_sha256"]
-    await redis.delete(parse_cache_key(sha))
+    await redis.delete(parse_cache_key(sha, owner_id=isolated_env["user_id"]))
 
 
 @pytest.mark.integration

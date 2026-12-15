@@ -1,6 +1,6 @@
 """Add team workspaces, RBAC members, invite links, team BYOK, and collaborative comments.
 
-Revision ID: 0006_team_workspaces_and_comments
+Revision ID: 0006_team_workspaces
 Revises: 0005_user_free_quota_tracking
 Create Date: 2026-12-15
 """
@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0006_team_workspaces_and_comments"
+revision: str = "0006_team_workspaces"
 down_revision: str | Sequence[str] | None = "0005_user_free_quota_tracking"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

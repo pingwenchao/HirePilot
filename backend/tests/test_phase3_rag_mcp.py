@@ -6,7 +6,8 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 
-from app.db.models import BenchmarkChunk
+from app.auth.security import create_access_token
+from app.db.models import BenchmarkChunk, User
 from app.db.redis_client import close_redis
 from app.db.session import close_engine, get_session_factory
 from app.main import create_app
@@ -205,8 +206,27 @@ async def test_hybrid_rag_bm25_plus_pgvector_rrf_and_rerank_live() -> None:
 
     app = create_app()
     transport = ASGITransport(app=app)
+    session_factory = get_session_factory()
+    user_id = None
     try:
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
+        async with session_factory() as session:
+            user = User(
+                email=f"p3-{uuid4().hex[:8]}@example.com",
+                name="Phase3 RAG Tester",
+                role="user",
+                token_version=1,
+            )
+            session.add(user)
+            await session.commit()
+            await session.refresh(user)
+            user_id = user.id
+
+        token = create_access_token(user_id, role="user", token_version=1)
+        async with AsyncClient(
+            transport=transport,
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {token}"},
+        ) as client:
             import_resp = await client.post(
                 "/api/v1/benchmarks/import",
                 json={
@@ -248,12 +268,12 @@ async def test_hybrid_rag_bm25_plus_pgvector_rrf_and_rerank_live() -> None:
             assert import_resp.status_code == 201, import_resp.text
             assert import_resp.json()["imported_count"] == 3
 
-        session_factory = get_session_factory()
         async with session_factory() as session:
             results = await hybrid_search_benchmarks(
                 session,
                 query_text="LangGraph pgvector BM25 RRF Redis Streams MCP",
                 role_category=role_cat,
+                owner_id=user_id,
                 rrf_limit=10,
                 top_k=2,
             )
@@ -263,12 +283,13 @@ async def test_hybrid_rag_bm25_plus_pgvector_rrf_and_rerank_live() -> None:
             assert results[0]["rrf_score"] > 0
             assert "rerank_score" in results[0]
             assert json.dumps(results)  # JSON-serializable for LangGraph state
-
-            # Clean up test rows
+    finally:
+        async with session_factory() as session:
             await session.execute(
                 delete(BenchmarkChunk).where(BenchmarkChunk.role_category == role_cat)
             )
+            if user_id is not None:
+                await session.execute(delete(User).where(User.id == user_id))
             await session.commit()
-    finally:
         await close_redis()
         await close_engine()

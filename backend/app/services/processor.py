@@ -64,10 +64,14 @@ class MockResumeProcessor:
 
         raw_text = task.raw_text or ""
         parsed_sections = dict(task.parsed_sections or {})
+        owner_key = str(batch.owner_id) if batch.owner_id else None
+        ws_key = str(batch.workspace_id) if batch.workspace_id else None
 
         # Stage 1: PARSING (skipped if L1 cache hit or already checkpointed)
         if "PARSING" not in completed_stages:
-            cached = await get_parse_cache(redis, task.file_sha256)
+            cached = await get_parse_cache(
+                redis, task.file_sha256, owner_id=owner_key, workspace_id=ws_key
+            )
             if cached:
                 raw_text = cached["raw_text"]
                 parsed_sections = cached["parsed_sections"]
@@ -88,6 +92,8 @@ class MockResumeProcessor:
                     redis,
                     task.file_sha256,
                     {"raw_text": raw_text, "parsed_sections": parsed_sections},
+                    owner_id=owner_key,
+                    workspace_id=ws_key,
                 )
             completed_stages.append("PARSING")
             checkpoint.update(
