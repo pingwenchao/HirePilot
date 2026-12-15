@@ -915,7 +915,7 @@ export const MESSAGES = {
     authEmailLabel: "邮箱地址",
     authPasswordLabel: "密码",
     authNameLabel: "昵称 / 团队称呼",
-    authNamePlaceholder: "例如：平文超",
+    authNamePlaceholder: "例如：林明",
     authSignInBtn: "登录工作台",
     authRegisterBtn: "注册并进入",
     authSubmittingBtn: "正在验证...",
