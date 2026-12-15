@@ -71,17 +71,25 @@ interface Props {
 function buildMarkdownBrief(
   task: TaskDetail,
   copilotQuestions: CopilotQuestion[],
-  locale: Locale
+  locale: Locale,
+  formatDimension: (dim: string) => string,
+  severityLabels: { high: string; medium: string }
 ): string {
   const isZh = locale === "zh";
   const lines: string[] = [];
-  lines.push(`# ${task.filename} — HirePilot Evaluation Brief`);
+  lines.push(
+    isZh
+      ? `# ${task.filename} — HirePilot 评估简报`
+      : `# ${task.filename} — HirePilot Evaluation Brief`
+  );
   lines.push(
     `- **${isZh ? "综合评分" : "Score"}**: ${task.final_score !== null ? task.final_score.toFixed(1) : "-"}/100`
   );
   lines.push(`- **${isZh ? "ATS 阶段" : "Pipeline Stage"}**: ${task.pipeline_stage || "NEW"}`);
   lines.push(`- **${isZh ? "模型路由" : "Model Route"}**: ${task.model_tier_used || "-"}`);
-  lines.push(`- **Latency / Tokens**: ${task.latency_ms}ms / ${task.token_usage} tokens`);
+  lines.push(
+    `- **${isZh ? "耗时 / Token" : "Latency / Tokens"}**: ${task.latency_ms}ms / ${task.token_usage} tokens`
+  );
   if (task.reviewer_notes) {
     lines.push(`- **${isZh ? "面试官备注" : "Reviewer Notes"}**: ${task.reviewer_notes}`);
   }
@@ -90,7 +98,7 @@ function buildMarkdownBrief(
   if (task.sub_scores && typeof task.sub_scores === "object") {
     lines.push(`## ${isZh ? "维度得分" : "Dimension Sub-Scores"}`);
     for (const [k, v] of Object.entries(task.sub_scores)) {
-      lines.push(`- ${k}: ${v}`);
+      lines.push(`- ${formatDimension(k)}: ${v}`);
     }
     lines.push("");
   }
@@ -99,7 +107,9 @@ function buildMarkdownBrief(
   if (flags.length > 0) {
     lines.push(`## ${isZh ? "反灌水与深度警告" : "Anti-Inflation Warnings"}`);
     for (const f of flags) {
-      lines.push(`- **[${(f?.severity ?? "medium").toUpperCase()}]** ${f?.reason || f?.matched}`);
+      const sev = (f?.severity ?? "medium").toLowerCase();
+      const sevLabel = sev === "high" ? severityLabels.high : severityLabels.medium;
+      lines.push(`- **[${sevLabel}]** ${f?.reason || f?.matched}`);
     }
     lines.push("");
   }
@@ -108,8 +118,14 @@ function buildMarkdownBrief(
   if (quotes.length > 0) {
     lines.push(`## ${isZh ? "原文证据链" : "Grounded Evidence Chain"}`);
     for (const q of quotes) {
-      const badge = q.verified_in_resume ? "Verified" : "Unverified";
-      lines.push(`- (${q.dimension || "general"}, ${badge}): "${q.quote}"`);
+      const badge = q.verified_in_resume
+        ? isZh
+          ? "已原文核验"
+          : "Verified"
+        : isZh
+          ? "未核验"
+          : "Unverified";
+      lines.push(`- (${formatDimension(q.dimension || "general")}, ${badge}): "${q.quote}"`);
     }
     lines.push("");
   }
@@ -125,9 +141,9 @@ function buildMarkdownBrief(
     lines.push(`## ${isZh ? "Copilot 专项追问" : "Copilot Follow-Up Questions"}`);
     copilotQuestions.forEach((cq, idx) => {
       lines.push(`${idx + 1}. **${cq.question}**`);
-      lines.push(`   - Rationale: ${cq.rationale}`);
-      lines.push(`   - Strong Signal: ${cq.strong_signal}`);
-      lines.push(`   - Red Flag: ${cq.red_flag}`);
+      lines.push(`   - ${isZh ? "追问依据" : "Rationale"}: ${cq.rationale}`);
+      lines.push(`   - ${isZh ? "高分信号" : "Strong Signal"}: ${cq.strong_signal}`);
+      lines.push(`   - ${isZh ? "风险红旗" : "Red Flag"}: ${cq.red_flag}`);
     });
     lines.push("");
   }
@@ -256,6 +272,9 @@ export function CandidateDrawer({
 
   const [resumeTab, setResumeTab] = useState<"pdf" | "full" | "sections">("full");
   const [rightTab, setRightTab] = useState<"assessment" | "trace" | "copilot">("assessment");
+  const [mobilePane, setMobilePane] = useState<"assessment" | "resume" | "trace" | "copilot">(
+    "assessment"
+  );
   const [activeQuote, setActiveQuote] = useState<string | null>(null);
   const [showRawGithub, setShowRawGithub] = useState(false);
 
@@ -278,23 +297,41 @@ export function CandidateDrawer({
 
   const highlightRef = useRef<HTMLElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loadSeqRef = useRef(0);
+  const activeTaskIdRef = useRef(taskId);
+  activeTaskIdRef.current = taskId;
   const localeRef = useRef(locale);
   const defaultLoadErrRef = useRef(t.loadBatchDefaultError);
   localeRef.current = locale;
   defaultLoadErrRef.current = t.loadBatchDefaultError;
 
   const loadTaskAndFeedback = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
     setLoading(true);
     setError(null);
     setPdfTokenError(false);
+    setPdfResourceToken(null);
+    setRerunning(false);
     setActiveQuote(null);
+    setShowRawGithub(false);
+    setCopilotFocus("");
     setCopilotQuestions([]);
+    setCopilotQuotaError(null);
+    setReason("");
+    setCommentInput("");
+    setRightTab("assessment");
+    setMobilePane("assessment");
     try {
       const [detail, history, commentList] = await Promise.all([
         getTaskDetail(taskId),
         getTaskFeedback(taskId).catch(() => [] as TaskFeedbackItem[]),
         listTaskComments(taskId).catch(() => [] as TaskCommentItem[]),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setTask(detail);
       setFeedbackHistory(history);
       setComments(commentList);
@@ -310,10 +347,12 @@ export function CandidateDrawer({
       if (isPdf) {
         getResourceToken("task", detail.id)
           .then((tok) => {
+            if (seq !== loadSeqRef.current) return;
             setPdfResourceToken(tok);
             setPdfTokenError(false);
           })
           .catch(() => {
+            if (seq !== loadSeqRef.current) return;
             setPdfResourceToken(null);
             setPdfTokenError(true);
           });
@@ -321,15 +360,19 @@ export function CandidateDrawer({
         setPdfResourceToken(null);
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : defaultLoadErrRef.current);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [taskId]);
 
   useEffect(() => {
     loadTaskAndFeedback();
     return () => {
+      loadSeqRef.current += 1;
       if (pollRef.current) {
         clearInterval(pollRef.current);
         pollRef.current = null;
@@ -369,21 +412,31 @@ export function CandidateDrawer({
     if (activeQuote && resumeTab === "full") {
       highlightRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-  }, [activeQuote, resumeTab]);
+  }, [activeQuote, resumeTab, mobilePane]);
 
   const handleRerun = async () => {
     if (!task || rerunning) return;
+    const targetId = task.id;
     setRerunning(true);
     try {
-      await rerunTask(task.id);
+      await rerunTask(targetId);
       refreshUser().catch(() => {});
+      onFeedbackSaved();
       toast.success(t.rerunQueuedMsg);
       if (pollRef.current) clearInterval(pollRef.current);
       let attempts = 0;
       pollRef.current = setInterval(async () => {
+        if (activeTaskIdRef.current !== targetId) {
+          if (pollRef.current) {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+          }
+          return;
+        }
         attempts += 1;
         try {
-          const latest = await getTaskDetail(task.id);
+          const latest = await getTaskDetail(targetId);
+          if (activeTaskIdRef.current !== targetId) return;
           setTask(latest);
           if (latest.status === "SUCCEEDED" || latest.status === "FAILED" || attempts >= 40) {
             if (pollRef.current) {
@@ -412,7 +465,7 @@ export function CandidateDrawer({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to re-evaluate candidate.");
       if (isQuotaExceededError(err)) {
-        openAccountSettingsModal("byok");
+        openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok");
       }
       setRerunning(false);
     }
@@ -420,6 +473,7 @@ export function CandidateDrawer({
 
   const handleStageSelect = async (nextStage: PipelineStage) => {
     if (!task) return;
+    const prevStage = pipelineStage;
     setPipelineStage(nextStage);
     setSavingStage(true);
     try {
@@ -428,6 +482,7 @@ export function CandidateDrawer({
       toast.success(t.stageUpdatedMsg);
       onFeedbackSaved();
     } catch (err) {
+      setPipelineStage(prevStage);
       toast.error(err instanceof Error ? err.message : "Failed to update stage.");
     } finally {
       setSavingStage(false);
@@ -478,12 +533,16 @@ export function CandidateDrawer({
 
   const handleLocateQuote = (quote: string) => {
     setResumeTab("full");
+    setMobilePane("resume");
     setActiveQuote(quote);
   };
 
   const handleCopyBrief = async () => {
     if (!task) return;
-    const md = buildMarkdownBrief(task, copilotQuestions, locale);
+    const md = buildMarkdownBrief(task, copilotQuestions, locale, formatDimension, {
+      high: t.severityHigh,
+      medium: t.severityMedium,
+    });
     try {
       await navigator.clipboard.writeText(md);
       toast.success(t.briefCopiedMsg);
@@ -494,14 +553,17 @@ export function CandidateDrawer({
 
   const handleDownloadBrief = () => {
     if (!task) return;
-    const md = buildMarkdownBrief(task, copilotQuestions, locale);
+    const md = buildMarkdownBrief(task, copilotQuestions, locale, formatDimension, {
+      high: t.severityHigh,
+      medium: t.severityMedium,
+    });
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `${task.filename.replace(/\.[^.]+$/, "")}-brief.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleCopyOutreach = async () => {
@@ -538,8 +600,15 @@ export function CandidateDrawer({
   const handleSaveFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!task) return;
-    const scoreNum = Number(adjustedScore);
-    if (Number.isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100 || reason.trim().length < 3) {
+    const trimmedScore = adjustedScore.trim();
+    const scoreNum = Number(trimmedScore);
+    if (
+      trimmedScore === "" ||
+      Number.isNaN(scoreNum) ||
+      scoreNum < 0 ||
+      scoreNum > 100 ||
+      reason.trim().length < 3
+    ) {
       toast.error(t.validationFeedbackError);
       return;
     }
@@ -575,6 +644,21 @@ export function CandidateDrawer({
     Boolean(finalReport?.degraded === true);
 
   const trace = (task?.checkpoint_state?.trace as AgentTrace | undefined) || null;
+  const executionMode =
+    trace?.execution_mode ||
+    (typeof task?.checkpoint_state?.execution_mode === "string"
+      ? task.checkpoint_state.execution_mode
+      : undefined);
+  const executionModeLabel =
+    executionMode === "mock"
+      ? t.modeMock
+      : executionMode === "personal_byok"
+        ? t.modePersonalByok
+        : executionMode === "workspace_byok"
+          ? t.modeWorkspaceByok
+          : executionMode === "free"
+            ? t.modeCloud
+            : null;
   const isPdfFile = Boolean(task?.filename.toLowerCase().endsWith(".pdf"));
 
   const rawText = task?.raw_text || "";
@@ -590,7 +674,9 @@ export function CandidateDrawer({
       original_repos?: number;
       total_original_stars?: number;
       primary_languages?: string[];
+      repos?: Array<{ name?: string; stars?: number; language?: string; url?: string }>;
     }>;
+    repos?: Array<{ name?: string; full_name?: string; stars?: number; stargazers_count?: number; language?: string; html_url?: string }>;
   };
 
   const parsedSections = (task?.parsed_sections || {}) as Record<string, unknown>;
@@ -611,25 +697,25 @@ export function CandidateDrawer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-6xl flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#000000]"
+        className="flex h-full w-full max-w-6xl flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#09090B]"
       >
         {/* Header with Prev/Next + Re-evaluate + Export */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.07] px-6 py-4 dark:border-white/[0.1]">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-black/[0.08] px-4 py-3 sm:px-6 sm:py-4 dark:border-white/[0.1]">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             {(onPrev || onNext) && (
-              <div className="inline-flex items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] p-0.5 dark:border-white/[0.12] dark:bg-[#161617]">
+              <div className="inline-flex shrink-0 items-center rounded-lg border border-black/[0.08] bg-[#F4F4F5] p-0.5 dark:border-white/[0.12] dark:bg-[#18181B]">
                 <button
                   type="button"
                   disabled={!onPrev}
                   onClick={onPrev}
                   title={`${t.prevCandidateBtn} (←)`}
                   aria-label={t.prevCandidateBtn}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#1D1D1F] transition hover:bg-white disabled:opacity-35 dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#09090B] transition hover:bg-white disabled:opacity-35 dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 {currentIndex !== undefined && totalCount !== undefined && (
-                  <span className="tabular-nums px-1.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <span className="tabular-nums px-1.5 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                     {currentIndex + 1}/{totalCount}
                   </span>
                 )}
@@ -639,7 +725,7 @@ export function CandidateDrawer({
                   onClick={onNext}
                   title={`${t.nextCandidateBtn} (→)`}
                   aria-label={t.nextCandidateBtn}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#1D1D1F] transition hover:bg-white disabled:opacity-35 dark:text-[#F5F5F7] dark:hover:bg-white/[0.1]"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#09090B] transition hover:bg-white disabled:opacity-35 dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -647,11 +733,11 @@ export function CandidateDrawer({
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
                 {task ? task.filename : error ? t.drawerLoadFailed : t.drawerLoading}
               </h2>
               {task && (
-                <p className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                <p className="truncate tabular-nums text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                   {t.drawerSummary(
                     task.final_score !== null ? task.final_score.toFixed(1) : "-",
                     formatTier(task.model_tier_used),
@@ -663,7 +749,7 @@ export function CandidateDrawer({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {task && (
               <>
                 {canWrite && (
@@ -671,7 +757,8 @@ export function CandidateDrawer({
                     <button
                       type="button"
                       onClick={() => setShowShareModal(true)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                      aria-label={t.shareBtn}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                     >
                       <Share2 className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">{t.shareBtn}</span>
@@ -680,7 +767,7 @@ export function CandidateDrawer({
                       type="button"
                       disabled={rerunning}
                       onClick={handleRerun}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#0071E3]/30 bg-[#0071E3]/10 px-3 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/15 disabled:opacity-50 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                     >
                       <RotateCcw className={`h-3.5 w-3.5 ${rerunning ? "animate-spin" : ""}`} />
                       <span>{rerunning ? t.rerunningBtn : t.rerunBtn}</span>
@@ -690,7 +777,8 @@ export function CandidateDrawer({
                 <button
                   type="button"
                   onClick={handleCopyBrief}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                  aria-label={t.copyBriefBtn}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t.copyBriefBtn}</span>
@@ -698,7 +786,8 @@ export function CandidateDrawer({
                 <button
                   type="button"
                   onClick={handleDownloadBrief}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                  aria-label={t.downloadBriefBtn}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t.downloadBriefBtn}</span>
@@ -709,7 +798,7 @@ export function CandidateDrawer({
               type="button"
               onClick={onClose}
               aria-label={t.closeBtn}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#A1A1A6] dark:hover:text-white"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/[0.08] text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#09090B] dark:border-white/[0.12] dark:text-[#A1A1AA] dark:hover:bg-white/[0.06] dark:hover:text-[#FAFAFA]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -718,12 +807,12 @@ export function CandidateDrawer({
 
         {loading ? (
           <div className="flex flex-1 items-center justify-center">
-            <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
+            <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
           </div>
         ) : error || !task ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 sm:p-8 text-center">
             <AlertTriangle className="h-8 w-8 text-rose-500" />
-            <p className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <p className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.drawerLoadFailed}
             </p>
             <p className="max-w-md text-[14px] leading-[1.5] text-rose-600 dark:text-rose-400">
@@ -732,26 +821,66 @@ export function CandidateDrawer({
             <button
               type="button"
               onClick={loadTaskAndFeedback}
-              className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>{t.retryBtn}</span>
             </button>
           </div>
         ) : (
-          <div className="grid flex-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+          <div className="flex flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
+            {/* Mobile (< lg) Single-Pane 4-Tab Switcher */}
+            <div className="flex items-center justify-between gap-2 border-b border-black/[0.08] px-4 py-2 lg:hidden dark:border-white/[0.1]">
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg bg-[#F4F4F5] p-1 dark:bg-[#18181B]">
+                {(
+                  [
+                    { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
+                    { key: "resume", label: t.drawerTabResume, icon: Search },
+                    { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
+                    { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                  ] as const
+                ).map(({ key, label, icon: Icon }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setMobilePane(key);
+                      if (key !== "resume") setRightTab(key);
+                    }}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      mobilePane === key
+                        ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        : "text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+              <span className="shrink-0 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                {formatStage(task.status)}
+              </span>
+            </div>
+
             {/* Left Pane: PDF / Full Resume / Parsed Sections */}
-            <div className="flex max-h-[55vh] flex-col overflow-hidden border-b border-black/[0.07] bg-[#F5F5F7]/70 dark:border-white/[0.1] dark:bg-[#0B0B0C] lg:col-span-5 lg:max-h-none lg:border-b-0 lg:border-r">
+            <div
+              className={
+                mobilePane === "resume"
+                  ? "flex flex-1 flex-col overflow-hidden bg-[#F4F4F5]/70 dark:bg-[#111113] lg:col-span-5 lg:border-r lg:border-black/[0.08] dark:lg:border-white/[0.1]"
+                  : "hidden lg:col-span-5 lg:flex lg:flex-col lg:overflow-hidden lg:border-r lg:border-black/[0.08] lg:bg-[#F4F4F5]/70 dark:lg:border-white/[0.1] dark:lg:bg-[#111113]"
+              }
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
-                <div className="inline-flex rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
+                <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
                   {isPdfFile && (
                     <button
                       type="button"
                       onClick={() => setResumeTab("pdf")}
-                      className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                         resumeTab === "pdf"
-                          ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#161617] dark:text-white"
-                          : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                          ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                          : "text-[#71717A] dark:text-[#A1A1AA]"
                       }`}
                     >
                       {t.tabPdfPreview}
@@ -760,10 +889,10 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setResumeTab("full")}
-                    className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                       resumeTab === "full"
-                        ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#161617] dark:text-white"
-                        : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                        ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                        : "text-[#71717A] dark:text-[#A1A1AA]"
                     }`}
                   >
                     {t.tabFullResume}
@@ -771,10 +900,10 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setResumeTab("sections")}
-                    className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                       resumeTab === "sections"
-                        ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#161617] dark:text-white"
-                        : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                        ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                        : "text-[#71717A] dark:text-[#A1A1AA]"
                     }`}
                   >
                     {t.tabParsedSections}
@@ -785,7 +914,7 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveQuote(null)}
-                    className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-300"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-300"
                   >
                     <span>{t.clearHighlightBtn}</span>
                     <X className="h-3 w-3" />
@@ -797,7 +926,7 @@ export function CandidateDrawer({
                     href={taskFileUrl(task.id, pdfResourceToken)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                   >
                     <span>{t.openPdfNewTab}</span>
                     <ExternalLink className="h-3 w-3" />
@@ -812,32 +941,32 @@ export function CandidateDrawer({
                       <iframe
                         title={task.filename}
                         src={taskFileUrl(task.id, pdfResourceToken)}
-                        className="h-[68vh] w-full rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
+                        className="h-[68vh] w-full rounded-xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
                       />
                     ) : pdfTokenError ? (
-                      <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-2xl border border-black/[0.08] bg-white px-4 text-center dark:border-white/[0.1] dark:bg-[#161617]">
-                        <p className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">
+                      <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-4 text-center dark:border-white/[0.1] dark:bg-[#18181B]">
+                        <p className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                           {t.pdfLoadErrorMsg}
                         </p>
                         <button
                           type="button"
                           onClick={() => setResumeTab("full")}
-                          className="rounded-full bg-[#1D1D1F] px-3 py-1 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          className="rounded-lg bg-[#09090B] px-3 py-1 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                         >
                           {t.tabFullResume}
                         </button>
                       </div>
                     ) : (
-                      <div className="flex h-40 items-center justify-center rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
-                        <Loader2 className="h-5 w-5 animate-spin text-[#6E6E73]" />
+                      <div className="flex h-40 items-center justify-center rounded-xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#18181B]">
+                        <Loader2 className="h-5 w-5 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
                       </div>
                     )}
-                    <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                    <p className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                       {t.pdfFallbackHint}
                     </p>
                   </div>
                 ) : resumeTab === "full" ? (
-                  <pre className="whitespace-pre-wrap rounded-2xl border border-black/[0.06] bg-white p-4 font-mono text-[12px] leading-[1.6] text-[#1D1D1F] dark:border-white/[0.08] dark:bg-[#161617] dark:text-[#F5F5F7]">
+                  <pre className="whitespace-pre-wrap rounded-xl border border-black/[0.06] bg-white p-4 font-mono text-[12px] leading-[1.6] text-[#09090B] dark:border-white/[0.08] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                     {!rawText ? (
                       t.noRawText
                     ) : matchRange ? (
@@ -853,7 +982,7 @@ export function CandidateDrawer({
                     )}
                   </pre>
                 ) : sectionEntries.length === 0 ? (
-                  <div className="rounded-2xl border border-black/[0.06] bg-white p-6 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.08] dark:bg-[#161617]">
+                  <div className="rounded-xl border border-black/[0.06] bg-white p-6 text-center text-[14px] leading-[1.5] text-[#71717A] dark:border-white/[0.08] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                     {t.noParsedSections}
                   </div>
                 ) : (
@@ -861,24 +990,24 @@ export function CandidateDrawer({
                     {sectionEntries.map(({ key, val }) => (
                       <div
                         key={key}
-                        className="rounded-2xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#161617]"
+                        className="rounded-xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#18181B]"
                       >
-                        <div className="mb-2 text-[12px] leading-[1.4] font-semibold uppercase tracking-wider text-[#6E6E73] dark:text-[#A1A1A6]">
-                          {key}
+                        <div className="mb-2 text-[12px] leading-[1.4] font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#A1A1AA]">
+                          {t.sectionLabels[key] || key}
                         </div>
                         {Array.isArray(val) ? (
                           <div className="flex flex-wrap gap-1.5">
                             {val.map((s, idx) => (
                               <span
                                 key={idx}
-                                className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                                className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
                               >
                                 {String(s)}
                               </span>
                             ))}
                           </div>
                         ) : (
-                          <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                             {String(val)}
                           </p>
                         )}
@@ -890,9 +1019,15 @@ export function CandidateDrawer({
             </div>
 
             {/* Right Pane: 3-Tab Scannable Report */}
-            <div className="flex flex-col overflow-hidden lg:col-span-7">
-              <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-6 py-2.5 dark:border-white/[0.08]">
-                <div className="inline-flex rounded-full bg-[#F5F5F7] p-1 dark:bg-[#161617]">
+            <div
+              className={
+                mobilePane === "resume"
+                  ? "hidden lg:col-span-7 lg:flex lg:flex-col lg:overflow-hidden"
+                  : "flex flex-1 flex-col overflow-hidden lg:col-span-7"
+              }
+            >
+              <div className="hidden items-center justify-between gap-2 border-b border-black/[0.08] px-6 py-2.5 lg:flex dark:border-white/[0.1]">
+                <div className="inline-flex rounded-lg bg-[#F4F4F5] p-1 dark:bg-[#18181B]">
                   {(
                     [
                       { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
@@ -903,11 +1038,14 @@ export function CandidateDrawer({
                     <button
                       key={key}
                       type="button"
-                      onClick={() => setRightTab(key)}
-                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      onClick={() => {
+                        setRightTab(key);
+                        setMobilePane(key);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
                         rightTab === key
-                          ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                          : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+                          ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                          : "text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
@@ -916,16 +1054,16 @@ export function CandidateDrawer({
                   ))}
                 </div>
 
-                <span className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                <span className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                   {formatStage(task.status)}
                 </span>
               </div>
 
-              <div className="flex-1 space-y-6 overflow-y-auto p-6">
+              <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
                 {rightTab === "assessment" && (
                   <>
                     {isDegraded && (
-                      <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[14px] leading-[1.5] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                      <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-[14px] leading-[1.5] text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                         <div>
                           <div className="font-semibold">{t.degradedBannerTitle}</div>
@@ -937,8 +1075,8 @@ export function CandidateDrawer({
                     )}
 
                     {/* ATS Stage + Interviewer Notes */}
-                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-[#161617]">
-                      <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                      <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                         {t.atsStageNotesTitle}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -948,31 +1086,31 @@ export function CandidateDrawer({
                             type="button"
                             disabled={savingStage || !canWrite}
                             onClick={() => handleStageSelect(stg)}
-                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition disabled:opacity-60 ${
+                            className={`rounded-lg px-3 py-1 text-[12px] leading-[1.4] font-medium transition disabled:opacity-60 ${
                               pipelineStage === stg
-                                ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                                : "border border-black/[0.08] bg-white text-[#6E6E73] hover:text-[#1D1D1F] dark:border-white/[0.1] dark:bg-black/40 dark:text-[#A1A1A6]"
+                                ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                                : "border border-black/[0.08] bg-white text-[#71717A] hover:text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                             }`}
                           >
                             {formatPipelineStage(stg)}
                           </button>
                         ))}
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <input
                           type="text"
                           disabled={!canWrite}
                           value={reviewerNotes}
                           onChange={(e) => setReviewerNotes(e.target.value)}
                           placeholder={t.reviewerNotesPlaceholder}
-                          className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] disabled:opacity-60 dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                         />
                         {canWrite && (
                           <button
                             type="button"
                             disabled={savingStage}
                             onClick={handleSaveNotes}
-                            className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            className="inline-flex h-9 shrink-0 items-center rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                           >
                             {t.saveNotesBtn}
                           </button>
@@ -988,12 +1126,12 @@ export function CandidateDrawer({
                           return (
                             <div
                               key={k}
-                              className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]"
+                              className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]"
                             >
-                              <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                              <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 {formatDimension(k)}
                               </div>
-                              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
                                 {Number.isFinite(num) ? num.toFixed(1) : "-"}
                               </div>
                             </div>
@@ -1004,31 +1142,35 @@ export function CandidateDrawer({
 
                     {/* Anti-Inflation Warnings */}
                     {inflationFlags.length > 0 && (
-                      <div className="space-y-1.5 rounded-2xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/50 dark:bg-rose-950/25">
+                      <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/80 p-4 dark:border-rose-900/50 dark:bg-rose-950/25">
                         <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-rose-800 dark:text-rose-300">
                           <AlertTriangle className="h-4 w-4" />
                           <span>{t.inflationWarningsTitle(inflationFlags.length)}</span>
                         </div>
-                        {inflationFlags.map((flag, i) => (
-                          <div
-                            key={i}
-                            className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-200"
-                          >
-                            • <strong>[{(flag?.severity ?? "medium").toUpperCase()}]</strong>{" "}
-                            {flag?.reason || flag?.matched || t.defaultFlagReason}
-                          </div>
-                        ))}
+                        {inflationFlags.map((flag, i) => {
+                          const sev = (flag?.severity ?? "medium").toLowerCase();
+                          const sevLabel = sev === "high" ? t.severityHigh : t.severityMedium;
+                          return (
+                            <div
+                              key={i}
+                              className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-200"
+                            >
+                              • <strong>[{sevLabel}]</strong>{" "}
+                              {flag?.reason || flag?.matched || t.defaultFlagReason}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
                     {/* Clickable Evidence Quotes */}
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <Quote className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                          <Quote className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                           <span>{t.evidenceChainTitle}</span>
                         </div>
-                        <span className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                        <span className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           {t.evidenceClickHint}
                         </span>
                       </div>
@@ -1041,13 +1183,13 @@ export function CandidateDrawer({
                               key={idx}
                               type="button"
                               onClick={() => eq?.quote && handleLocateQuote(eq.quote)}
-                              className={`w-full rounded-2xl border p-4 text-left transition ${
+                              className={`w-full rounded-xl border p-4 text-left transition ${
                                 isSelected
                                   ? "border-amber-400 bg-amber-50/70 dark:border-amber-600 dark:bg-amber-950/30"
-                                  : "border-black/[0.07] bg-white hover:border-black/20 dark:border-white/[0.1] dark:bg-[#161617] dark:hover:border-white/25"
+                                  : "border-black/[0.08] bg-white hover:border-black/20 dark:border-white/[0.1] dark:bg-[#111113] dark:hover:border-white/25"
                               }`}
                             >
-                              <div className="flex items-center justify-between text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                              <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 <span className="inline-flex items-center gap-1.5">
                                   <Search className="h-3 w-3" />
                                   {formatDimension(eq?.dimension)}
@@ -1062,7 +1204,7 @@ export function CandidateDrawer({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                                 &ldquo;{eq?.quote || ""}&rdquo;
                               </p>
                             </button>
@@ -1072,16 +1214,16 @@ export function CandidateDrawer({
                     </div>
 
                     {/* Structured GitHub MCP Verification */}
-                    <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
                           <Github className="h-4 w-4" />
                           <span>{t.githubMcpTitle}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setShowRawGithub((prev) => !prev)}
-                          className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+                          className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                         >
                           <span>{t.githubRawJson}</span>
                           {showRawGithub ? (
@@ -1092,28 +1234,8 @@ export function CandidateDrawer({
                         </button>
                       </div>
 
-                      <div className="mt-2 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
-                        {githubReport.status === "no_github_url" || !githubReport.verified ? (
-                          <span>{t.githubNotProvided}</span>
-                        ) : githubReport.status === "mock_verified" ? (
-                          <div className="space-y-2">
-                            <div className="text-[#0071E3] dark:text-[#2997FF]">
-                              {t.githubMockMode}
-                            </div>
-                            {Array.isArray(githubReport.urls_detected) && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {githubReport.urls_detected.map((u) => (
-                                  <span
-                                    key={u}
-                                    className="rounded-full bg-[#F5F5F7] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
-                                  >
-                                    {u}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
+                      <div className="mt-2 text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+                        {githubReport.status === "live_verified" ? (
                           <div className="space-y-2">
                             <div className="text-emerald-700 dark:text-emerald-400">
                               {t.githubVerifiedLive}
@@ -1122,9 +1244,9 @@ export function CandidateDrawer({
                               githubReport.profiles.map((prof, idx) => (
                                 <div
                                   key={idx}
-                                  className="flex flex-wrap items-center gap-4 rounded-xl bg-[#F5F5F7] px-3.5 py-2 text-[12px] leading-[1.4] dark:bg-black/40"
+                                  className="flex flex-wrap items-center gap-4 rounded-lg bg-[#F4F4F5] px-3.5 py-2 text-[12px] leading-[1.4] dark:bg-[#18181B]"
                                 >
-                                  <span className="font-mono font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                                     @{prof.username}
                                   </span>
                                   <span className="tabular-nums">
@@ -1135,12 +1257,65 @@ export function CandidateDrawer({
                                   </span>
                                 </div>
                               ))}
+                            {Array.isArray(githubReport.repos) && githubReport.repos.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {githubReport.repos.map((r, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="rounded-md bg-[#F4F4F5] px-2.5 py-1 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                                  >
+                                    {r.full_name || r.name || "repo"} · ★
+                                    {r.stargazers_count ?? r.stars ?? 0}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
+                        ) : githubReport.status === "mock_verified" ? (
+                          <div className="space-y-2">
+                            <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                              {t.githubMockMode}
+                            </div>
+                            {Array.isArray(githubReport.urls_detected) && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {githubReport.urls_detected.map((u) => (
+                                  <span
+                                    key={u}
+                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
+                                  >
+                                    {u}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : githubReport.status === "unverified" ||
+                          (Array.isArray(githubReport.urls_detected) &&
+                            githubReport.urls_detected.length > 0) ? (
+                          <div className="space-y-2">
+                            <div className="text-amber-700 dark:text-amber-400">
+                              {t.githubUnverified}
+                            </div>
+                            {Array.isArray(githubReport.urls_detected) && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {githubReport.urls_detected.map((u) => (
+                                  <span
+                                    key={u}
+                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
+                                  >
+                                    {u}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span>{t.githubNotProvided}</span>
                         )}
                       </div>
 
                       {showRawGithub && (
-                        <pre className="mt-3 overflow-x-auto rounded-xl bg-[#F5F5F7] p-3 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+                        <pre className="mt-3 overflow-x-auto rounded-lg bg-[#F4F4F5] p-3 font-mono text-[12px] leading-[1.5] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                           {JSON.stringify(task.github_verification || { verified: false }, null, 2)}
                         </pre>
                       )}
@@ -1148,29 +1323,29 @@ export function CandidateDrawer({
 
                     {/* Calibration History & Form */}
                     {feedbackHistory.length > 0 && (
-                      <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <History className="h-4 w-4 text-[#6E6E73]" />
+                      <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          <History className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
                           <span>{t.calibrationHistoryTitle(feedbackHistory.length)}</span>
                         </div>
                         <div className="space-y-2">
                           {feedbackHistory.map((item) => (
                             <div
                               key={item.id}
-                              className="rounded-xl bg-[#F5F5F7]/70 px-3.5 py-2.5 dark:bg-black/30"
+                              className="rounded-lg bg-[#F4F4F5]/70 px-3.5 py-2.5 dark:bg-[#18181B]"
                             >
-                              <div className="flex items-center justify-between text-[12px] leading-[1.4]">
-                                <span className="tabular-nums font-semibold text-[#0071E3] dark:text-[#2997FF]">
+                              <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]">
+                                <span className="tabular-nums font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                                   {item.original_score.toFixed(1)} → {item.adjusted_score.toFixed(1)}
                                 </span>
-                                <span className="text-[#6E6E73]">
-                                  {item.role_category} ·{" "}
+                                <span className="text-[#71717A] dark:text-[#A1A1AA]">
+                                  {t.roleLabels[item.role_category] || item.role_category} ·{" "}
                                   {new Date(item.created_at).toLocaleString(
                                     locale === "zh" ? "zh-CN" : "en-US"
                                   )}
                                 </span>
                               </div>
-                              <p className="mt-1 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <p className="mt-1 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                                 {item.reason}
                               </p>
                             </div>
@@ -1180,19 +1355,19 @@ export function CandidateDrawer({
                     )}
 
                     {/* Team Collaborative Review Comments */}
-                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <MessageSquare className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                          <MessageSquare className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                           <span>{t.commentsTitle}</span>
                         </div>
-                        <span className="tabular-nums text-[12px] text-[#6E6E73]">
+                        <span className="tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                           {comments.length}
                         </span>
                       </div>
 
                       {comments.length === 0 ? (
-                        <p className="text-[12px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <p className="text-[12px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
                           {t.commentsEmpty}
                         </p>
                       ) : (
@@ -1203,20 +1378,20 @@ export function CandidateDrawer({
                             return (
                               <div
                                 key={c.id}
-                                className="flex items-start justify-between gap-2 rounded-xl bg-[#F5F5F7]/75 px-3.5 py-2.5 dark:bg-black/30"
+                                className="flex items-start justify-between gap-2 rounded-lg bg-[#F4F4F5]/75 px-3.5 py-2.5 dark:bg-[#18181B]"
                               >
                                 <div className="min-w-0 space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[1.4]">
-                                    <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                    <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                                       {c.author_name}
                                     </span>
-                                    <span className="text-[#6E6E73]">
+                                    <span className="text-[#71717A] dark:text-[#A1A1AA]">
                                       {new Date(c.created_at).toLocaleString(
                                         locale === "zh" ? "zh-CN" : "en-US"
                                       )}
                                     </span>
                                   </div>
-                                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                                     {c.content}
                                   </p>
                                 </div>
@@ -1225,7 +1400,7 @@ export function CandidateDrawer({
                                     type="button"
                                     onClick={() => handleDeleteComment(c.id)}
                                     aria-label={t.deleteBtn}
-                                    className="shrink-0 rounded-full p-1 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                                    className="shrink-0 rounded-lg p-1 text-[#71717A] hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/30"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1237,19 +1412,19 @@ export function CandidateDrawer({
                       )}
 
                       {canWrite && (
-                        <form onSubmit={handlePostComment} className="flex gap-2 pt-1">
+                        <form onSubmit={handlePostComment} className="flex flex-wrap gap-2 pt-1">
                           <input
                             type="text"
                             maxLength={2000}
                             value={commentInput}
                             onChange={(e) => setCommentInput(e.target.value)}
                             placeholder={t.commentsPlaceholder}
-                            className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                            className="h-9 min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                           />
                           <button
                             type="submit"
                             disabled={postingComment || !commentInput.trim()}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                           >
                             {postingComment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                             <span>{t.commentsPostBtn}</span>
@@ -1261,15 +1436,15 @@ export function CandidateDrawer({
                     {canWrite && (
                     <form
                       onSubmit={handleSaveFeedback}
-                      className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
+                      className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]"
                     >
-                      <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        <Brain className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                      <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                        <Brain className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                         <span>{t.calibrationFormTitle}</span>
                       </div>
                       <div className="grid gap-3 sm:grid-cols-4">
                         <div>
-                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                             {t.labelCalibratedScore}
                           </label>
                           <input
@@ -1279,11 +1454,11 @@ export function CandidateDrawer({
                             max="100"
                             value={adjustedScore}
                             onChange={(e) => setAdjustedScore(e.target.value)}
-                            className="tabular-nums h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                            className="tabular-nums h-9 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                           />
                         </div>
                         <div className="sm:col-span-3">
-                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                             {t.labelCalibrationReason}
                           </label>
                           <input
@@ -1291,7 +1466,7 @@ export function CandidateDrawer({
                             value={reason}
                             onChange={(e) => setReason(e.target.value)}
                             placeholder={t.placeholderCalibrationReason}
-                            className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                            className="h-9 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                           />
                         </div>
                       </div>
@@ -1299,7 +1474,7 @@ export function CandidateDrawer({
                         <button
                           type="submit"
                           disabled={savingFeedback}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                         >
                           {savingFeedback && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <span>{t.saveToMemoryBtn}</span>
@@ -1313,31 +1488,40 @@ export function CandidateDrawer({
                 {rightTab === "trace" && (
                   <div className="space-y-4">
                     {!trace && (
-                      <div className="rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617] dark:text-[#A1A1A6]">
+                      <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 text-[14px] leading-[1.5] text-[#71717A] dark:border-white/[0.1] dark:bg-[#111113] dark:text-[#A1A1AA]">
                         {t.traceLegacyHint}
                       </div>
                     )}
 
                     {/* Node 1: Planner */}
-                    <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           {t.traceStepPlanner}
                         </span>
-                        <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-[#0071E3] dark:bg-white/[0.08] dark:text-[#2997FF]">
-                          {trace?.planner_cached ? t.traceCachedTag : t.traceGeneratedTag}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {executionModeLabel && (
+                            <span className="rounded-md border border-black/[0.08] bg-[#F4F4F5] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+                              {executionModeLabel}
+                            </span>
+                          )}
+                          <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
+                            {trace?.planner_cached ? t.traceCachedTag : t.traceGeneratedTag}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-2 flex flex-wrap gap-3 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                      <div className="mt-2 flex flex-wrap gap-3 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                         <span>
                           {t.roleCategoryLabel}:{" "}
-                          <strong className="font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {trace?.role_category || "-"}
+                          <strong className="font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                            {trace?.role_category
+                              ? t.roleLabels[trace.role_category] || trace.role_category
+                              : "-"}
                           </strong>
                         </span>
                         <span>
                           {t.kpiCacheHitRate}:{" "}
-                          <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <strong className="text-[#09090B] dark:text-[#FAFAFA]">
                             {task.checkpoint_state?.cache_hit ? t.traceCacheHit : t.traceCacheMiss}
                           </strong>
                         </span>
@@ -1345,12 +1529,12 @@ export function CandidateDrawer({
                     </div>
 
                     {/* Node 2: Hybrid RAG + Memory */}
-                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex items-center justify-between">
-                        <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           {t.traceStepRag}
                         </span>
-                        <span className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73]">
+                        <span className="tabular-nums text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           {trace?.rag_hits?.length ??
                             Number(task.checkpoint_state?.rag_benchmarks_used ?? 0)}{" "}
                           {t.traceHitsSuffix}
@@ -1362,48 +1546,49 @@ export function CandidateDrawer({
                           {trace.rag_hits.map((hit, idx) => (
                             <div
                               key={idx}
-                              className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 dark:border-white/[0.08] dark:bg-black/40"
+                              className="rounded-lg border border-black/[0.06] bg-[#F4F4F5]/70 p-3 dark:border-white/[0.08] dark:bg-[#18181B]"
                             >
                               <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4]">
                                 <div className="flex items-center gap-2">
-                                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#1D1D1F] font-bold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]">
+                                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#09090B] font-bold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
                                     {hit.tier_label}
                                   </span>
-                                  <span className="font-mono text-[#6E6E73]">
-                                    {hit.role_category} · {hit.section_type}
+                                  <span className="font-mono text-[#71717A] dark:text-[#A1A1AA]">
+                                    {t.roleLabels[hit.role_category] || hit.role_category} ·{" "}
+                                    {t.sectionLabels[hit.section_type] || hit.section_type}
                                   </span>
                                 </div>
-                                <span className="tabular-nums font-mono text-[#0071E3] dark:text-[#2997FF]">
+                                <span className="tabular-nums font-mono text-[#09090B] dark:text-[#FAFAFA]">
                                   RRF {hit.rrf_score.toFixed(4)}
                                   {hit.rerank_score !== null
                                     ? ` · Rerank ${hit.rerank_score.toFixed(2)}`
                                     : ""}
                                 </span>
                               </div>
-                              <p className="text-[12px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <p className="text-[12px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                                 {hit.snippet}
                               </p>
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <p className="text-[12px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <p className="text-[12px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
                           {t.traceNoHits}
                         </p>
                       )}
 
                       <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                        <div className="mb-1.5 text-[12px] leading-[1.4] font-semibold text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <div className="mb-1.5 text-[12px] leading-[1.4] font-semibold text-[#71717A] dark:text-[#A1A1AA]">
                           {t.traceMemoryInjected}
                         </div>
                         {trace?.memory_hints && trace.memory_hints.length > 0 ? (
-                          <ul className="space-y-1 text-[12px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <ul className="space-y-1 text-[12px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                             {trace.memory_hints.map((hint, idx) => (
                               <li key={idx}>• {hint}</li>
                             ))}
                           </ul>
                         ) : (
-                          <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          <p className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                             {t.traceNoMemory}
                           </p>
                         )}
@@ -1412,19 +1597,19 @@ export function CandidateDrawer({
 
                     {/* Node 3 & 4: Verifier + Reflector */}
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                        <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           {t.traceStepVerifier}
                         </div>
-                        <p className="mt-1.5 font-mono text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <p className="mt-1.5 font-mono text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           status: {trace?.github_status || githubReport.status || "-"}
                         </p>
                       </div>
-                      <div className="rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                        <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           {t.traceStepReflector}
                         </div>
-                        <p className="mt-1.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <p className="mt-1.5 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           {formatTier(trace?.model_tier_used || task.model_tier_used)} ·{" "}
                           {t.traceLoopsLabel}:{" "}
                           {trace?.reflection_loops ??
@@ -1435,10 +1620,10 @@ export function CandidateDrawer({
 
                     {/* Timings Breakdown */}
                     {trace?.timings_ms && (
-                      <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.1] dark:bg-[#161617]">
-                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           <span>{t.traceTimingsTitle}</span>
-                          <span className="tabular-nums font-mono text-[12px] text-[#6E6E73]">
+                          <span className="tabular-nums font-mono text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                             {trace.timings_ms.total ?? task.latency_ms} {t.traceMsTotalSuffix}
                           </span>
                         </div>
@@ -1453,12 +1638,12 @@ export function CandidateDrawer({
                           ).map(([label, ms]) => (
                             <div
                               key={label}
-                              className="rounded-xl bg-[#F5F5F7]/80 px-3 py-2 dark:bg-black/40"
+                              className="rounded-lg bg-[#F4F4F5]/80 px-3 py-2 dark:bg-[#18181B]"
                             >
-                              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+                              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                                 {label}
                               </div>
-                              <div className="tabular-nums text-[14px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <div className="tabular-nums text-[14px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                                 {ms}ms
                               </div>
                             </div>
@@ -1473,12 +1658,12 @@ export function CandidateDrawer({
                   <>
                     {/* Baseline Interview Questions */}
                     {interviewQuestions.length > 0 && (
-                      <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <HelpCircle className="h-4 w-4 text-[#6E6E73]" />
+                      <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                          <HelpCircle className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
                           <span>{t.interviewQuestionsTitle}</span>
                         </div>
-                        <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                           {interviewQuestions.map((q, idx) => (
                             <li key={idx}>{q}</li>
                           ))}
@@ -1487,19 +1672,19 @@ export function CandidateDrawer({
                     )}
 
                     {/* Interactive Interview Copilot */}
-                    <div className="space-y-3.5 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="space-y-3.5 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div>
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <MessageSquarePlus className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                          <MessageSquarePlus className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                           <span>{t.copilotTitle}</span>
                         </div>
-                        <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           {t.copilotSubtitle}
                         </p>
                       </div>
 
                       {!canWrite && copilotQuestions.length === 0 && (
-                        <p className="rounded-xl bg-[#F5F5F7]/70 px-3.5 py-2.5 text-[12px] leading-[1.45] text-[#6E6E73] dark:bg-black/30 dark:text-[#A1A1A6]">
+                        <p className="rounded-lg bg-[#F4F4F5]/70 px-3.5 py-2.5 text-[12px] leading-[1.45] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                           {t.viewerReadOnlyHint}
                         </p>
                       )}
@@ -1512,7 +1697,7 @@ export function CandidateDrawer({
                             type="button"
                             onClick={() => handleAskCopilot(chip)}
                             disabled={copilotLoading}
-                            className="rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/10 disabled:opacity-50 dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                            className="rounded-lg bg-[#F4F4F5] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/10 disabled:opacity-50 dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.12]"
                           >
                             {chip}
                           </button>
@@ -1521,7 +1706,7 @@ export function CandidateDrawer({
                       )}
 
                       {canWrite && (
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <input
                           type="text"
                           value={copilotFocus}
@@ -1533,13 +1718,13 @@ export function CandidateDrawer({
                             }
                           }}
                           placeholder={t.copilotFocusPlaceholder}
-                          className="h-9 flex-1 rounded-full border border-black/[0.08] bg-[#F5F5F7]/70 px-4 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                         />
                         <button
                           type="button"
                           onClick={() => handleAskCopilot()}
                           disabled={copilotLoading || copilotFocus.trim().length < 2}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                         >
                           {copilotLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <span>{copilotLoading ? t.copilotGenerating : t.copilotAskBtn}</span>
@@ -1549,16 +1734,20 @@ export function CandidateDrawer({
 
                       {copilotQuotaError && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span className="text-[#09090B] dark:text-[#FAFAFA]">
                             {copilotQuotaError}
                           </span>
                           <button
                             type="button"
-                            onClick={() => openAccountSettingsModal("byok")}
-                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            onClick={() =>
+                              openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                           >
                             <KeyRound className="h-3 w-3" />
-                            <span>{t.connectByokBtn}</span>
+                            <span>
+                              {user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}
+                            </span>
                           </button>
                         </div>
                       )}
@@ -1568,12 +1757,12 @@ export function CandidateDrawer({
                           {copilotQuestions.map((cq, idx) => (
                             <div
                               key={idx}
-                              className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 p-3.5 dark:border-white/[0.08] dark:bg-black/30"
+                              className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
                             >
-                              <div className="text-[14px] leading-[1.5] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              <div className="text-[14px] leading-[1.5] font-medium text-[#09090B] dark:text-[#FAFAFA]">
                                 {idx + 1}. {cq.question}
                               </div>
-                              <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                              <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                                 {cq.rationale}
                               </p>
                               <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
@@ -1593,20 +1782,20 @@ export function CandidateDrawer({
                     </div>
 
                     {/* One-Click Outreach Email Generator */}
-                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                    <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <Mail className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                          <Mail className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                           <span>{t.outreachTitle}</span>
                         </div>
-                        <div className="inline-flex rounded-full bg-[#F5F5F7] p-0.5 dark:bg-black/40">
+                        <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5 dark:bg-[#18181B]">
                           <button
                             type="button"
                             onClick={() => setOutreachMode("invite")}
-                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                            className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                               outreachMode === "invite"
-                                ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
-                                : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                                ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                                : "text-[#71717A] dark:text-[#A1A1AA]"
                             }`}
                           >
                             {t.outreachInviteMode}
@@ -1614,10 +1803,10 @@ export function CandidateDrawer({
                           <button
                             type="button"
                             onClick={() => setOutreachMode("reject")}
-                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                            className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                               outreachMode === "reject"
-                                ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
-                                : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                                ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                                : "text-[#71717A] dark:text-[#A1A1AA]"
                             }`}
                           >
                             {t.outreachRejectMode}
@@ -1629,14 +1818,14 @@ export function CandidateDrawer({
                         rows={8}
                         value={outreachDraft}
                         onChange={(e) => setOutreachDraft(e.target.value)}
-                        className="w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 p-3.5 text-[14px] leading-[1.55] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                        className="w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 p-3.5 text-[14px] leading-[1.55] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                       />
 
                       <div className="flex justify-end">
                         <button
                           type="button"
                           onClick={handleCopyOutreach}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                         >
                           <Copy className="h-3.5 w-3.5" />
                           <span>{t.outreachCopyBtn}</span>

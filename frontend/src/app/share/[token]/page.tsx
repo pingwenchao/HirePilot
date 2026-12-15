@@ -43,19 +43,19 @@ function PublicTaskReport({
     | undefined;
 
   return (
-    <div className="space-y-6 rounded-2xl border border-black/[0.08] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
+    <div className="space-y-6 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[0.06] pb-4 dark:border-white/[0.08]">
-        <div>
-          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="min-w-0">
+          <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
             {task.filename}
           </h2>
-          <p className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <p className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {formatPipelineStage(task.pipeline_stage)} · {formatTier(task.model_tier_used)} ·{" "}
             {task.token_usage.toLocaleString()} tok · {task.latency_ms}ms
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="tabular-nums rounded-full bg-[#1D1D1F] px-3.5 py-1 text-[17px] font-semibold text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]">
+          <span className="tabular-nums rounded-lg bg-[#09090B] px-3.5 py-1 text-[17px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
             {task.final_score !== null ? task.final_score.toFixed(1) : "-"}
           </span>
           {onClose && (
@@ -63,7 +63,7 @@ function PublicTaskReport({
               type="button"
               onClick={onClose}
               aria-label={t.closeBtn}
-              className="rounded-full border border-black/[0.08] p-1.5 text-[#6E6E73] hover:text-[#1D1D1F] dark:border-white/[0.12]"
+              className="shrink-0 rounded-lg border border-black/[0.08] p-1.5 text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#09090B] dark:border-white/[0.12] dark:text-[#A1A1AA] dark:hover:bg-white/[0.06] dark:hover:text-[#FAFAFA]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -76,12 +76,12 @@ function PublicTaskReport({
           {Object.entries(task.sub_scores).map(([k, v]) => (
             <div
               key={k}
-              className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3.5 dark:border-white/[0.08] dark:bg-black/40"
+              className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/70 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
             >
-              <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                 {formatDimension(k)}
               </div>
-              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] text-[#09090B] dark:text-[#FAFAFA]">
                 {Number(v).toFixed(1)}
               </div>
             </div>
@@ -105,17 +105,17 @@ function PublicTaskReport({
 
       {quotes.length > 0 && (
         <div className="space-y-2.5">
-          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-            <Quote className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+            <Quote className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
             <span>{t.evidenceChainTitle}</span>
           </div>
           <div className="space-y-2">
             {quotes.map((eq, idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 p-3.5 dark:border-white/[0.08] dark:bg-black/40"
+                className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
               >
-                <div className="flex items-center justify-between text-[12px] text-[#6E6E73]">
+                <div className="flex items-center justify-between text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                   <span>{formatDimension(eq?.dimension)}</span>
                   {eq?.verified_in_resume ? (
                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
@@ -127,7 +127,7 @@ function PublicTaskReport({
                     </span>
                   )}
                 </div>
-                <p className="mt-1.5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                <p className="mt-1.5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
                   &ldquo;{eq?.quote || ""}&rdquo;
                 </p>
               </div>
@@ -138,11 +138,11 @@ function PublicTaskReport({
 
       {questions.length > 0 && (
         <div className="space-y-2">
-          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-            <HelpCircle className="h-4 w-4 text-[#6E6E73]" />
+          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+            <HelpCircle className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
             <span>{t.interviewQuestionsTitle}</span>
           </div>
-          <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
             {questions.map((q, idx) => (
               <li key={idx}>{q}</li>
             ))}
@@ -152,22 +152,27 @@ function PublicTaskReport({
 
       {(Boolean(github.status) || Boolean(trace)) && (
         <div className="grid gap-3 border-t border-black/[0.06] pt-4 text-[12px] leading-[1.45] sm:grid-cols-2 dark:border-white/[0.08]">
-          <div className="rounded-xl bg-[#F5F5F7]/70 p-3 dark:bg-black/40">
-            <div className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="rounded-xl bg-[#F4F4F5]/70 p-3 dark:bg-[#18181B]">
+            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
               {t.githubMcpTitle}
             </div>
-            <div className="mt-1 text-[#6E6E73] dark:text-[#A1A1A6]">
-              {github.verified
-                ? t.githubMockMode
-                : String(github.status || t.githubNotProvided)}
+            <div className="mt-1 text-[#71717A] dark:text-[#A1A1AA]">
+              {github.status === "live_verified"
+                ? t.githubVerifiedLive
+                : github.status === "mock_verified"
+                  ? t.githubMockMode
+                  : github.status === "unverified" ||
+                      (Array.isArray(github.urls_detected) && github.urls_detected.length > 0)
+                    ? t.githubUnverified
+                    : t.githubNotProvided}
             </div>
           </div>
           {trace && (
-            <div className="rounded-xl bg-[#F5F5F7]/70 p-3 dark:bg-black/40">
-              <div className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <div className="rounded-xl bg-[#F4F4F5]/70 p-3 dark:bg-[#18181B]">
+              <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {t.drawerTabTrace}
               </div>
-              <div className="mt-1 tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+              <div className="mt-1 tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
                 {trace.role_category || "backend"} ·{" "}
                 {trace.cache_hit ? t.traceCacheHit : t.traceCacheMiss} ·{" "}
                 {trace.rag_hits?.length ?? 0} {t.traceHitsSuffix} · {t.traceLoopsLabel}:{" "}
@@ -211,15 +216,15 @@ export default function PublicSharePage() {
 
   if (error || !data) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-white p-8 text-center dark:border-rose-900/50 dark:bg-[#161617]">
+      <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-white p-6 sm:p-8 text-center dark:border-rose-900/50 dark:bg-[#111113]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-        <h1 className="text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <h1 className="text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
           {t.shareErrorTitle}
         </h1>
-        <p className="text-[14px] text-[#6E6E73] dark:text-[#A1A1A6]">{error}</p>
+        <p className="text-[14px] text-[#71717A] dark:text-[#A1A1AA]">{error}</p>
         <Link
           href="/"
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
         >
           <span>{t.shareBackBtn}</span>
           <ArrowRight className="h-3.5 w-3.5" />
@@ -230,14 +235,14 @@ export default function PublicSharePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-white px-5 py-3 dark:border-white/[0.1] dark:bg-[#161617]">
-        <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-          <Lock className="h-3.5 w-3.5 text-[#0071E3] dark:text-[#2997FF]" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.08] bg-white px-4 py-3 sm:px-5 dark:border-white/[0.1] dark:bg-[#111113]">
+        <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
           <span>{t.shareReadOnlyBanner}</span>
         </div>
         <Link
           href="/"
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
         >
           <span>{t.shareBackBtn}</span>
           <ArrowRight className="h-3.5 w-3.5" />
@@ -245,10 +250,10 @@ export default function PublicSharePage() {
       </div>
 
       <div>
-        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
           {data.batch.job_title}
         </h1>
-        <p className="mt-1 text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">
+        <p className="mt-1 tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
           {data.batch.completed_files}/{data.batch.total_files}
         </p>
       </div>
@@ -257,9 +262,53 @@ export default function PublicSharePage() {
         <PublicTaskReport task={data.task} />
       ) : (
         <div className="space-y-6">
-          <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
+          {/* Mobile Cards */}
+          <div className="space-y-2.5 sm:hidden">
+            {data.batch.tasks.map((item, idx) => {
+              const flags = Array.isArray(item.inflation_flags) ? item.inflation_flags : [];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSelectedTask(item)}
+                  className="w-full space-y-2 rounded-xl border border-black/[0.08] bg-white p-4 text-left transition hover:border-black/20 dark:border-white/[0.1] dark:bg-[#111113]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 text-[14px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                      <span className="tabular-nums mr-1.5 text-[#71717A] dark:text-[#A1A1AA]">
+                        #{idx + 1}
+                      </span>
+                      <span className="truncate">{item.filename}</span>
+                    </div>
+                    <span className="tabular-nums shrink-0 rounded-md bg-[#F4F4F5] px-2 py-0.5 text-[14px] font-semibold text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+                      {item.final_score !== null ? item.final_score.toFixed(1) : "-"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                    <span>
+                      {formatPipelineStage(item.pipeline_stage)} · {formatTier(item.model_tier_used)}
+                    </span>
+                    {flags.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        <span>{t.flagsCount(flags.length)}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>{t.cleanLabel}</span>
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden overflow-x-auto rounded-xl border border-black/[0.08] bg-white sm:block dark:border-white/[0.1] dark:bg-[#111113]">
             <table className="w-full text-left">
-              <thead className="border-b border-black/[0.06] text-[12px] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:text-[#A1A1A6]">
+              <thead className="border-b border-black/[0.06] text-[12px] font-medium text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
                 <tr>
                   <th className="px-5 py-3">{t.colRankResume}</th>
                   <th className="px-5 py-3">{t.colScore}</th>
@@ -274,17 +323,27 @@ export default function PublicSharePage() {
                   return (
                     <tr
                       key={item.id}
+                      tabIndex={0}
+                      aria-label={item.filename}
                       onClick={() => setSelectedTask(item)}
-                      className="cursor-pointer transition hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.04]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedTask(item);
+                        }
+                      }}
+                      className="cursor-pointer transition hover:bg-[#F4F4F5]/70 focus:bg-[#F4F4F5]/70 focus:outline-none dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.04]"
                     >
-                      <td className="px-5 py-3.5 font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        <span className="tabular-nums mr-1.5 text-[#6E6E73]">#{idx + 1}</span>
+                      <td className="px-5 py-3.5 font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                        <span className="tabular-nums mr-1.5 text-[#71717A] dark:text-[#A1A1AA]">
+                          #{idx + 1}
+                        </span>
                         {item.filename}
                       </td>
-                      <td className="tabular-nums px-5 py-3.5 font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      <td className="tabular-nums px-5 py-3.5 font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                         {item.final_score !== null ? item.final_score.toFixed(1) : "-"}
                       </td>
-                      <td className="px-5 py-3.5 text-[12px]">
+                      <td className="px-5 py-3.5 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                         {formatPipelineStage(item.pipeline_stage)}
                       </td>
                       <td className="px-5 py-3.5 text-[12px]">
@@ -300,7 +359,7 @@ export default function PublicSharePage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-5 py-3.5 text-right text-[12px] text-[#6E6E73]">
+                      <td className="px-5 py-3.5 text-right text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                         <span className="inline-flex items-center gap-1">
                           <Eye className="h-3.5 w-3.5" />
                           <span>{formatTier(item.model_tier_used)}</span>

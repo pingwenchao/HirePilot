@@ -104,14 +104,14 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg space-y-5 rounded-2xl border border-black/[0.08] bg-white p-6 shadow-2xl dark:border-white/[0.12] dark:bg-[#161617]"
+        className="max-h-[88vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-5 shadow-2xl sm:p-6 dark:border-white/[0.12] dark:bg-[#111113]"
       >
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="min-w-0">
+            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.shareModalTitle}
             </h3>
-            <p className="mt-1 text-[12px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+            <p className="mt-1 text-[12px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
               {t.shareModalSubtitle}
             </p>
           </div>
@@ -119,25 +119,25 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
             type="button"
             onClick={onClose}
             aria-label={t.closeBtn}
-            className="rounded-full p-1 text-[#6E6E73] hover:bg-black/[0.05] dark:text-[#A1A1A6]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/[0.08] text-[#71717A] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#A1A1AA]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3.5 dark:border-white/[0.08] dark:bg-black/40">
-          <label className="flex items-center gap-2 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-[#FAFAFA] p-3.5 dark:border-white/[0.08] dark:bg-black/40">
+          <label className="flex items-center gap-2 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             <span>{t.shareExpiryLabel}</span>
             <select
               value={expiryHours === null ? "never" : String(expiryHours)}
               onChange={(e) =>
                 setExpiryHours(e.target.value === "never" ? null : Number(e.target.value))
               }
-              className="h-8 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+              className="h-8 rounded-lg border border-black/[0.1] bg-white px-2.5 text-[12px] text-[#09090B] outline-none dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
             >
-              <option value="24">{t.shareExpiry24h}</option>
-              <option value="168">{t.shareExpiry7d}</option>
-              <option value="never">{t.shareExpiryNever}</option>
+              <option value="24" className="dark:bg-[#111113]">{t.shareExpiry24h}</option>
+              <option value="168" className="dark:bg-[#111113]">{t.shareExpiry7d}</option>
+              <option value="never" className="dark:bg-[#111113]">{t.shareExpiryNever}</option>
             </select>
           </label>
 
@@ -145,7 +145,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
             type="button"
             disabled={creating}
             onClick={handleCreate}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#18181B] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
           >
             {creating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
             <span>{t.shareCreateBtn}</span>
@@ -165,7 +165,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                   .then(() => toast.success(t.shareCopiedMsg))
                   .catch(() => {})
               }
-              className="shrink-0 font-semibold text-[#0071E3] hover:underline dark:text-[#2997FF]"
+              className="shrink-0 font-semibold text-[#09090B] hover:underline dark:text-[#FAFAFA]"
             >
               {t.copyBtn}
             </button>
@@ -175,7 +175,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
         <div className="max-h-56 space-y-2 overflow-y-auto">
           {loading ? (
             <div className="flex justify-center py-6">
-              <Loader2 className="h-5 w-5 animate-spin text-[#6E6E73]" />
+              <Loader2 className="h-5 w-5 animate-spin text-[#71717A]" />
             </div>
           ) : (
             links.map((item) => (
@@ -184,10 +184,10 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                 className="flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-white px-3.5 py-2.5 text-[12px] dark:border-white/[0.08] dark:bg-black/40"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  <div className="truncate font-mono text-[#09090B] dark:text-[#FAFAFA]">
                     /share/{item.token.slice(0, 14)}…
                   </div>
-                  <div className="text-[#6E6E73]">
+                  <div className="truncate text-[#71717A] dark:text-[#A1A1AA]">
                     {item.task_filename || item.batch_job_title}
                   </div>
                 </div>
@@ -195,7 +195,8 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                   <button
                     type="button"
                     onClick={() => handleCopy(item.token)}
-                    className="inline-flex h-7 items-center gap-1 rounded-full border border-black/[0.08] px-2.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+                    aria-label={t.copyBtn}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] px-2.5 text-[12px] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
                   >
                     <Copy className="h-3 w-3" />
                   </button>
@@ -203,7 +204,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                     type="button"
                     onClick={() => handleRevoke(item.id)}
                     aria-label={t.shareRevokeBtn}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#71717A] hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

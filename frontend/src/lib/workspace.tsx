@@ -89,10 +89,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const selectWorkspace = useCallback((id: string | null) => {
+    if (id === activeWorkspaceId && getActiveWorkspaceId() === id) {
+      return;
+    }
     setActiveWorkspaceId(id);
     setActiveIdState(id);
     setWorkspaceVersion((v) => v + 1);
-  }, []);
+  }, [activeWorkspaceId]);
 
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === activeWorkspaceId) || null,

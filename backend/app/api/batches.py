@@ -298,6 +298,8 @@ async def list_batches(
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str | None, Query()] = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
 ) -> BatchListResponse:
     stmt = select(ScreeningBatch)
     if scope.workspace_id is not None:
@@ -307,6 +309,22 @@ async def list_batches(
             ScreeningBatch.workspace_id.is_(None),
             ScreeningBatch.owner_id == scope.user.id,
         )
+    if status_filter:
+        upper = status_filter.strip().upper()
+        if upper == "RUNNING":
+            stmt = stmt.where(ScreeningBatch.status.in_(["PENDING", "RUNNING"]))
+        elif upper == "COMPLETED":
+            stmt = stmt.where(
+                ScreeningBatch.status.in_(["COMPLETED", "PARTIAL_FAILED", "FAILED"])
+            )
+    if q and q.strip():
+        escaped = (
+            q.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        stmt = stmt.where(ScreeningBatch.job_title.ilike(f"%{escaped}%", escape="\\"))
     result = await db.execute(
         stmt.order_by(desc(ScreeningBatch.created_at)).offset(offset).limit(limit + 1)
     )
@@ -320,6 +338,7 @@ async def list_batches(
             BatchListItem(
                 id=str(b.id),
                 job_title=b.job_title,
+                billing_mode=getattr(b, "billing_mode", "free") or "free",
                 status=b.status,
                 total_files=b.total_files,
                 completed_files=b.completed_files,
@@ -958,6 +977,7 @@ async def get_batch(
         job_title=batch.job_title,
         jd_text=batch.jd_text,
         rubric_json=batch.rubric_json,
+        billing_mode=getattr(batch, "billing_mode", "free") or "free",
         status=batch.status,
         total_files=batch.total_files,
         completed_files=batch.completed_files,

@@ -396,7 +396,13 @@ class LangGraphResumeProcessor:
             for item in rag_benchmarks[:3]
             if isinstance(item, dict)
         ]
+        execution_mode = (
+            "mock"
+            if getattr(task_router, "mock_mode", False)
+            else (getattr(batch, "billing_mode", "free") or "free")
+        )
         trace_payload = {
+            "execution_mode": execution_mode,
             "cache_hit": cache_hit,
             "planner_cached": planner_cached,
             "role_category": role_category,

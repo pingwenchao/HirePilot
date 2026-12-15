@@ -180,6 +180,7 @@ function BatchDetailWorkspace() {
   const rubric = batch?.rubric_json as
     | {
         weights?: Record<string, number>;
+        must_haves?: string[];
         must_have_skills?: string[];
         red_flags?: string[];
       }
@@ -375,7 +376,7 @@ function BatchDetailWorkspace() {
     link.href = url;
     link.download = `hirepilot-${batch.id.slice(0, 8)}-leaderboard.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success(t.exportCsvSuccess);
   };
 
@@ -413,6 +414,15 @@ function BatchDetailWorkspace() {
     });
   }, [scoredTasks, searchQuery, filterMode, sortBy]);
 
+  useEffect(() => {
+    if (!batch) return;
+    const visibleSet = new Set(visibleTasks.map(({ task }) => task.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => visibleSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [batch, visibleTasks]);
+
   if (loading && !batch) {
     return (
       <div className="space-y-7">
@@ -424,27 +434,27 @@ function BatchDetailWorkspace() {
 
   if (error && !batch) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-white p-8 text-center dark:border-rose-900/50 dark:bg-[#161617]">
+      <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-white p-6 sm:p-8 text-center dark:border-rose-900/50 dark:bg-[#111113]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-        <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
           {t.loadFailedTitle}
         </h2>
         <p className="text-[14px] leading-[1.5] text-rose-600 dark:text-rose-400">{error}</p>
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <button
             type="button"
             onClick={() => {
               setLoading(true);
               loadBatch();
             }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{t.retryBtn}</span>
           </button>
           <Link
             href="/"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] dark:border-white/[0.12] dark:text-[#FAFAFA]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{t.backToConsole}</span>
@@ -461,8 +471,19 @@ function BatchDetailWorkspace() {
     batch.total_files > 0
       ? Math.round(((batch.completed_files + batch.failed_files) / batch.total_files) * 100)
       : 0;
+  const billingLabel =
+    batch.billing_mode === "workspace_byok"
+      ? t.modeWorkspaceByok
+      : batch.billing_mode === "personal_byok"
+        ? t.modePersonalByok
+        : batch.billing_mode === "mock"
+          ? t.modeMock
+          : t.modeCloud;
 
-  const selectedCandidates = batch.tasks.filter((item) => selectedIds.includes(item.id)).slice(0, 3);
+  const selectedCandidates = visibleTasks
+    .map(({ task }) => task)
+    .filter((item) => selectedIds.includes(item.id))
+    .slice(0, 3);
   const simTotal =
     simWeights.experience + simWeights.project_depth + simWeights.impact + simWeights.originality;
 
@@ -475,9 +496,9 @@ function BatchDetailWorkspace() {
   return (
     <div className="space-y-7">
       {error && (
-        <div className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3 text-[14px] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[14px] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
           <span>{error}</span>
-          <button type="button" onClick={() => loadBatch()} className="font-medium underline">
+          <button type="button" onClick={() => loadBatch()} className="shrink-0 font-medium underline">
             {t.retryBtn}
           </button>
         </div>
@@ -485,13 +506,13 @@ function BatchDetailWorkspace() {
 
       {/* Live SSE Stream Banner */}
       {isRunning && (
-        <div className="space-y-2.5 rounded-2xl border border-[#0071E3]/25 bg-white p-4 shadow-sm dark:border-[#2997FF]/30 dark:bg-[#161617]">
+        <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4 shadow-sm dark:border-white/[0.12] dark:bg-[#111113]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-              <Loader2 className="h-4 w-4 animate-spin text-[#0071E3] dark:text-[#2997FF]" />
+            <div className="flex flex-wrap items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#09090B] dark:text-[#FAFAFA]" />
               <span>{t.sseBannerRunning}</span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[12px] font-medium ${
+                className={`rounded-md px-2 py-0.5 text-[12px] font-medium ${
                   sseReconnecting
                     ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                     : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -500,18 +521,18 @@ function BatchDetailWorkspace() {
                 {sseReconnecting ? t.sseReconnecting : t.sseLive}
               </span>
               {liveEventText && (
-                <span className="font-normal text-[#6E6E73] dark:text-[#A1A1A6]">
+                <span className="font-normal text-[#71717A] dark:text-[#A1A1AA]">
                   · {liveEventText}
                 </span>
               )}
             </div>
-            <span className="tabular-nums text-[12px] leading-[1.4] font-medium text-[#0071E3] dark:text-[#2997FF]">
+            <span className="tabular-nums text-[12px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
               {batch.completed_files}/{batch.total_files} ({progressPct}%)
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#F4F4F5] dark:bg-white/[0.08]">
             <div
-              className="h-full rounded-full bg-[#0071E3] transition-all duration-300 dark:bg-[#2997FF]"
+              className="h-full rounded-full bg-[#09090B] transition-all duration-300 dark:bg-[#FAFAFA]"
               style={{ width: `${Math.max(5, progressPct)}%` }}
             />
           </div>
@@ -520,32 +541,37 @@ function BatchDetailWorkspace() {
 
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <Link
             href="/"
-            className="mb-2 inline-flex items-center gap-1.5 text-[14px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6] dark:hover:text-white"
+            className="mb-2 inline-flex items-center gap-1.5 text-[14px] leading-[1.4] font-medium text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>{t.backToConsole}</span>
           </Link>
-          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             {batch.job_title}
           </h1>
-          <p className="mt-1 font-mono text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-            {t.batchIdPrefix}: {batch.id}
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span className="break-all font-mono text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+              {t.batchIdPrefix}: {batch.id}
+            </span>
+            <span className="rounded-md border border-black/[0.08] bg-[#F4F4F5] px-2 py-0.5 text-[12px] leading-[1.3] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+              {billingLabel}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {!canWrite ? (
-            <span className="inline-flex h-9 items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] px-3.5 text-[12px] font-medium text-[#6E6E73] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#A1A1A6]">
+            <span className="inline-flex h-9 items-center rounded-lg border border-black/[0.08] bg-[#F4F4F5] px-3.5 text-[12px] font-medium text-[#71717A] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#A1A1AA]">
               {t.wsViewerReadOnlyBadge}
             </span>
           ) : (
             <button
               type="button"
               onClick={() => setShowShareModal(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
             >
               <Share2 className="h-3.5 w-3.5" />
               <span>{t.shareBtn}</span>
@@ -555,7 +581,7 @@ function BatchDetailWorkspace() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{t.exportCsvBtn}</span>
@@ -566,7 +592,7 @@ function BatchDetailWorkspace() {
               type="button"
               onClick={handleRetryFailed}
               disabled={retrying}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-4 text-[14px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 text-[14px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} />
               <span>{t.retryFailedBtn(batch.failed_files)}</span>
@@ -577,7 +603,7 @@ function BatchDetailWorkspace() {
             type="button"
             onClick={() => setShowRadar((prev) => !prev)}
             disabled={selectedCandidates.length < 2}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-40 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-[#27272A] disabled:opacity-40 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
           >
             <Radar className="h-3.5 w-3.5" />
             <span>{t.compareRadarBtn(selectedCandidates.length)}</span>
@@ -586,56 +612,56 @@ function BatchDetailWorkspace() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiBatchStatus}
           </div>
-          <div className="mt-1.5 flex items-center gap-2 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
-            <span>{formatBatchStatus(batch.status)}</span>
+          <div className="mt-1.5 flex items-center gap-2 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+            <span className="truncate">{formatBatchStatus(batch.status)}</span>
             {isRunning ? (
-              <Loader2 className="h-5 w-5 animate-spin text-[#0071E3]" />
+              <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#09090B] dark:text-[#FAFAFA]" />
             ) : batch.status === "COMPLETED" ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
             ) : null}
           </div>
-          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiStatusCaption(batch.completed_files, batch.total_files, batch.failed_files)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiCacheHitRate}
           </div>
-          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#0071E3] dark:text-[#2997FF]">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             {(batch.cache_hit_rate * 100).toFixed(1)}%
           </div>
-          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <div className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiCacheCaption(batch.cache_hit_count, batch.total_files)}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiTokenUsage}
           </div>
-          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             {batch.total_tokens.toLocaleString()}
           </div>
-          <div className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <div className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiTokenCaption}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiEstCost}
           </div>
-          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             ${batch.estimated_cost.toFixed(4)}
           </div>
-          <div className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <div className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.kpiCostCaption}
           </div>
         </div>
@@ -643,9 +669,9 @@ function BatchDetailWorkspace() {
 
       {/* What-If Simulator & Rubric Panels */}
       {showSimulator && (
-        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
+        <div className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.whatIfTitle}
             </h2>
             <button
@@ -654,7 +680,7 @@ function BatchDetailWorkspace() {
                 setSimActive(false);
                 setSimWeights(baseWeights);
               }}
-              className="text-[14px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+              className="text-[14px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
             >
               {t.whatIfResetBtn}
             </button>
@@ -666,7 +692,7 @@ function BatchDetailWorkspace() {
               const pctShare = simTotal > 0 ? Math.round((simWeights[k] / simTotal) * 100) : 25;
               return (
                 <div key={k} className="space-y-1.5">
-                  <div className="flex justify-between text-[12px] leading-[1.4] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  <div className="flex justify-between text-[12px] leading-[1.4] text-[#09090B] dark:text-[#FAFAFA]">
                     <span>{formatDimension(k)}</span>
                     <span className="tabular-nums font-semibold">{pctShare}%</span>
                   </div>
@@ -680,7 +706,7 @@ function BatchDetailWorkspace() {
                       setSimActive(true);
                       setSimWeights((prev) => ({ ...prev, [k]: Number(e.target.value) }));
                     }}
-                    className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-black/10 accent-[#0071E3] dark:bg-white/15 dark:accent-[#2997FF]"
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-black/10 accent-[#09090B] dark:bg-white/15 dark:accent-[#FAFAFA]"
                   />
                 </div>
               );
@@ -690,20 +716,20 @@ function BatchDetailWorkspace() {
       )}
 
       {showRubric && rubric && (
-        <div className="grid gap-6 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] md:grid-cols-3">
+        <div className="grid gap-6 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] md:grid-cols-3">
           <div className="space-y-3">
-            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.rubricToggleBtn}
             </h3>
             {Object.entries(baseWeights).map(([k, val]) => (
               <div key={k} className="space-y-1">
-                <div className="flex justify-between text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                <div className="flex justify-between text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                   <span>{formatDimension(k)}</span>
                   <span className="tabular-nums font-medium">{val}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.1]">
                   <div
-                    className="h-full rounded-full bg-[#1D1D1F] dark:bg-[#F5F5F7]"
+                    className="h-full rounded-full bg-[#09090B] dark:bg-[#FAFAFA]"
                     style={{ width: `${Math.min(100, Number(val))}%` }}
                   />
                 </div>
@@ -712,14 +738,14 @@ function BatchDetailWorkspace() {
           </div>
 
           <div>
-            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.rubricMustHave}
             </h3>
             <div className="flex flex-wrap gap-1.5">
-              {(rubric.must_have_skills || []).map((skill, idx) => (
+              {(rubric.must_haves || rubric.must_have_skills || []).map((skill, idx) => (
                 <span
                   key={idx}
-                  className="rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                  className="rounded-md bg-[#F4F4F5] px-3 py-1 text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
                 >
                   {skill}
                 </span>
@@ -728,7 +754,7 @@ function BatchDetailWorkspace() {
           </div>
 
           <div>
-            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <h3 className="mb-2.5 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.rubricRedFlags}
             </h3>
             <ul className="space-y-1.5 text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
@@ -752,28 +778,28 @@ function BatchDetailWorkspace() {
 
       {/* Toolbar: Search, Filter, Sort, Simulator, Rubric, Table/Board */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative w-56">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#6E6E73]" />
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative w-full sm:w-56">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchCandidatesPlaceholder}
-              className="h-9 w-full rounded-full border border-black/[0.08] bg-white pl-9 pr-4 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+              className="h-9 w-full rounded-lg border border-black/[0.08] bg-white pl-9 pr-4 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
             />
           </div>
 
-          <div className="inline-flex rounded-full border border-black/[0.07] bg-white p-1 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="inline-flex rounded-lg border border-black/[0.08] bg-white p-1 dark:border-white/[0.1] dark:bg-[#111113]">
             {(["all", "top", "flagged"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 onClick={() => setFilterMode(mode)}
-                className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                   filterMode === mode
-                    ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                    : "text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+                    ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    : "text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                 }`}
               >
                 {mode === "all"
@@ -788,11 +814,12 @@ function BatchDetailWorkspace() {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as "score" | "latency" | "flags")}
-            className="h-9 rounded-full border border-black/[0.08] bg-white px-3.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+            aria-label={t.sortScoreDesc}
+            className="h-9 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[12px] leading-[1.4] font-medium text-[#09090B] outline-none dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
           >
-            <option value="score">{t.sortScoreDesc}</option>
-            <option value="latency">{t.sortLatencyAsc}</option>
-            <option value="flags">{t.sortFlagsDesc}</option>
+            <option value="score" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.sortScoreDesc}</option>
+            <option value="latency" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.sortLatencyAsc}</option>
+            <option value="flags" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.sortFlagsDesc}</option>
           </select>
         </div>
 
@@ -800,10 +827,10 @@ function BatchDetailWorkspace() {
           <button
             type="button"
             onClick={() => setShowSimulator((prev) => !prev)}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
               showSimulator || simActive
-                ? "border-[#0071E3] bg-[#0071E3]/10 text-[#0071E3] dark:border-[#2997FF] dark:text-[#2997FF]"
-                : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                ? "border-[#09090B] bg-[#09090B] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                : "border-black/[0.08] bg-white text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -814,24 +841,24 @@ function BatchDetailWorkspace() {
             <button
               type="button"
               onClick={() => setShowRubric((prev) => !prev)}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-[12px] leading-[1.4] font-medium transition ${
                 showRubric
-                  ? "border-[#1D1D1F] bg-[#1D1D1F] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                  ? "border-[#09090B] bg-[#09090B] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  : "border-black/[0.08] bg-white text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
               }`}
             >
               <span>{t.rubricToggleBtn}</span>
             </button>
           )}
 
-          <div className="inline-flex rounded-full border border-black/[0.07] bg-white p-1 dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="inline-flex rounded-lg border border-black/[0.08] bg-white p-1 dark:border-white/[0.1] dark:bg-[#111113]">
             <button
               type="button"
               onClick={() => setViewMode("table")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                 viewMode === "table"
-                  ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                  ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  : "text-[#71717A] dark:text-[#A1A1AA]"
               }`}
             >
               <Table2 className="h-3.5 w-3.5" />
@@ -840,10 +867,10 @@ function BatchDetailWorkspace() {
             <button
               type="button"
               onClick={() => setViewMode("board")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                 viewMode === "board"
-                  ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                  : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                  ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  : "text-[#71717A] dark:text-[#A1A1AA]"
               }`}
             >
               <Kanban className="h-3.5 w-3.5" />
@@ -855,18 +882,18 @@ function BatchDetailWorkspace() {
 
       {/* Bulk Action Bar */}
       {canWrite && selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0071E3]/30 bg-white px-5 py-3 shadow-sm dark:border-[#2997FF]/30 dark:bg-[#161617]">
-          <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.12] bg-white px-4 py-3 shadow-sm sm:px-5 dark:border-white/[0.15] dark:bg-[#111113]">
+          <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
             {t.bulkSelectedCount(selectedIds.length)}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {(["SHORTLISTED", "INTERVIEWING", "REJECTED"] as PipelineStage[]).map((stg) => (
+            {PIPELINE_STAGES.map((stg) => (
               <button
                 key={stg}
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => handleBulkStage(stg)}
-                className="inline-flex h-8 items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] px-3.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/10 disabled:opacity-50 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                className="inline-flex h-8 items-center rounded-lg border border-black/[0.08] bg-[#F4F4F5] px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-black/10 disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.1]"
               >
                 {formatPipelineStage(stg)}
               </button>
@@ -874,7 +901,7 @@ function BatchDetailWorkspace() {
             <button
               type="button"
               onClick={() => setSelectedIds([])}
-              className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#A1A1A6]"
+              className="text-[12px] leading-[1.4] font-medium text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
             >
               {t.clearBtn}
             </button>
@@ -885,12 +912,12 @@ function BatchDetailWorkspace() {
       {/* Main Content: 6-Column Clickable Table OR Drag-and-Drop Kanban */}
       {viewMode === "table" ? (
         <div className="space-y-2">
-          <div className="flex justify-end text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <div className="flex justify-end text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.rowClickHint}
           </div>
-          <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
+          <div className="overflow-x-auto rounded-xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#111113]">
             <table className="w-full text-left">
-              <thead className="border-b border-black/[0.06] text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:text-[#A1A1A6]">
+              <thead className="border-b border-black/[0.06] text-[12px] leading-[1.4] font-medium text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
                 <tr>
                   <th className="w-10 px-4 py-3">{t.colCmp}</th>
                   <th className="px-4 py-3">{t.colRankResume}</th>
@@ -905,7 +932,7 @@ function BatchDetailWorkspace() {
                   <tr>
                     <td
                       colSpan={6}
-                      className="px-4 py-12 text-center text-[14px] text-[#6E6E73] dark:text-[#A1A1A6]"
+                      className="px-4 py-12 text-center text-[14px] text-[#71717A] dark:text-[#A1A1AA]"
                     >
                       {t.noMatchingRowsMsg}
                     </td>
@@ -930,8 +957,16 @@ function BatchDetailWorkspace() {
                   return (
                     <tr
                       key={taskItem.id}
+                      tabIndex={0}
+                      aria-label={taskItem.filename}
                       onClick={() => setDrawerTaskId(taskItem.id)}
-                      className="cursor-pointer transition hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.04]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setDrawerTaskId(taskItem.id);
+                        }
+                      }}
+                      className="cursor-pointer transition hover:bg-[#F4F4F5]/70 focus:bg-[#F4F4F5]/70 focus:outline-none dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.04]"
                     >
                       <td
                         className="px-4 py-3.5"
@@ -939,6 +974,7 @@ function BatchDetailWorkspace() {
                       >
                         <input
                           type="checkbox"
+                          aria-label={taskItem.filename}
                           checked={selectedIds.includes(taskItem.id)}
                           onChange={() => toggleSelect(taskItem.id)}
                           disabled={taskItem.status !== "SUCCEEDED"}
@@ -947,14 +983,16 @@ function BatchDetailWorkspace() {
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                          <span className="tabular-nums mr-1.5 text-[#6E6E73]">#{index + 1}</span>
+                        <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <span className="tabular-nums mr-1.5 text-[#71717A] dark:text-[#A1A1AA]">
+                            #{index + 1}
+                          </span>
                           {taskItem.filename}
                         </div>
-                        <div className="flex items-center gap-2 text-[12px] leading-[1.4] text-[#6E6E73]">
+                        <div className="flex items-center gap-2 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           <span>{formatStage(taskItem.status)}</span>
                           {taskItem.reviewer_notes && (
-                            <span className="line-clamp-1 max-w-[220px] text-[#0071E3] dark:text-[#2997FF]">
+                            <span className="line-clamp-1 max-w-[220px] text-[#09090B] dark:text-[#FAFAFA]">
                               · {taskItem.reviewer_notes}
                             </span>
                           )}
@@ -968,26 +1006,26 @@ function BatchDetailWorkspace() {
                               tier === "S"
                                 ? "bg-emerald-600 text-white"
                                 : tier === "A"
-                                  ? "bg-[#0071E3] text-white"
+                                  ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                                   : tier === "B"
-                                    ? "bg-[#6E6E73] text-white"
+                                    ? "bg-[#71717A] text-white"
                                     : "bg-rose-600 text-white"
                             }`}
                           >
                             {tier}
                           </span>
                           <span
-                            className={`tabular-nums inline-flex min-w-[3.2rem] justify-center rounded-full px-2.5 py-0.5 text-[14px] leading-[1.4] font-semibold ${
+                            className={`tabular-nums inline-flex min-w-[3.2rem] justify-center rounded-md px-2.5 py-0.5 text-[14px] leading-[1.4] font-semibold ${
                               (displayScore ?? 0) >= 85
                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                                 : (displayScore ?? 0) >= 72
-                                  ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                                  : "bg-[#F5F5F7] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                                  ? "bg-[#F4F4F5] text-[#09090B] dark:bg-white/[0.12] dark:text-[#FAFAFA]"
+                                  : "bg-[#F4F4F5] text-[#71717A] dark:bg-white/[0.06] dark:text-[#A1A1AA]"
                             }`}
                           >
                             {displayScore !== null ? displayScore.toFixed(1) : "-"}
                           </span>
-                          <span className="hidden text-[12px] leading-[1.4] font-medium text-[#6E6E73] sm:inline dark:text-[#A1A1A6]">
+                          <span className="hidden text-[12px] leading-[1.4] font-medium text-[#71717A] sm:inline dark:text-[#A1A1AA]">
                             {simActive ? t.whatIfActiveBadge : verdictText}
                           </span>
                         </div>
@@ -998,15 +1036,20 @@ function BatchDetailWorkspace() {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <select
+                          aria-label={t.colPipelineStage}
                           value={taskItem.pipeline_stage || "NEW"}
                           disabled={!canWrite}
                           onChange={(e) =>
                             handleStageChange(taskItem.id, e.target.value as PipelineStage)
                           }
-                          className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                          className="h-8 rounded-lg border border-black/[0.08] bg-[#F4F4F5] px-2.5 text-[12px] leading-[1.4] font-medium text-[#09090B] outline-none disabled:opacity-60 dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                         >
                           {PIPELINE_STAGES.map((stg) => (
-                            <option key={stg} value={stg}>
+                            <option
+                              key={stg}
+                              value={stg}
+                              className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]"
+                            >
                               {formatPipelineStage(stg)}
                             </option>
                           ))}
@@ -1016,7 +1059,7 @@ function BatchDetailWorkspace() {
                       <td className="px-4 py-3.5">
                         {flagCount > 0 ? (
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium ${
                               highFlag
                                 ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
                                 : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
@@ -1034,10 +1077,10 @@ function BatchDetailWorkspace() {
                       </td>
 
                       <td className="px-4 py-3.5 text-right">
-                        <div className="text-[12px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <div className="text-[12px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
                           {formatTier(taskItem.model_tier_used)}
                         </div>
-                        <div className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                        <div className="tabular-nums text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                           {taskItem.latency_ms}ms · {taskItem.token_usage.toLocaleString()} tok
                         </div>
                       </td>
@@ -1049,14 +1092,14 @@ function BatchDetailWorkspace() {
           </div>
         </div>
       ) : (
-        /* Native HTML5 Drag-and-Drop Kanban Board */
+        /* Native HTML5 Drag-and-Drop Kanban Board + Touch Select */
         <div className="space-y-3">
           {canWrite && (
-            <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+            <div className="hidden text-[12px] leading-[1.4] text-[#71717A] md:block dark:text-[#A1A1AA]">
               {t.kanbanDragHint}
             </div>
           )}
-          <div className="grid gap-4 md:grid-cols-5">
+          <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 md:grid md:grid-cols-5 md:gap-4 md:overflow-visible md:pb-0">
             {PIPELINE_STAGES.map((stage, stageIdx) => {
               const colItems = visibleTasks.filter(
                 ({ task: item }) => (item.pipeline_stage || "NEW") === stage
@@ -1090,24 +1133,24 @@ function BatchDetailWorkspace() {
                       }
                     }
                   }}
-                  className={`flex min-h-[260px] flex-col rounded-2xl border p-3.5 transition ${
+                  className={`flex min-h-[260px] min-w-[260px] shrink-0 snap-start flex-col rounded-xl border p-3.5 transition md:min-w-0 ${
                     isDropTarget
-                      ? "border-[#0071E3] bg-[#0071E3]/[0.04] ring-2 ring-[#0071E3]/30 dark:border-[#2997FF] dark:bg-[#2997FF]/[0.06]"
-                      : "border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]"
+                      ? "border-[#09090B] bg-[#F4F4F5] ring-2 ring-[#09090B]/20 dark:border-[#FAFAFA] dark:bg-[#18181B] dark:ring-[#FAFAFA]/20"
+                      : "border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#111113]"
                   }`}
                 >
                   <div className="mb-3 flex items-center justify-between px-1">
-                    <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                       {formatPipelineStage(stage)}
                     </span>
-                    <span className="tabular-nums rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]">
+                    <span className="tabular-nums rounded-md bg-[#F4F4F5] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                       {colItems.length}
                     </span>
                   </div>
 
                   <div className="flex-1 space-y-2.5">
                     {colItems.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-black/[0.08] py-8 text-center text-[12px] leading-[1.4] text-[#6E6E73] dark:border-white/[0.1]">
+                      <div className="rounded-lg border border-dashed border-black/[0.08] py-8 text-center text-[12px] leading-[1.4] text-[#71717A] dark:border-white/[0.1] dark:text-[#A1A1AA]">
                         {t.emptyBoardColumn}
                       </div>
                     ) : (
@@ -1117,6 +1160,9 @@ function BatchDetailWorkspace() {
                         return (
                           <div
                             key={item.id}
+                            tabIndex={0}
+                            role="button"
+                            aria-label={item.filename}
                             draggable={canWrite}
                             onDragStart={(e) => {
                               if (!canWrite) return;
@@ -1129,7 +1175,13 @@ function BatchDetailWorkspace() {
                               setDragOverStage(null);
                             }}
                             onClick={() => setDrawerTaskId(item.id)}
-                            className={`space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 transition hover:border-black/20 dark:border-white/[0.08] dark:bg-black/40 dark:hover:border-white/25 ${
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setDrawerTaskId(item.id);
+                              }
+                            }}
+                            className={`space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F4F4F5]/70 p-3 transition hover:border-black/20 focus:border-[#09090B] focus:outline-none dark:border-white/[0.08] dark:bg-[#18181B] dark:hover:border-white/25 dark:focus:border-[#FAFAFA] ${
                               canWrite ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                             } ${
                               isDragging ? "opacity-50" : ""
@@ -1138,19 +1190,19 @@ function BatchDetailWorkspace() {
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex min-w-0 items-start gap-1.5">
                                 {canWrite && (
-                                  <GripVertical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6E6E73]" />
+                                  <GripVertical className="mt-0.5 hidden h-3.5 w-3.5 shrink-0 text-[#71717A] md:block dark:text-[#A1A1AA]" />
                                 )}
-                                <span className="line-clamp-2 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                <span className="line-clamp-2 text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
                                   {item.filename}
                                 </span>
                               </div>
                               <span
-                                className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[12px] leading-[1.4] font-semibold ${
+                                className={`tabular-nums shrink-0 rounded-md px-2 py-0.5 text-[12px] leading-[1.4] font-semibold ${
                                   tier === "S"
                                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                                     : tier === "A"
-                                      ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                                      : "bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                                      ? "bg-white text-[#09090B] dark:bg-white/[0.12] dark:text-[#FAFAFA]"
+                                      : "bg-black/[0.06] text-[#71717A] dark:bg-white/[0.06] dark:text-[#A1A1AA]"
                                 }`}
                               >
                                 {displayScore !== null ? displayScore.toFixed(1) : "-"}
@@ -1158,25 +1210,48 @@ function BatchDetailWorkspace() {
                             </div>
 
                             <div
-                              className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]"
+                              className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4]"
                               onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
                             >
                               <button
                                 type="button"
                                 onClick={() => setDrawerTaskId(item.id)}
-                                className="font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                                className="font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                               >
                                 {t.inspectBtn}
                               </button>
-                              {canWrite && nextStage && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleStageChange(item.id, nextStage)}
-                                  className="inline-flex items-center gap-0.5 rounded-full bg-white px-2.5 py-0.5 font-medium text-[#1D1D1F] shadow-sm hover:bg-black/[0.04] dark:bg-[#161617] dark:text-[#F5F5F7]"
-                                >
-                                  <span>{formatPipelineStage(nextStage)}</span>
-                                  <ChevronRight className="h-3 w-3" />
-                                </button>
+                              {canWrite && (
+                                <>
+                                  {nextStage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStageChange(item.id, nextStage)}
+                                      className="hidden items-center gap-0.5 rounded-md bg-white px-2 py-0.5 font-medium text-[#09090B] shadow-sm hover:bg-black/[0.04] md:inline-flex dark:bg-[#111113] dark:text-[#FAFAFA]"
+                                    >
+                                      <span>{formatPipelineStage(nextStage)}</span>
+                                      <ChevronRight className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                  <select
+                                    aria-label={t.colPipelineStage}
+                                    value={item.pipeline_stage || "NEW"}
+                                    onChange={(e) =>
+                                      handleStageChange(item.id, e.target.value as PipelineStage)
+                                    }
+                                    className="h-7 rounded-md border border-black/[0.08] bg-white px-2 text-[12px] font-medium text-[#09090B] outline-none md:hidden dark:border-white/[0.14] dark:bg-[#111113] dark:text-[#FAFAFA]"
+                                  >
+                                    {PIPELINE_STAGES.map((stg) => (
+                                      <option
+                                        key={stg}
+                                        value={stg}
+                                        className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]"
+                                      >
+                                        {formatPipelineStage(stg)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </>
                               )}
                             </div>
                           </div>

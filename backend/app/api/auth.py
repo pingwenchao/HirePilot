@@ -489,6 +489,7 @@ async def issue_resource_token(
         current_user.id,
         payload.resource_type,
         payload.resource_id,
+        token_version=current_user.token_version,
     )
     return ResourceTokenResponse(
         token=token,
@@ -503,6 +504,14 @@ async def test_byok_connection(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ByokTestResponse:
     await enforce_rate_limit(request, bucket="auth_byok_test", max_requests=12, window_seconds=600)
+    if current_user.role == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "GUEST_UPGRADE_REQUIRED",
+                "message": "Upgrade your Guest Sandbox to a registered account before configuring BYOK.",
+            },
+        )
 
     prefs = current_user.preferences_json if isinstance(current_user.preferences_json, dict) else {}
     base_url = (payload.base_url or str(prefs.get("byok_base_url") or "")).strip() or "https://api.openai.com/v1"

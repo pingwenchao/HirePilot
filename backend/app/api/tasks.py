@@ -337,6 +337,11 @@ async def rerun_task(
     batch.completed_files = int(completed_q.scalar_one())
     batch.failed_files = int(failed_q.scalar_one())
     batch.status = "RUNNING"
+    override, byok_src = resolve_effective_byok_override(current_user, ws)
+    if override is not None:
+        batch.billing_mode = "workspace_byok" if byok_src == "workspace" else "personal_byok"
+    else:
+        batch.billing_mode = "free"
     await consume_free_resume_quota(db, current_user, 1, workspace=ws)
     await db.commit()
 

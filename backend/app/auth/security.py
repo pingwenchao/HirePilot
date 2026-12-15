@@ -173,6 +173,7 @@ def create_resource_token(
     resource_type: Literal["batch", "task"],
     resource_id: UUID,
     *,
+    token_version: int = 1,
     ttl_seconds: int | None = None,
 ) -> str:
     settings = get_settings()
@@ -183,6 +184,7 @@ def create_resource_token(
         "scope": "resource",
         "rtype": resource_type,
         "rid": str(resource_id),
+        "tv": int(token_version),
         "iat": now,
         "exp": now + max(30, ttl),
     }

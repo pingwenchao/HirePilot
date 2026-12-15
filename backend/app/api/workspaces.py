@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -587,12 +587,18 @@ async def list_workspace_invites(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceInviteListResponse:
     await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    now = datetime.now(UTC)
     rows = (
         await db.execute(
             select(WorkspaceInvite)
             .where(
                 WorkspaceInvite.workspace_id == workspace_id,
                 WorkspaceInvite.revoked.is_(False),
+                or_(WorkspaceInvite.expires_at.is_(None), WorkspaceInvite.expires_at > now),
+                or_(
+                    WorkspaceInvite.max_uses.is_(None),
+                    WorkspaceInvite.used_count < WorkspaceInvite.max_uses,
+                ),
             )
             .order_by(desc(WorkspaceInvite.created_at))
             .limit(30)

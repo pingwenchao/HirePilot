@@ -65,11 +65,12 @@ function normalizeWeightsTo100(raw: CustomWeights): CustomWeights {
 
 interface Props {
   open: boolean;
+  initialPreset?: JdPresetKey | null;
   onClose: () => void;
   onBatchCreated: (batchId: string) => void;
 }
 
-export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
+export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCreated }: Props) {
   const { user, refreshUser } = useAuth();
   const { activeWorkspace, canWrite } = useWorkspace();
   const { locale, t, formatDimension } = useI18n();
@@ -114,6 +115,12 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
   useEffect(() => {
     if (!open) return;
+    if (initialPreset) {
+      setSelectedPreset(initialPreset);
+      setSelectedTemplateId(null);
+      setJobTitle(JD_PRESETS[locale][initialPreset].title);
+      setJdText(JD_PRESETS[locale][initialPreset].jd);
+    }
     listJobTemplates().then(setSavedTemplates).catch(() => {});
     if (user?.preferences.default_weights) {
       setWeights(user.preferences.default_weights);
@@ -124,7 +131,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, user?.preferences.default_weights]);
+  }, [open, initialPreset, locale, user?.preferences.default_weights]);
 
   if (!open || !canWrite) return null;
 
@@ -284,6 +291,8 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   };
 
   const normalizedWeights = normalizeWeightsTo100(weights);
+  const quotaTabTarget = user?.role === "guest" ? "profile" : "byok";
+  const quotaActionLabel = user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn;
 
   return (
     <div
@@ -294,14 +303,14 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-2xl flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#0B0B0C]"
+        className="flex h-full w-full max-w-2xl flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#09090B]"
       >
-        <div className="flex items-center justify-between border-b border-black/[0.07] px-6 py-4 dark:border-white/[0.1]">
-          <div>
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 py-4 sm:px-6 dark:border-white/[0.1]">
+          <div className="min-w-0">
+            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.newBatchDrawerTitle}
             </h2>
-            <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+            <p className="text-[12px] leading-[1.45] text-[#71717A] dark:text-[#A1A1AA]">
               {t.newBatchDrawerSubtitle}
             </p>
           </div>
@@ -310,24 +319,25 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
             disabled={submitting}
             onClick={onClose}
             aria-label={t.closeBtn}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] disabled:opacity-40 dark:border-white/[0.12] dark:text-[#A1A1A6]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/[0.08] text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#09090B] disabled:opacity-40 dark:border-white/[0.12] dark:text-[#A1A1AA] dark:hover:bg-white/[0.06]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 space-y-6 overflow-y-auto p-6">
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
           {error && (
             <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[14px] leading-[1.5] text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300">
               <div>{error}</div>
               {quotaBlocked && (
                 <button
                   type="button"
-                  onClick={() => openAccountSettingsModal("byok")}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                  onClick={() => openAccountSettingsModal(quotaTabTarget)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
-                  <span>{t.connectByokBtn}</span>
+                  <span>{quotaActionLabel}</span>
                 </button>
               )}
             </div>
@@ -336,7 +346,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
           {/* Role & JD */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {t.sectionRoleJd}
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -345,10 +355,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     key={key}
                     type="button"
                     onClick={() => handleSelectPreset(key)}
-                    className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-lg px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
                       selectedPreset === key && !selectedTemplateId
-                        ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                        : "bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#A1A1A6]"
+                        ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        : "bg-[#F4F4F5] text-[#52525B] hover:text-[#09090B] dark:bg-white/[0.08] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                     }`}
                   >
                     {JD_PRESETS[locale][key].label}
@@ -359,17 +369,17 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
             {savedTemplates.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.myTemplatesLabel}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {savedTemplates.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
                         selectedTemplateId === tpl.id
-                          ? "border-[#0071E3] bg-[#0071E3]/10 text-[#0071E3] dark:border-[#2997FF] dark:text-[#2997FF]"
-                          : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                          ? "border-[#09090B] bg-[#09090B]/[0.06] text-[#09090B] dark:border-[#FAFAFA] dark:bg-white/[0.1] dark:text-[#FAFAFA]"
+                          : "border-black/[0.08] bg-white text-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
                       }`}
                     >
                       <button
@@ -383,7 +393,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                         type="button"
                         onClick={() => handleDeleteTemplate(tpl.id)}
                         aria-label={t.deleteBtn}
-                        className="text-[#6E6E73] hover:text-rose-600"
+                        className="text-[#71717A] hover:text-rose-600 dark:text-[#A1A1AA]"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -394,7 +404,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
             )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                 {t.labelJobTitle}
               </label>
               <input
@@ -403,38 +413,38 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                 onChange={(e) => setJobTitle(e.target.value)}
                 placeholder={t.placeholderJobTitle}
                 maxLength={128}
-                className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/60 px-3.5 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7] dark:focus:bg-[#1C1C1E]"
+                className="h-9 w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.labelJdAndRedFlags}
                 </label>
                 <button
                   type="button"
                   onClick={() => setShowSaveTemplate((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                  className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" />
                   <span>{t.saveTemplateToggle}</span>
                 </button>
               </div>
               {showSaveTemplate && (
-                <div className="mb-2.5 flex gap-2">
+                <div className="mb-2.5 flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={templateName}
                     onChange={(e) => setTemplateName(e.target.value)}
                     placeholder={t.templateNamePlaceholder}
-                    className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-black/[0.1] bg-white px-3 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
                   />
                   <button
                     type="button"
                     disabled={savingTemplate || !templateName.trim()}
                     onClick={handleSaveTemplate}
-                    className="inline-flex h-9 items-center gap-1 rounded-full bg-[#0071E3] px-3.5 text-[12px] font-medium text-white disabled:opacity-50 dark:bg-[#2997FF] dark:text-[#1D1D1F]"
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#09090B] px-3.5 text-[12px] font-medium text-white disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   >
                     {savingTemplate && <Loader2 className="h-3 w-3 animate-spin" />}
                     <span>{t.templateSaveBtn}</span>
@@ -445,35 +455,35 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                 rows={5}
                 value={jdText}
                 onChange={(e) => setJdText(e.target.value)}
-                className="w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                className="w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
             {/* Collapsible Custom Weights */}
-            <div className="rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 p-3.5 dark:border-white/[0.08] dark:bg-[#161617]">
+            <div className="rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-3.5 dark:border-white/[0.08] dark:bg-[#111113]">
               <button
                 type="button"
                 onClick={() => setShowCustomWeights((prev) => !prev)}
-                className="flex w-full items-center justify-between text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]"
+                className="flex w-full items-center justify-between gap-2 text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]"
               >
-                <span className="inline-flex items-center gap-2">
-                  <SlidersHorizontal className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                <span className="flex min-w-0 flex-wrap items-center gap-2 text-left">
+                  <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
                   <span>{t.customWeightsToggle}</span>
-                  <span className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <span className="tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                     ({normalizedWeights.experience}/{normalizedWeights.project_depth}/
                     {normalizedWeights.impact}/{normalizedWeights.originality})
                   </span>
                 </span>
                 {showCustomWeights ? (
-                  <ChevronUp className="h-4 w-4 text-[#6E6E73]" />
+                  <ChevronUp className="h-4 w-4 shrink-0 text-[#71717A]" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 text-[#6E6E73]" />
+                  <ChevronDown className="h-4 w-4 shrink-0 text-[#71717A]" />
                 )}
               </button>
 
               {showCustomWeights && (
                 <div className="mt-3.5 space-y-3 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                  <div className="flex items-center justify-between text-[12px] leading-[1.4] text-[#6E6E73]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                     <span>{t.customWeightsHint}</span>
                     <button
                       type="button"
@@ -481,7 +491,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                         setWeights(DEFAULT_WEIGHTS);
                         setWeightsModified(false);
                       }}
-                      className="font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                      className="font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                     >
                       {t.customWeightsReset}
                     </button>
@@ -494,10 +504,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     ).map((key) => (
                       <div key={key} className="space-y-1">
                         <div className="flex justify-between text-[12px] leading-[1.4]">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span className="text-[#09090B] dark:text-[#FAFAFA]">
                             {formatDimension(key)}
                           </span>
-                          <span className="tabular-nums font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span className="tabular-nums font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                             {normalizedWeights[key]}%
                           </span>
                         </div>
@@ -508,7 +518,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                           step={5}
                           value={weights[key]}
                           onChange={(e) => handleWeightChange(key, Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-black/10 accent-[#0071E3] dark:bg-white/15 dark:accent-[#2997FF]"
+                          className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-black/10 accent-[#09090B] dark:bg-white/15 dark:accent-[#FAFAFA]"
                         />
                       </div>
                     ))}
@@ -521,10 +531,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
           {/* Candidate Input */}
           <div className="space-y-4 border-t border-black/[0.07] pt-5 dark:border-white/[0.1]">
             {user?.quota && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#161617]">
-                <span className="text-[#6E6E73] dark:text-[#A1A1A6]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#111113]">
+                <span className="text-[#52525B] dark:text-[#A1A1AA]">
                   {activeWorkspace?.byok_enabled
-                    ? t.drawerByokUnlimited(50)
+                    ? `${t.wsHeaderTeamByok} · ${t.drawerByokUnlimited(50)}`
                     : user.quota.byok_unlocked
                       ? t.drawerByokUnlimited(user.quota.max_files_per_batch)
                       : t.drawerFreeRemaining(
@@ -540,27 +550,27 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                 {!activeWorkspace?.byok_enabled && !user.quota.byok_unlocked && (
                   <button
                     type="button"
-                    onClick={() => openAccountSettingsModal("byok")}
-                    className="inline-flex items-center gap-1 font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                    onClick={() => openAccountSettingsModal(quotaTabTarget)}
+                    className="inline-flex items-center gap-1 font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                   >
                     <KeyRound className="h-3 w-3" />
-                    <span>{t.connectByokBtn}</span>
+                    <span>{quotaActionLabel}</span>
                   </button>
                 )}
               </div>
             )}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {t.sectionCandidateInput}
               </span>
-              <div className="inline-flex rounded-full bg-[#F5F5F7] p-0.5 dark:bg-[#161617]">
+              <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5 dark:bg-[#111113]">
                 <button
                   type="button"
                   onClick={() => setInputMode("files")}
-                  className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                     inputMode === "files"
-                      ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
-                      : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                      ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                      : "text-[#71717A] dark:text-[#A1A1AA]"
                   }`}
                 >
                   {t.tabUploadFiles}
@@ -568,10 +578,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                 <button
                   type="button"
                   onClick={() => setInputMode("paste")}
-                  className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
                     inputMode === "paste"
-                      ? "bg-white text-[#1D1D1F] shadow-sm dark:bg-[#2C2C2E] dark:text-white"
-                      : "text-[#6E6E73] dark:text-[#A1A1A6]"
+                      ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                      : "text-[#71717A] dark:text-[#A1A1AA]"
                   }`}
                 >
                   {t.tabPasteText}
@@ -593,17 +603,17 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     setDragOver(false);
                     mergeSelectedFiles(e.dataTransfer.files);
                   }}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-7 text-center transition ${
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center transition ${
                     dragOver
-                      ? "border-[#0071E3] bg-[#0071E3]/[0.06] dark:border-[#2997FF] dark:bg-[#2997FF]/10"
-                      : "border-black/15 bg-[#F5F5F7]/60 hover:border-[#0071E3] dark:border-white/15 dark:bg-[#161617]"
+                      ? "border-[#09090B] bg-black/[0.04] dark:border-[#FAFAFA] dark:bg-white/[0.06]"
+                      : "border-black/15 bg-[#FAFAFA] hover:border-[#09090B] dark:border-white/15 dark:bg-[#111113] dark:hover:border-[#FAFAFA]"
                   }`}
                 >
-                  <UploadCloud className="mb-2 h-7 w-7 text-[#0071E3] dark:text-[#2997FF]" />
-                  <p className="text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  <UploadCloud className="mb-2 h-7 w-7 text-[#09090B] dark:text-[#FAFAFA]" />
+                  <p className="text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
                     {t.dropzonePrimary}
                   </p>
-                  <p className="mt-1 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                     {t.dropzoneSecondary}
                   </p>
                   <input
@@ -621,7 +631,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
                 {files.length > 0 && (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[12px] leading-[1.4] text-[#6E6E73]">
+                    <div className="flex items-center justify-between text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                       <span>{t.filesStaged(files.length)}</span>
                       <button
                         type="button"
@@ -635,17 +645,18 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                       {files.map((f, idx) => (
                         <div
                           key={`${f.name}-${idx}`}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] text-[#1D1D1F] dark:border-white/[0.1] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 text-[12px] leading-[1.4] text-[#09090B] dark:border-white/[0.1] dark:bg-[#111113] dark:text-[#FAFAFA]"
                         >
-                          <FileText className="h-3 w-3 text-[#6E6E73]" />
+                          <FileText className="h-3 w-3 shrink-0 text-[#71717A] dark:text-[#A1A1AA]" />
                           <span className="max-w-[160px] truncate">{f.name}</span>
-                          <span className="rounded bg-black/[0.06] px-1 text-[12px] font-medium text-[#6E6E73] dark:bg-white/[0.1] dark:text-[#A1A1A6]">
+                          <span className="rounded bg-black/[0.06] px-1 text-[12px] font-medium text-[#71717A] dark:bg-white/[0.1] dark:text-[#A1A1AA]">
                             {getFileBadge(f.name)}
                           </span>
                           <button
                             type="button"
                             onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
-                            className="text-[#6E6E73] hover:text-rose-600"
+                            aria-label={t.deleteBtn}
+                            className="text-[#71717A] hover:text-rose-600 dark:text-[#A1A1AA]"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -658,7 +669,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
             ) : (
               <div className="space-y-3">
                 <div>
-                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73]">
+                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                     {t.pasteNameLabel}
                   </label>
                   <input
@@ -666,11 +677,11 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     value={pasteFilename}
                     onChange={(e) => setPasteFilename(e.target.value)}
                     placeholder={t.pasteNamePlaceholder}
-                    className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    className="h-9 w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3 text-[14px] leading-[1.4] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#6E6E73]">
+                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                     {t.pasteTextLabel}
                   </label>
                   <textarea
@@ -678,26 +689,27 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     value={pasteContent}
                     onChange={(e) => setPasteContent(e.target.value)}
                     placeholder={t.pasteTextPlaceholder}
-                    className="w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    className="w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
                   />
                 </div>
               </div>
             )}
           </div>
+          </div>
 
-          <div className="flex items-center justify-end gap-3 border-t border-black/[0.07] pt-4 dark:border-white/[0.1]">
+          <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-black/[0.07] bg-white/95 px-5 py-3.5 backdrop-blur-md sm:px-6 dark:border-white/[0.1] dark:bg-[#09090B]/95">
             <button
               type="button"
               disabled={submitting}
               onClick={onClose}
-              className="inline-flex h-10 items-center rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+              className="inline-flex h-9 items-center rounded-lg border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
             >
               {t.closeBtn}
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#09090B] px-5 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-[#18181B] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{submitting ? t.submittingBtn : t.startBatchBtn}</span>

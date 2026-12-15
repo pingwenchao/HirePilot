@@ -6,6 +6,7 @@ export type PipelineStage = "NEW" | "SHORTLISTED" | "INTERVIEWING" | "OFFER" | "
 export interface BatchListItem {
   id: string;
   job_title: string;
+  billing_mode?: string;
   status: string;
   total_files: number;
   completed_files: number;
@@ -90,6 +91,7 @@ export interface BatchDetail {
   job_title: string;
   jd_text: string;
   rubric_json: Record<string, unknown> | null;
+  billing_mode?: string;
   status: string;
   total_files: number;
   completed_files: number;
@@ -372,6 +374,7 @@ export interface AgentTrace {
   github_status: string;
   reflection_loops: number;
   model_tier_used: string;
+  execution_mode?: string;
   degraded: boolean;
   timings_ms: {
     parse?: number;
@@ -532,11 +535,18 @@ async function apiFetch(
       headers.set("X-Workspace-ID", wsId);
     }
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    cache: init.cache ?? "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      cache: init.cache ?? "no-store",
+    });
+  } catch {
+    throw new ApiError("Unable to reach server. Please check your connection.", 0, {
+      code: "NETWORK_ERROR",
+    });
+  }
   if (res.status === 401 && options?.emitUnauthorized !== false && typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("hirepilot:unauthorized"));
   }
@@ -582,6 +592,7 @@ async function buildApiError(res: Response, fallback: string): Promise<ApiError>
     const parsed = JSON.parse(text) as {
       detail?:
         | string
+        | Array<{ loc?: Array<string | number>; msg?: string }>
         | {
             code?: string;
             message?: string;
@@ -590,6 +601,23 @@ async function buildApiError(res: Response, fallback: string): Promise<ApiError>
           };
     };
     const detail = parsed?.detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((entry) => {
+          const field = Array.isArray(entry?.loc)
+            ? entry.loc
+                .filter((p) => p !== "body" && p !== "query" && p !== "path")
+                .join(".")
+            : "";
+          const msg = entry?.msg || "";
+          return field && msg ? `${field}: ${msg}` : msg;
+        })
+        .filter(Boolean);
+      return new ApiError(
+        messages.join("; ") || `${fallback} (${res.status})`,
+        res.status
+      );
+    }
     if (detail && typeof detail === "object") {
       return new ApiError(detail.message || `${fallback} (${res.status})`, res.status, {
         code: detail.code,
@@ -801,10 +829,14 @@ export async function getPublicShare(token: string): Promise<PublicShareResponse
 export async function listBatchesPage(params?: {
   limit?: number;
   offset?: number;
+  q?: string;
+  status?: string;
 }): Promise<{ items: BatchListItem[]; has_more: boolean }> {
   const qs = new URLSearchParams();
   if (params?.limit) qs.set("limit", String(params.limit));
   if (params?.offset) qs.set("offset", String(params.offset));
+  if (params?.q && params.q.trim()) qs.set("q", params.q.trim());
+  if (params?.status && params.status !== "ALL") qs.set("status", params.status);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await apiFetch(`/api/v1/batches${suffix}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to list batches"));

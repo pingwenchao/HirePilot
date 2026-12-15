@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 class BatchCreateResponse(BaseModel):
     batch_id: UUID
     job_title: str
+    billing_mode: str = "free"
     status: str
     total_files: int
     cached_files: int
@@ -41,6 +42,7 @@ class BatchDetailResponse(BaseModel):
     job_title: str
     jd_text: str
     rubric_json: dict[str, Any] | None = None
+    billing_mode: str = "free"
     status: str
     total_files: int
     completed_files: int
@@ -91,6 +93,7 @@ class RetryFailedResponse(BaseModel):
 class BatchListItem(BaseModel):
     id: str
     job_title: str
+    billing_mode: str = "free"
     status: str
     total_files: int
     completed_files: int
@@ -357,6 +360,7 @@ class PublicShareBatchOut(BaseModel):
     job_title: str
     jd_text: str
     rubric_json: dict[str, Any] | None = None
+    billing_mode: str = "free"
     status: str
     total_files: int
     completed_files: int

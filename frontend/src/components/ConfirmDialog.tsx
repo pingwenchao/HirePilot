@@ -49,15 +49,15 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border border-black/[0.08] bg-white p-6 shadow-2xl dark:border-white/[0.12] dark:bg-[#161617]"
+        className="w-full max-w-md rounded-2xl border border-black/[0.08] bg-white p-5 shadow-2xl sm:p-6 dark:border-white/[0.12] dark:bg-[#111113]"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div
-              className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+              className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                 destructive
                   ? "bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
-                  : "bg-[#0071E3]/10 text-[#0071E3] dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
+                  : "bg-[#F4F4F5] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
               }`}
             >
               <AlertTriangle className="h-4 w-4" />
@@ -65,11 +65,11 @@ export function ConfirmDialog({
             <div>
               <h3
                 id="confirm-dialog-title"
-                className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]"
+                className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]"
               >
                 {title}
               </h3>
-              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
                 {description}
               </p>
             </div>
@@ -80,7 +80,7 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onCancel}
             aria-label={cancelLabel}
-            className="rounded-full p-1 text-[#6E6E73] hover:bg-black/[0.05] hover:text-[#1D1D1F] disabled:opacity-40 dark:text-[#A1A1A6] dark:hover:bg-white/[0.08]"
+            className="shrink-0 rounded-lg p-1 text-[#71717A] hover:bg-black/[0.05] hover:text-[#09090B] disabled:opacity-40 dark:text-[#A1A1AA] dark:hover:bg-white/[0.08]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -91,7 +91,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="inline-flex h-9 items-center rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-[#F5F5F7] disabled:opacity-40 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+            className="inline-flex h-9 items-center rounded-lg border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-[#F4F4F5] disabled:opacity-40 dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
           >
             {cancelLabel}
           </button>
@@ -99,10 +99,10 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[14px] leading-[1.4] font-medium text-white transition disabled:opacity-50 ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-[14px] leading-[1.4] font-medium text-white transition disabled:opacity-50 ${
               destructive
                 ? "bg-rose-600 hover:bg-rose-700"
-                : "bg-[#1D1D1F] hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                : "bg-[#09090B] hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
             }`}
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

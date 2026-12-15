@@ -19,10 +19,12 @@ from app.agent.graph import (
     escape_resume_delimiters,
     infer_role_category,
 )
-from app.auth.deps import get_current_user
+from app.auth.deps import get_current_user, get_user_from_header_or_resource_token
 from app.auth.rate_limit import _client_ip
 from app.auth.security import (
     create_access_token,
+    create_resource_token,
+    decode_token,
     decrypt_secret,
     encrypt_secret,
     validate_runtime_security,
@@ -476,3 +478,149 @@ def test_alembic_revisions_fit_varchar32_and_form_single_linear_chain() -> None:
     heads = [r for r, ch in children.items() if not ch]
     assert len(heads) == 1
     assert all(len(ch) <= 1 for ch in children.values())
+
+
+@pytest.mark.asyncio
+async def test_guest_rejected_on_byok_test_and_resource_token_enforces_token_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    from app.db.session import get_db
+    from app.main import create_app
+
+    uid = uuid4()
+    guest = SimpleNamespace(
+        id=uid,
+        role="guest",
+        token_version=2,
+        free_resumes_used=0,
+        free_ai_calls_used=0,
+        preferences_json={},
+    )
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: guest
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+    monkeypatch.setattr("app.api.auth.enforce_rate_limit", AsyncMock())
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        resp = await ac.post(
+            "/api/v1/auth/byok/test",
+            json={"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-123456"},
+        )
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "GUEST_UPGRADE_REQUIRED"
+
+    # Resource token includes token_version and stale tv fails verification
+    bid = uuid4()
+    stale_token = create_resource_token(uid, "batch", bid, token_version=1)
+    payload = decode_token(stale_token)
+    assert payload["tv"] == 1
+
+    fake_db = MagicMock()
+    fake_db.get = AsyncMock(return_value=guest)
+    fake_req = Request({"type": "http", "headers": []})
+    with pytest.raises(HTTPException) as exc_info:
+        await get_user_from_header_or_resource_token(
+            resource_type="batch",
+            resource_id=bid,
+            request=fake_req,
+            token_query=stale_token,
+            db=fake_db,
+        )
+    assert exc_info.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_includes_role_category_and_rerun_resets_cleared_byok_billing_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.tasks import rerun_task
+    from app.rag.retriever import hybrid_search_benchmarks
+
+    fake_row = SimpleNamespace(
+        id=uuid4(),
+        content="Built LangGraph + Redis Streams pipeline",
+        tier_label="S",
+        section_type="project",
+        bm25_rank=1,
+        vec_rank=1,
+        rrf_score=0.03,
+    )
+    fake_exec_res = MagicMock()
+    fake_exec_res.fetchall.return_value = [fake_row]
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=fake_exec_res)
+
+    fake_embedder = MagicMock()
+    fake_embedder.embed_text = AsyncMock(return_value=[0.1, 0.2])
+    fake_reranker = MagicMock()
+    fake_reranker.rerank = AsyncMock(side_effect=lambda query, candidates, top_n: candidates)
+
+    hits = await hybrid_search_benchmarks(
+        fake_session,
+        query_text="LangGraph Redis",
+        role_category="ai_app",
+        embedding_client=fake_embedder,
+        rerank_client=fake_reranker,
+    )
+    assert len(hits) == 1
+    assert hits[0]["role_category"] == "ai_app"
+
+    # rerun_task resets stale personal_byok -> free when user removed BYOK
+    uid = uuid4()
+    bid = uuid4()
+    tid = uuid4()
+    user = SimpleNamespace(
+        id=uid,
+        role="user",
+        token_version=1,
+        free_resumes_used=0,
+        free_ai_calls_used=0,
+        preferences_json={"byok_enabled": False},
+    )
+    task = SimpleNamespace(
+        id=tid,
+        batch_id=bid,
+        filename="resume.pdf",
+        raw_text="Some text",
+        parsed_sections={},
+        checkpoint_state=None,
+        status="SUCCEEDED",
+        retry_count=0,
+        error_message=None,
+    )
+    batch = SimpleNamespace(
+        id=bid,
+        owner_id=uid,
+        workspace_id=None,
+        billing_mode="personal_byok",
+        completed_files=1,
+        failed_files=0,
+        status="COMPLETED",
+    )
+
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = task
+    batch_res = MagicMock()
+    batch_res.scalar_one_or_none.return_value = batch
+    cnt1 = MagicMock()
+    cnt1.scalar_one.return_value = 0
+    cnt2 = MagicMock()
+    cnt2.scalar_one.return_value = 0
+
+    db = MagicMock()
+    db.execute = AsyncMock(side_effect=[task_res, batch_res, cnt1, cnt2])
+    db.flush = AsyncMock()
+    db.commit = AsyncMock()
+
+    monkeypatch.setattr("app.api.tasks.verify_batch_access", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.api.tasks.consume_free_resume_quota", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.api.tasks.get_redis", lambda: AsyncMock())
+    monkeypatch.setattr("app.api.tasks.ensure_consumer_group", AsyncMock())
+    monkeypatch.setattr("app.api.tasks.enqueue_task", AsyncMock())
+
+    out = await rerun_task(task_id=tid, current_user=user, db=db)
+    assert out.status == "PENDING"
+    assert batch.billing_mode == "free"

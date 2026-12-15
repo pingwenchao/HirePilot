@@ -135,6 +135,8 @@ export function WorkspaceModal({
     if (!open) return;
     setCreateQuotaBlocked(false);
     setConfirmDissolve(false);
+    setConfirmRemoveUserId(null);
+    setConfirmClearByok(false);
     setTestResult(null);
     setTestError(null);
     if (mode === "settings") {
@@ -398,15 +400,15 @@ export function WorkspaceModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.12] dark:bg-[#161617]"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.12] dark:bg-[#111113]"
       >
-        <div className="flex items-center justify-between border-b border-black/[0.07] px-6 py-4 dark:border-white/[0.1]">
-          <div>
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="flex items-center justify-between gap-3 border-b border-black/[0.08] px-4 py-3.5 sm:px-6 sm:py-4 dark:border-white/[0.1]">
+          <div className="min-w-0">
+            <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {modalTitle}
             </h2>
             {(mode === "create" || mode === "join") && (
-              <p className="mt-0.5 text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+              <p className="mt-0.5 text-[12px] leading-[1.45] text-[#71717A] dark:text-[#A1A1AA]">
                 {mode === "create" ? t.wsCreateSubtitle : t.wsJoinSubtitle}
               </p>
             )}
@@ -415,19 +417,19 @@ export function WorkspaceModal({
             type="button"
             onClick={onClose}
             aria-label={t.closeBtn}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-[#6E6E73] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#A1A1A6]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/[0.08] text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#09090B] dark:border-white/[0.12] dark:text-[#A1A1AA] dark:hover:bg-white/[0.06] dark:hover:text-[#FAFAFA]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {(mode === "create" || mode === "join") && isGuest ? (
-          <div className="space-y-4 p-6">
-            <div className="space-y-2 rounded-2xl border border-[#0071E3]/25 bg-[#0071E3]/[0.05] p-5 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08]">
-              <div className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="space-y-4 p-4 sm:p-6">
+            <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#18181B]/70">
+              <div className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
                 {t.wsGuestBlockedTitle}
               </div>
-              <p className="text-[14px] leading-[1.55] text-[#6E6E73] dark:text-[#A1A1A6]">
+              <p className="text-[14px] leading-[1.55] text-[#71717A] dark:text-[#A1A1AA]">
                 {t.wsGuestBlockedDesc}
               </p>
               <div className="pt-2">
@@ -437,7 +439,7 @@ export function WorkspaceModal({
                     onClose();
                     openAccountSettingsModal("profile");
                   }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0071E3] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#0071E3]/90 dark:bg-[#2997FF] dark:text-[#1D1D1F]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                 >
                   <span>{t.guestUpgradeBtn}</span>
                 </button>
@@ -445,10 +447,10 @@ export function WorkspaceModal({
             </div>
           </div>
         ) : mode === "create" ? (
-          <form onSubmit={handleCreate} className="space-y-5 p-6">
+          <form onSubmit={handleCreate} className="space-y-5 p-4 sm:p-6">
             {createQuotaBlocked && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                <span className="text-[#09090B] dark:text-[#FAFAFA]">
                   {t.quotaUnlockCtaDesc}
                 </span>
                 <button
@@ -457,7 +459,7 @@ export function WorkspaceModal({
                     onClose();
                     openAccountSettingsModal("byok");
                   }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   <span>{t.connectByokBtn}</span>
@@ -466,7 +468,7 @@ export function WorkspaceModal({
             )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                 {t.wsNameLabel}
               </label>
               <input
@@ -476,12 +478,12 @@ export function WorkspaceModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t.wsNamePlaceholder}
-                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                 {t.wsDescLabel}
               </label>
               <input
@@ -490,7 +492,7 @@ export function WorkspaceModal({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t.wsDescPlaceholder}
-                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
@@ -498,14 +500,14 @@ export function WorkspaceModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-9 items-center rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+                className="inline-flex h-9 items-center rounded-lg border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
               >
                 {t.confirmCancelBtn}
               </button>
               <button
                 type="submit"
                 disabled={submitting || !name.trim()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{t.wsCreateSubmit}</span>
@@ -513,7 +515,7 @@ export function WorkspaceModal({
             </div>
           </form>
         ) : mode === "join" ? (
-          <form onSubmit={handleJoin} className="space-y-5 p-6">
+          <form onSubmit={handleJoin} className="space-y-5 p-4 sm:p-6">
             <div>
               <input
                 type="text"
@@ -521,7 +523,7 @@ export function WorkspaceModal({
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder={t.wsJoinCodePlaceholder}
-                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 font-mono text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 font-mono text-[14px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
@@ -529,14 +531,14 @@ export function WorkspaceModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-9 items-center rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+                className="inline-flex h-9 items-center rounded-lg border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
               >
                 {t.confirmCancelBtn}
               </button>
               <button
                 type="submit"
                 disabled={submitting || !joinCode.trim()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{t.wsJoinSubmit}</span>
@@ -545,7 +547,7 @@ export function WorkspaceModal({
           </form>
         ) : (
           <>
-            <div className="flex flex-wrap gap-1.5 border-b border-black/[0.06] px-6 py-2.5 dark:border-white/[0.08]">
+            <div className="flex flex-wrap gap-1.5 border-b border-black/[0.08] px-4 py-2.5 sm:px-6 dark:border-white/[0.1]">
               {(
                 [
                   { key: "members", label: t.wsTabMembers, icon: Users },
@@ -557,10 +559,10 @@ export function WorkspaceModal({
                   key={key}
                   type="button"
                   onClick={() => setTab(key)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] leading-[1.4] font-medium transition ${
                     tab === key
-                      ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                      : "bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] dark:bg-black/40 dark:text-[#A1A1A6]"
+                      ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                      : "bg-[#F4F4F5] text-[#71717A] hover:text-[#09090B] dark:bg-[#18181B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -569,10 +571,10 @@ export function WorkspaceModal({
               ))}
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+            <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
               {loadingDetail || !detail ? (
                 <div className="flex justify-center py-12">
-                  <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
+                  <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
                 </div>
               ) : (
                 <>
@@ -580,25 +582,25 @@ export function WorkspaceModal({
                     <div className="space-y-6">
                       {/* Member list */}
                       <div className="space-y-2.5">
-                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                           <span>{t.wsMembersCount(detail.members.length)}</span>
                         </div>
                         <div className="space-y-2">
                           {detail.members.map((m) => (
                             <div
                               key={m.user_id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-black/30"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 px-3.5 py-2.5 dark:border-white/[0.1] dark:bg-[#18181B]/60"
                             >
                               <div className="min-w-0">
-                                <div className="truncate text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                <div className="truncate text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
                                   {m.name}
                                   {m.user_id === user.id && (
-                                    <span className="ml-1.5 text-[12px] text-[#0071E3] dark:text-[#2997FF]">
+                                    <span className="ml-1.5 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                                       {t.youBadge}
                                     </span>
                                   )}
                                 </div>
-                                <div className="truncate text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                                <div className="truncate text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                                   {m.email || formatRole(m.role)}
                                 </div>
                               </div>
@@ -613,14 +615,14 @@ export function WorkspaceModal({
                                         e.target.value as "owner" | "member" | "viewer"
                                       )
                                     }
-                                    className="h-8 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                    className="h-8 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                                   >
-                                    <option value="owner">{t.wsRoleOwner}</option>
-                                    <option value="member">{t.wsRoleMember}</option>
-                                    <option value="viewer">{t.wsRoleViewer}</option>
+                                    <option value="owner" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleOwner}</option>
+                                    <option value="member" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleMember}</option>
+                                    <option value="viewer" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleViewer}</option>
                                   </select>
                                 ) : (
-                                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[12px] font-medium text-[#6E6E73] dark:bg-[#161617] dark:text-[#A1A1A6]">
+                                  <span className="rounded-md bg-white px-2.5 py-0.5 text-[12px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                                     {formatRole(m.role)}
                                   </span>
                                 )}
@@ -634,14 +636,14 @@ export function WorkspaceModal({
                                           setConfirmRemoveUserId(null);
                                           handleRemoveMember(m.user_id);
                                         }}
-                                        className="rounded-full bg-rose-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-rose-700"
+                                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-rose-700"
                                       >
                                         {m.user_id === user.id ? t.wsConfirmLeaveBtn : t.wsConfirmRemoveBtn}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmRemoveUserId(null)}
-                                        className="rounded-full border border-black/[0.08] px-2 py-1 text-[12px] text-[#6E6E73] dark:border-white/[0.12] dark:text-[#A1A1A6]"
+                                        className="rounded-lg border border-black/[0.08] px-2 py-1 text-[12px] text-[#71717A] dark:border-white/[0.12] dark:text-[#A1A1AA]"
                                       >
                                         {t.confirmCancelBtn}
                                       </button>
@@ -650,7 +652,7 @@ export function WorkspaceModal({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmRemoveUserId(m.user_id)}
-                                      className="rounded-full border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                      className="rounded-lg border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
                                     >
                                       {m.user_id === user.id ? t.wsLeaveTeamBtn : t.wsRemoveMemberBtn}
                                     </button>
@@ -664,9 +666,9 @@ export function WorkspaceModal({
 
                       {/* Owner Invite Generator */}
                       {isOwner && (
-                        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.08] dark:bg-black/30">
-                          <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            <UserPlus className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                        <div className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#18181B]/50">
+                          <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                            <UserPlus className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
                             <span>{t.wsInviteCreateTitle}</span>
                           </div>
 
@@ -676,10 +678,10 @@ export function WorkspaceModal({
                               onChange={(e) =>
                                 setInviteRole(e.target.value as "member" | "viewer")
                               }
-                              className="h-9 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                             >
-                              <option value="member">{t.wsRoleMember}</option>
-                              <option value="viewer">{t.wsRoleViewer}</option>
+                              <option value="member" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleMember}</option>
+                              <option value="viewer" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleViewer}</option>
                             </select>
                             <select
                               value={inviteExpiry === null ? "never" : String(inviteExpiry)}
@@ -688,17 +690,17 @@ export function WorkspaceModal({
                                   e.target.value === "never" ? null : Number(e.target.value)
                                 )
                               }
-                              className="h-9 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                             >
-                              <option value="24">{t.shareExpiry24h}</option>
-                              <option value="168">{t.shareExpiry7d}</option>
-                              <option value="never">{t.shareExpiryNever}</option>
+                              <option value="24" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.shareExpiry24h}</option>
+                              <option value="168" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.shareExpiry7d}</option>
+                              <option value="never" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.shareExpiryNever}</option>
                             </select>
                             <button
                               type="button"
                               disabled={creatingInvite}
                               onClick={handleCreateInvite}
-                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                             >
                               {creatingInvite ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -711,19 +713,19 @@ export function WorkspaceModal({
 
                           {invites.length > 0 && (
                             <div className="space-y-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                              <div className="text-[12px] font-medium text-[#6E6E73]">
+                              <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 {t.wsInviteActiveTitle}
                               </div>
                               {invites.map((inv) => (
                                 <div
                                   key={inv.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/50 px-3 py-2 dark:border-white/[0.08] dark:bg-[#161617]"
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 px-3 py-2 dark:border-white/[0.08] dark:bg-[#111113]"
                                 >
                                   <div className="min-w-0">
-                                    <div className="truncate font-mono text-[12px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                    <div className="truncate font-mono text-[12px] text-[#09090B] dark:text-[#FAFAFA]">
                                       /join/{inv.code}
                                     </div>
-                                    <div className="text-[12px] text-[#6E6E73]">
+                                    <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
                                       {formatRole(inv.role)} ·{" "}
                                       {t.wsInviteUsesLabel(inv.used_count, inv.max_uses)}
                                     </div>
@@ -732,7 +734,7 @@ export function WorkspaceModal({
                                     <button
                                       type="button"
                                       onClick={() => handleCopyInvite(inv.code)}
-                                      className="inline-flex h-7 items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                                     >
                                       <Copy className="h-3 w-3" />
                                       <span>{t.wsInviteCopyBtn}</span>
@@ -741,7 +743,7 @@ export function WorkspaceModal({
                                       type="button"
                                       onClick={() => handleRevokeInvite(inv.id)}
                                       aria-label={t.shareRevokeBtn}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#71717A] hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/30"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -757,14 +759,14 @@ export function WorkspaceModal({
 
                   {tab === "byok" && (
                     <form onSubmit={handleSaveByok} className="space-y-4">
-                      <div className="flex items-center gap-2.5 rounded-2xl border border-[#0071E3]/25 bg-[#0071E3]/[0.05] px-4 py-3 text-[12px] leading-[1.45] font-medium text-[#1D1D1F] dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08] dark:text-[#F5F5F7]">
-                        <Sparkles className="h-4 w-4 shrink-0 text-[#0071E3] dark:text-[#2997FF]" />
+                      <div className="flex items-center gap-2.5 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 px-4 py-3 text-[12px] leading-[1.45] font-medium text-[#09090B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#FAFAFA]">
+                        <Sparkles className="h-4 w-4 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
                         <span>{t.wsTeamByokDesc}</span>
                       </div>
 
                       {!isOwner ? (
-                        <div className="rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.08] dark:bg-black/30 dark:text-[#A1A1A6]">
-                          <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 text-[14px] leading-[1.5] text-[#71717A] dark:border-white/[0.1] dark:bg-[#18181B]/60 dark:text-[#A1A1AA]">
+                          <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
                             {detail.byok.byok_enabled
                               ? t.wsTeamByokActiveTag
                               : t.wsTeamByokTitle}
@@ -772,9 +774,9 @@ export function WorkspaceModal({
                           <p className="mt-1 text-[12px]">{t.wsTeamByokOwnerOnly}</p>
                         </div>
                       ) : (
-                        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-black/30">
+                        <div className="space-y-4 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 dark:border-white/[0.1] dark:bg-[#18181B]/60">
                           <div className="space-y-1.5">
-                            <div className="text-[12px] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                            <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                               {t.byokPresetsLabel}
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -788,10 +790,10 @@ export function WorkspaceModal({
                                     setTestResult(null);
                                     setTestError(null);
                                   }}
-                                  className={`rounded-full border px-3 py-1 text-[12px] font-medium transition ${
+                                  className={`rounded-lg border px-3 py-1 text-[12px] font-medium transition ${
                                     byokBaseUrl.trim() === preset.baseUrl
-                                      ? "border-[#1D1D1F] bg-[#1D1D1F] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                                      : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                      ? "border-[#09090B] bg-[#09090B] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                                      : "border-black/[0.08] bg-white text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
                                   }`}
                                 >
                                   {preset.label}
@@ -800,7 +802,7 @@ export function WorkspaceModal({
                             </div>
                           </div>
 
-                          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-[#09090B] dark:text-[#FAFAFA]">
                             <input
                               type="checkbox"
                               checked={byokEnabled}
@@ -812,32 +814,32 @@ export function WorkspaceModal({
 
                           <div className="grid gap-3 sm:grid-cols-2">
                             <div>
-                              <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                              <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 {t.settingsByokBaseUrl}
                               </label>
                               <input
                                 type="url"
                                 value={byokBaseUrl}
                                 onChange={(e) => setByokBaseUrl(e.target.value)}
-                                className="h-9 w-full rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                className="h-9 w-full rounded-lg border border-black/[0.1] bg-white px-3 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.14] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                              <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 {t.settingsByokModel}
                               </label>
                               <input
                                 type="text"
                                 value={byokModel}
                                 onChange={(e) => setByokModel(e.target.value)}
-                                className="h-9 w-full rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                className="h-9 w-full rounded-lg border border-black/[0.1] bg-white px-3 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.14] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                               />
                             </div>
                           </div>
 
                           <div>
                             <div className="mb-1 flex items-center justify-between text-[12px]">
-                              <span className="font-medium text-[#6E6E73]">
+                              <span className="font-medium text-[#71717A] dark:text-[#A1A1AA]">
                                 {t.settingsByokKeyLabel}
                               </span>
                               {detail.byok.byok_has_key && (
@@ -849,14 +851,14 @@ export function WorkspaceModal({
                                         setConfirmClearByok(false);
                                         handleClearByok();
                                       }}
-                                      className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                                      className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
                                     >
                                       {t.byokConfirmClearBtn}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setConfirmClearByok(false)}
-                                      className="text-[12px] text-[#6E6E73] hover:underline"
+                                      className="text-[12px] text-[#71717A] hover:underline dark:text-[#A1A1AA]"
                                     >
                                       {t.confirmCancelBtn}
                                     </button>
@@ -886,7 +888,7 @@ export function WorkspaceModal({
                                     ? t.settingsByokStoredHint(detail.byok.byok_key_hint)
                                     : "sk-..."
                                 }
-                                className="h-9 min-w-[200px] flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                className="h-9 min-w-0 w-full rounded-lg border border-black/[0.1] bg-white px-3 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] sm:flex-1 dark:border-white/[0.14] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                               />
                               <button
                                 type="button"
@@ -894,7 +896,7 @@ export function WorkspaceModal({
                                   testingByok || (!byokApiKey.trim() && !detail.byok.byok_has_key)
                                 }
                                 onClick={handleTestByok}
-                                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[12px] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
                               >
                                 {testingByok && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                 <span>{testingByok ? t.byokTestingBtn : t.byokTestBtn}</span>
@@ -919,7 +921,7 @@ export function WorkspaceModal({
                             <button
                               type="submit"
                               disabled={submitting}
-                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[14px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                             >
                               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                               <span>{t.settingsSaveBtn}</span>
@@ -934,7 +936,7 @@ export function WorkspaceModal({
                     <div className="space-y-6">
                       <form onSubmit={handleSaveGeneral} className="space-y-4">
                         <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                             {t.wsNameLabel}
                           </label>
                           <input
@@ -943,11 +945,11 @@ export function WorkspaceModal({
                             disabled={!isOwner}
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
-                            className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                            className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] disabled:opacity-60 dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                             {t.wsDescLabel}
                           </label>
                           <input
@@ -955,7 +957,7 @@ export function WorkspaceModal({
                             disabled={!isOwner}
                             value={editDesc}
                             onChange={(e) => setEditDesc(e.target.value)}
-                            className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                            className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] disabled:opacity-60 dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                           />
                         </div>
                         {isOwner && (
@@ -963,7 +965,7 @@ export function WorkspaceModal({
                             <button
                               type="submit"
                               disabled={submitting || !editName.trim()}
-                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[14px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                             >
                               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                               <span>{t.wsSaveGeneralBtn}</span>
@@ -973,7 +975,7 @@ export function WorkspaceModal({
                       </form>
 
                       {isOwner && (
-                        <div className="space-y-2.5 rounded-2xl border border-rose-200 bg-rose-50/60 p-4 dark:border-rose-900/40 dark:bg-rose-950/20">
+                        <div className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/60 p-4 dark:border-rose-900/40 dark:bg-rose-950/20">
                           <div className="flex items-center gap-2 text-[14px] font-semibold text-rose-700 dark:text-rose-300">
                             <Shield className="h-4 w-4" />
                             <span>{t.wsDissolveTitle}</span>
@@ -986,7 +988,7 @@ export function WorkspaceModal({
                               type="button"
                               disabled={submitting}
                               onClick={handleDissolve}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-[12px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-[12px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>

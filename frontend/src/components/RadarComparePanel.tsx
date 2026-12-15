@@ -25,8 +25,12 @@ import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { useWorkspace } from "@/lib/workspace";
 
-const COLORS = ["#1d1d1f", "#0071e3", "#10b981"];
-const DARK_COLORS = ["#f5f5f7", "#2997ff", "#34d399"];
+const COLORS = ["#09090b", "#3b82f6", "#10b981"];
+const DARK_COLORS = ["#fafafa", "#60a5fa", "#34d399"];
+
+function truncateLabel(name: string, max = 18): string {
+  return name.length > max ? `${name.slice(0, max - 1)}…` : name;
+}
 
 interface Props {
   batchId: string;
@@ -46,7 +50,7 @@ function resolveWeight(
 
 export function RadarComparePanel({ batchId, candidates, weights, onClose }: Props) {
   const { locale, t, formatDimension, formatPipelineStage, formatTier } = useI18n();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { canWrite } = useWorkspace();
   const { theme } = useTheme();
   const { toast } = useToast();
@@ -91,14 +95,34 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
   const origMax = resolveWeight(weights, "originality", 15);
 
   const dimensions = [
-    { key: "experience", label: `${formatDimension("experience")} (${expMax})`, max: expMax },
-    { key: "project_depth", label: `${formatDimension("project_depth")} (${projMax})`, max: projMax },
-    { key: "impact", label: `${formatDimension("impact")} (${impactMax})`, max: impactMax },
-    { key: "originality", label: `${formatDimension("originality")} (${origMax})`, max: origMax },
+    {
+      key: "experience",
+      shortLabel: formatDimension("experience"),
+      label: `${formatDimension("experience")} (${expMax})`,
+      max: expMax,
+    },
+    {
+      key: "project_depth",
+      shortLabel: formatDimension("project_depth"),
+      label: `${formatDimension("project_depth")} (${projMax})`,
+      max: projMax,
+    },
+    {
+      key: "impact",
+      shortLabel: formatDimension("impact"),
+      label: `${formatDimension("impact")} (${impactMax})`,
+      max: impactMax,
+    },
+    {
+      key: "originality",
+      shortLabel: formatDimension("originality"),
+      label: `${formatDimension("originality")} (${origMax})`,
+      max: origMax,
+    },
   ];
 
   const chartData = dimensions.map((dim) => {
-    const row: Record<string, string | number> = { metric: dim.label };
+    const row: Record<string, string | number> = { metric: dim.shortLabel };
     candidates.forEach((cand, idx) => {
       const raw = Number(cand.sub_scores?.[dim.key] ?? 0);
       row[`c${idx}`] = Math.min(100, Math.max(0, Math.round((raw / dim.max) * 100)));
@@ -106,25 +130,28 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
     return row;
   });
 
+  const quotaTab = user?.role === "guest" ? "profile" : "byok";
+  const quotaBtnLabel = user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn;
+
   return (
-    <div className="space-y-6 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
+    <div className="space-y-6 rounded-xl border border-black/[0.07] bg-white p-4 sm:p-6 dark:border-white/[0.08] dark:bg-[#111113]">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <h3 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
             {t.radarTitle}
           </h3>
-          <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+          <p className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
             {t.radarSubtitle(candidates.length)}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canWrite && (
             <button
               type="button"
               disabled={generating}
               onClick={handleGenerateVerdict}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] leading-[1.4] font-medium text-white transition hover:bg-[#18181B] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
             >
               {generating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -138,7 +165,7 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full border border-black/[0.08] px-3.5 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+            className="h-8 rounded-lg border border-black/[0.08] px-3.5 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
           >
             {t.closeBtn}
           </button>
@@ -147,32 +174,32 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
 
       {/* Executive AI Comparison Verdict */}
       {quotaError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">{quotaError}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+          <span className="text-[#09090B] dark:text-[#FAFAFA]">{quotaError}</span>
           <button
             type="button"
-            onClick={() => openAccountSettingsModal("byok")}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            onClick={() => openAccountSettingsModal(quotaTab)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span>{t.connectByokBtn}</span>
+            <span>{quotaBtnLabel}</span>
           </button>
         </div>
       )}
 
       {verdict && (
-        <div className="space-y-4 rounded-2xl border border-[#0071E3]/25 bg-[#F5F5F7]/70 p-5 dark:border-[#2997FF]/30 dark:bg-black/40">
+        <div className="space-y-4 rounded-xl border border-black/[0.08] bg-[#FAFAFA] p-4 sm:p-5 dark:border-white/[0.1] dark:bg-black/40">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-              <Trophy className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+            <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+              <Trophy className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
               <span>{t.aiVerdictTitle}</span>
             </div>
-            <span className="rounded-full bg-emerald-100 px-3 py-0.5 text-[12px] leading-[1.4] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+            <span className="max-w-full truncate rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[12px] leading-[1.4] font-semibold text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/60 dark:text-emerald-300">
               {t.aiVerdictWinner}: {verdict.winner_filename}
             </span>
           </div>
 
-          <p className="text-[14px] leading-[1.55] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <p className="text-[14px] leading-[1.55] text-[#09090B] dark:text-[#FAFAFA]">
             {verdict.executive_summary}
           </p>
 
@@ -180,25 +207,25 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
             {verdict.candidate_highlights.map((item) => (
               <div
                 key={item.task_id}
-                className="space-y-2 rounded-xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#161617]"
+                className="space-y-2 rounded-xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#111113]"
               >
-                <div className="truncate text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                <div className="truncate text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                   {item.filename}
                 </div>
-                <div className="text-[12px] leading-[1.45] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                <div className="text-[12px] leading-[1.45] text-[#09090B] dark:text-[#FAFAFA]">
                   <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                     {t.aiVerdictStrength}:{" "}
                   </span>
                   {item.strength}
                 </div>
-                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                <div className="text-[12px] leading-[1.45] text-[#52525B] dark:text-[#A1A1AA]">
                   <span className="font-semibold text-amber-700 dark:text-amber-400">
                     {t.aiVerdictRisk}:{" "}
                   </span>
                   {item.risk}
                 </div>
-                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
-                  <span className="font-semibold text-[#0071E3] dark:text-[#2997FF]">
+                <div className="text-[12px] leading-[1.45] text-[#52525B] dark:text-[#A1A1AA]">
+                  <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                     {t.aiVerdictFocus}:{" "}
                   </span>
                   {item.interview_focus}
@@ -213,7 +240,7 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
         {/* Side-by-Side Comparison Matrix */}
         <div className="overflow-x-auto rounded-xl border border-black/[0.06] dark:border-white/[0.08] lg:col-span-6">
           <table className="w-full text-left">
-            <thead className="border-b border-black/[0.06] bg-[#F5F5F7]/70 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:border-white/[0.08] dark:bg-black/30 dark:text-[#A1A1A6]">
+            <thead className="border-b border-black/[0.06] bg-[#FAFAFA] text-[12px] leading-[1.4] font-medium text-[#71717A] dark:border-white/[0.08] dark:bg-black/30 dark:text-[#A1A1AA]">
               <tr>
                 <th className="px-3.5 py-2.5">{t.colRankResume}</th>
                 {candidates.map((c, idx) => (
@@ -229,20 +256,20 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
             </thead>
             <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
               <tr>
-                <td className="px-3.5 py-2.5 font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                <td className="px-3.5 py-2.5 font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.colScore}
                 </td>
                 {candidates.map((c) => (
                   <td
                     key={c.id}
-                    className="tabular-nums px-3.5 py-2.5 font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]"
+                    className="tabular-nums px-3.5 py-2.5 font-semibold text-[#09090B] dark:text-[#FAFAFA]"
                   >
                     {c.final_score !== null ? c.final_score.toFixed(1) : "-"}
                   </td>
                 ))}
               </tr>
               <tr>
-                <td className="px-3.5 py-2.5 font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                <td className="px-3.5 py-2.5 font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.colPipelineStage}
                 </td>
                 {candidates.map((c) => (
@@ -253,7 +280,7 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
               </tr>
               {dimensions.map((dim) => (
                 <tr key={dim.key}>
-                  <td className="px-3.5 py-2.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                  <td className="px-3.5 py-2.5 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                     {dim.label}
                   </td>
                   {candidates.map((c) => {
@@ -261,7 +288,7 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
                     return (
                       <td
                         key={c.id}
-                        className="tabular-nums px-3.5 py-2.5 text-[14px] leading-[1.4] text-[#1D1D1F] dark:text-[#F5F5F7]"
+                        className="tabular-nums px-3.5 py-2.5 text-[14px] leading-[1.4] text-[#09090B] dark:text-[#FAFAFA]"
                       >
                         {Number.isFinite(raw) ? raw.toFixed(1) : "-"}
                       </td>
@@ -270,7 +297,7 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
                 </tr>
               ))}
               <tr>
-                <td className="px-3.5 py-2.5 text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                <td className="px-3.5 py-2.5 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.colModelTier}
                 </td>
                 {candidates.map((c) => (
@@ -286,35 +313,35 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
         {/* Recharts Radar */}
         <div className="h-80 w-full lg:col-span-6">
           <ResponsiveContainer width="100%" height="100%">
-            <RadarChart cx="50%" cy="50%" outerRadius="72%" data={chartData}>
-              <PolarGrid stroke={isDark ? "#27272a" : "#e5e5ea"} />
+            <RadarChart cx="50%" cy="48%" outerRadius="58%" data={chartData}>
+              <PolarGrid stroke={isDark ? "#27272a" : "#e4e4e7"} />
               <PolarAngleAxis
                 dataKey="metric"
-                tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                tick={{ fill: isDark ? "#a1a1aa" : "#71717a", fontSize: 12 }}
               />
               <PolarRadiusAxis
                 angle={30}
                 domain={[0, 100]}
-                tick={{ fill: isDark ? "#6e6e73" : "#a1a1a6", fontSize: 12 }}
+                tick={{ fill: isDark ? "#71717a" : "#a1a1aa", fontSize: 12 }}
               />
               {candidates.map((cand, idx) => (
                 <Radar
                   key={cand.id}
-                  name={`${cand.filename} (${cand.final_score?.toFixed(1) ?? "-"})`}
+                  name={`${truncateLabel(cand.filename)} (${cand.final_score?.toFixed(1) ?? "-"})`}
                   dataKey={`c${idx}`}
                   stroke={palette[idx % palette.length]}
                   strokeWidth={2}
                   fill={palette[idx % palette.length]}
-                  fillOpacity={0.18}
+                  fillOpacity={0.16}
                   isAnimationActive={false}
                 />
               ))}
               <Tooltip
                 contentStyle={{
-                  backgroundColor: isDark ? "#161617" : "#ffffff",
-                  borderColor: isDark ? "#2c2c2e" : "#e5e5ea",
-                  color: isDark ? "#f5f5f7" : "#1d1d1f",
-                  borderRadius: "12px",
+                  backgroundColor: isDark ? "#111113" : "#ffffff",
+                  borderColor: isDark ? "#27272a" : "#e4e4e7",
+                  color: isDark ? "#fafafa" : "#09090b",
+                  borderRadius: "10px",
                   fontSize: "12px",
                 }}
               />

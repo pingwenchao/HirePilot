@@ -433,6 +433,7 @@ async def hybrid_search_benchmarks(
     candidates: list[dict[str, Any]] = [
         {
             "id": str(row.id),
+            "role_category": role_category,
             "content": row.content,
             "tier_label": row.tier_label,
             "section_type": row.section_type,

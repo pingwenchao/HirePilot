@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, KeyRound } from "lucide-react";
 import {
   Bar,
@@ -14,6 +14,7 @@ import {
 import { AuthGate } from "@/components/AuthGate";
 import { AnalyticsSkeleton } from "@/components/Skeletons";
 import { SystemMetricsResponse, getSystemMetrics, openAccountSettingsModal } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { useWorkspace } from "@/lib/workspace";
@@ -28,6 +29,7 @@ export default function AnalyticsPage() {
 
 function AnalyticsWorkspace() {
   const { t, formatPipelineStage, formatTier } = useI18n();
+  const { user } = useAuth();
   const { workspaceVersion } = useWorkspace();
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -35,40 +37,35 @@ function AnalyticsWorkspace() {
   const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const reqIdRef = useRef(0);
+  const prevWsVersionRef = useRef(workspaceVersion);
 
-  const loadMetrics = () => {
+  const loadMetrics = useCallback(() => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setLoadError(false);
     getSystemMetrics()
       .then((res) => {
-        setMetrics(res);
+        if (reqId === reqIdRef.current) setMetrics(res);
       })
       .catch(() => {
-        setLoadError(true);
+        if (reqId === reqIdRef.current) setLoadError(true);
       })
       .finally(() => {
-        setLoading(false);
+        if (reqId === reqIdRef.current) setLoading(false);
       });
-  };
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setLoadError(false);
-    getSystemMetrics()
-      .then((res) => {
-        if (active) setMetrics(res);
-      })
-      .catch(() => {
-        if (active) setLoadError(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    if (prevWsVersionRef.current !== workspaceVersion) {
+      prevWsVersionRef.current = workspaceVersion;
+      setMetrics(null);
+    }
+    loadMetrics();
     return () => {
-      active = false;
+      reqIdRef.current += 1;
     };
-  }, [workspaceVersion]);
+  }, [loadMetrics, workspaceVersion, user?.role, user?.quota?.plan]);
 
   if (loading) {
     return <AnalyticsSkeleton />;
@@ -76,14 +73,14 @@ function AnalyticsWorkspace() {
 
   if (loadError && !metrics) {
     return (
-      <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
+      <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-rose-50/60 p-6 sm:p-8 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
         <p className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
           {t.loadErrorRetryTitle}
         </p>
         <button
           type="button"
           onClick={loadMetrics}
-          className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+          className="inline-flex h-9 items-center rounded-lg bg-[#09090B] px-5 text-[14px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
         >
           {t.retryLoadBtn}
         </button>
@@ -126,33 +123,34 @@ function AnalyticsWorkspace() {
 
   const insights = metrics?.insights;
   const workerAlive = metrics?.queue.worker_alive ?? false;
+  const isGuestUser = user?.role === "guest";
 
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
           {t.analyticsTitle}
         </h1>
-        <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+        <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
           {t.analyticsSubtitle}
         </p>
       </div>
 
       {/* Top Recruiting & AI ROI KPIs */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.analyticsAvgScore}
           </div>
-          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             {insights?.avg_score !== null && insights?.avg_score !== undefined
               ? insights.avg_score.toFixed(1)
               : "-"}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.analyticsTopPickRate}
           </div>
           <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-emerald-600 dark:text-emerald-400">
@@ -160,8 +158,8 @@ function AnalyticsWorkspace() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.analyticsInflationRate}
           </div>
           <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-amber-600 dark:text-amber-400">
@@ -169,11 +167,11 @@ function AnalyticsWorkspace() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
-          <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
+          <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
             {t.analyticsCacheHitRate}
           </div>
-          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#0071E3] dark:text-[#2997FF]">
+          <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
             {insights ? `${insights.cache_hit_rate.toFixed(1)}%` : "0.0%"}
           </div>
         </div>
@@ -181,8 +179,8 @@ function AnalyticsWorkspace() {
 
       {/* Charts Row: Score Distribution & Batch Quality Comparison */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
-          <h2 className="mb-4 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-6">
+          <h2 className="mb-4 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
             {t.analyticsScoreDistTitle}
           </h2>
           <div className="h-64 w-full">
@@ -190,34 +188,36 @@ function AnalyticsWorkspace() {
               <BarChart data={scoreData}>
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke={isDark ? "#27272a" : "#e5e5ea"}
+                  stroke={isDark ? "#27272a" : "#e4e4e7"}
                   vertical={false}
                 />
                 <XAxis
                   dataKey="range"
-                  tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                  tick={{ fill: isDark ? "#a1a1aa" : "#71717a", fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
+                  width={32}
                   allowDecimals={false}
-                  tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                  tick={{ fill: isDark ? "#a1a1aa" : "#71717a", fontSize: 12 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: isDark ? "#161617" : "#ffffff",
-                    borderColor: isDark ? "#2c2c2e" : "#e5e5ea",
-                    color: isDark ? "#f5f5f7" : "#1d1d1f",
-                    borderRadius: "12px",
+                    backgroundColor: isDark ? "#111113" : "#ffffff",
+                    borderColor: isDark ? "#27272a" : "#e4e4e7",
+                    color: isDark ? "#fafafa" : "#09090b",
+                    borderRadius: "10px",
                     fontSize: "12px",
                   }}
                 />
                 <Bar
                   dataKey="count"
-                  fill={isDark ? "#f5f5f7" : "#1d1d1f"}
-                  radius={[8, 8, 0, 0]}
+                  name={t.analyticsCountSeriesLabel}
+                  fill={isDark ? "#fafafa" : "#09090b"}
+                  radius={[6, 6, 0, 0]}
                   barSize={44}
                   isAnimationActive={false}
                 />
@@ -226,12 +226,12 @@ function AnalyticsWorkspace() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-6">
-          <h2 className="mb-4 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-6">
+          <h2 className="mb-4 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
             {t.analyticsBatchTrendTitle}
           </h2>
           {batchTrendData.length === 0 ? (
-            <div className="flex h-64 items-center justify-center text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+            <div className="flex h-64 items-center justify-center text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
               {t.analyticsNoBatchTrend}
             </div>
           ) : (
@@ -240,35 +240,36 @@ function AnalyticsWorkspace() {
                 <BarChart data={batchTrendData}>
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke={isDark ? "#27272a" : "#e5e5ea"}
+                    stroke={isDark ? "#27272a" : "#e4e4e7"}
                     vertical={false}
                   />
                   <XAxis
                     dataKey="name"
-                    tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                    tick={{ fill: isDark ? "#a1a1aa" : "#71717a", fontSize: 12 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <YAxis
+                    width={32}
                     domain={[0, 100]}
-                    tick={{ fill: isDark ? "#a1a1a6" : "#6e6e73", fontSize: 12 }}
+                    tick={{ fill: isDark ? "#a1a1aa" : "#71717a", fontSize: 12 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: isDark ? "#161617" : "#ffffff",
-                      borderColor: isDark ? "#2c2c2e" : "#e5e5ea",
-                      color: isDark ? "#f5f5f7" : "#1d1d1f",
-                      borderRadius: "12px",
+                      backgroundColor: isDark ? "#111113" : "#ffffff",
+                      borderColor: isDark ? "#27272a" : "#e4e4e7",
+                      color: isDark ? "#fafafa" : "#09090b",
+                      borderRadius: "10px",
                       fontSize: "12px",
                     }}
                   />
                   <Bar
                     dataKey="avgScore"
                     name={t.analyticsBatchAvgLabel}
-                    fill={isDark ? "#2997ff" : "#0071e3"}
-                    radius={[8, 8, 0, 0]}
+                    fill={isDark ? "#a1a1aa" : "#27272a"}
+                    radius={[6, 6, 0, 0]}
                     barSize={36}
                     isAnimationActive={false}
                   />
@@ -281,8 +282,8 @@ function AnalyticsWorkspace() {
 
       {/* Operations Row: ATS Funnel + Routing + Queue/Runtime */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-5">
-          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+        <div className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-5">
+          <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
             {t.analyticsFunnelTitle}
           </h2>
           <div className="space-y-3.5 pt-1">
@@ -292,16 +293,16 @@ function AnalyticsWorkspace() {
               return (
                 <div key={stg} className="space-y-1.5">
                   <div className="flex justify-between text-[14px] leading-[1.4]">
-                    <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    <span className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
                       {formatPipelineStage(stg)}
                     </span>
-                    <span className="tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+                    <span className="tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
                       {count}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F4F4F5] dark:bg-white/[0.08]">
                     <div
-                      className="h-full rounded-full bg-[#0071E3] dark:bg-[#2997FF]"
+                      className="h-full rounded-full bg-[#09090B] dark:bg-[#FAFAFA]"
                       style={{ width: `${count > 0 ? Math.max(4, pct) : 0}%` }}
                     />
                   </div>
@@ -311,14 +312,14 @@ function AnalyticsWorkspace() {
           </div>
         </div>
 
-        <div className="space-y-5 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617] lg:col-span-7">
+        <div className="space-y-5 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
               {t.analyticsRoutingTitle}
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#F5F5F7]">
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F4F4F5] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
               <Activity
-                className={`h-3.5 w-3.5 ${workerAlive ? "text-emerald-500" : "text-[#6E6E73]"}`}
+                className={`h-3.5 w-3.5 ${workerAlive ? "text-emerald-500" : "text-[#71717A]"}`}
               />
               <span>{workerAlive ? t.workerOnline : t.workerOffline}</span>
             </span>
@@ -336,16 +337,16 @@ function AnalyticsWorkspace() {
               return (
                 <div key={tierKey} className="space-y-1.5">
                   <div className="flex justify-between text-[14px] leading-[1.4]">
-                    <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                    <span className="text-[#09090B] dark:text-[#FAFAFA]">
                       {formatTier(tierKey)}
                     </span>
-                    <span className="tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+                    <span className="tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
                       {cnt} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-white/[0.08]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#F4F4F5] dark:bg-white/[0.08]">
                     <div
-                      className="h-full rounded-full bg-[#1D1D1F] dark:bg-[#F5F5F7]"
+                      className="h-full rounded-full bg-[#09090B] dark:bg-[#FAFAFA]"
                       style={{ width: `${cnt > 0 ? Math.max(4, pct) : 0}%` }}
                     />
                   </div>
@@ -355,46 +356,48 @@ function AnalyticsWorkspace() {
           </div>
 
           <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-4">
-            <div className="rounded-xl bg-[#F5F5F7]/80 p-3 dark:bg-black/40">
-              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+            <div className="rounded-xl bg-[#F4F4F5]/80 p-3 dark:bg-[#18181B]">
+              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                 {t.analyticsStreamDepth}
               </div>
-              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {metrics?.queue.stream_length ?? 0}
               </div>
             </div>
-            <div className="rounded-xl bg-[#F5F5F7]/80 p-3 dark:bg-black/40">
-              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+            <div className="rounded-xl bg-[#F4F4F5]/80 p-3 dark:bg-[#18181B]">
+              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                 {t.analyticsDlqCount}
               </div>
-              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {metrics?.queue.dlq_length ?? 0}
               </div>
             </div>
-            <div className="rounded-xl bg-[#F5F5F7]/80 p-3 dark:bg-black/40">
-              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+            <div className="rounded-xl bg-[#F4F4F5]/80 p-3 dark:bg-[#18181B]">
+              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                 {t.analyticsTotalTokens}
               </div>
-              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 {metrics ? metrics.counts.total_tokens.toLocaleString() : "0"}
               </div>
             </div>
-            <div className="rounded-xl bg-[#F5F5F7]/80 p-3 dark:bg-black/40">
-              <div className="text-[12px] leading-[1.4] text-[#6E6E73]">
+            <div className="rounded-xl bg-[#F4F4F5]/80 p-3 dark:bg-[#18181B]">
+              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
                 {t.analyticsTotalCost}
               </div>
-              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="tabular-nums mt-1 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
                 ${metrics ? metrics.counts.estimated_cost.toFixed(4) : "0.0000"}
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#F5F5F7]/80 p-3.5 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+          <div className="break-words rounded-xl bg-[#F4F4F5]/80 p-3.5 font-mono text-[12px] leading-[1.5] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
             {metrics?.quota && (
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[#1D1D1F] dark:text-[#F5F5F7]">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[#09090B] dark:text-[#FAFAFA]">
                 <span>
                   {metrics.quota.byok_unlocked
-                    ? t.byokPlanStatusUnlocked
+                    ? metrics.quota.byok_source === "workspace"
+                      ? t.wsTeamByokActiveTag
+                      : t.byokPlanStatusUnlocked
                     : `${t.quotaResumesLabel(
                         metrics.quota.free_resumes_used ?? 0,
                         metrics.quota.free_resumes_limit ?? 20
@@ -406,11 +409,13 @@ function AnalyticsWorkspace() {
                 {!metrics.quota.byok_unlocked && (
                   <button
                     type="button"
-                    onClick={() => openAccountSettingsModal("byok")}
-                    className="inline-flex items-center gap-1 font-sans text-[12px] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                    onClick={() =>
+                      openAccountSettingsModal(isGuestUser ? "profile" : "byok")
+                    }
+                    className="inline-flex items-center gap-1 font-sans text-[12px] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                   >
                     <KeyRound className="h-3 w-3" />
-                    <span>{t.connectByokBtn}</span>
+                    <span>{isGuestUser ? t.guestUpgradeBtn : t.connectByokBtn}</span>
                   </button>
                 )}
               </div>

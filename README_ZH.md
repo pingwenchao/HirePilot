@@ -137,7 +137,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 PyTest 测试（112 项单元/安全/多租户/工作组测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（114 项单元/安全/多租户/工作组测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -182,7 +182,7 @@ HirePilot/
 │   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由（支持 BYOK 覆盖）+ 滑动窗口单探针熔断器
 │   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 123 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、加固回归与真容器集成测试
+│   └── tests/                    # 125 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、加固回归与真容器集成测试
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/share/[token]、/join/[code]）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, get_current_user, verify_batch_access
@@ -131,11 +131,15 @@ async def list_share_links(
     db: Annotated[AsyncSession, Depends(get_db)],
     batch_id: Annotated[UUID | None, Query()] = None,
 ) -> ShareLinkListResponse:
+    now = datetime.now(UTC)
     stmt = (
         select(ShareLink, ScreeningBatch.job_title, ResumeTask.filename)
         .join(ScreeningBatch, ShareLink.batch_id == ScreeningBatch.id)
         .outerjoin(ResumeTask, ShareLink.task_id == ResumeTask.id)
-        .where(ShareLink.revoked.is_(False))
+        .where(
+            ShareLink.revoked.is_(False),
+            or_(ShareLink.expires_at.is_(None), ShareLink.expires_at > now),
+        )
     )
     if scope.workspace_id is not None:
         stmt = stmt.where(ShareLink.workspace_id == scope.workspace_id)
