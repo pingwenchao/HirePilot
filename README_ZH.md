@@ -48,7 +48,7 @@ flowchart LR
   - `Verifier`：底层共享的 SSRF 防护 GitHub 核验引擎既通过官方 Python `FastMCP` 协议（`github_server.py`：`inspect_github_profile`、`inspect_github_repo`）暴露给外部 MCP 客户端，也供内部 Worker 进程内高效直调；严格限定 HTTPS 与 `github.com`/`api.github.com` 白名单，拦截私有网段、回环、链路本地、RFC 6598 CGNAT（`100.64.0.0/10`）及 IPv4 映射 IPv6，并通过自定义 Transport 将 TCP 连接绑定至已校验公网 IP（保留 TLS SNI/`Host`）彻底封堵 DNS 重绑定 TOCTOU，禁用重定向、拦截 `..` 路径穿越、5 秒超时与 1MB 响应上限。
   - `Reflector`：将高分（`>= 65`）或存疑简历自动升级至 Tier-2 旗舰模型裁决，程序化逐字核对证据引用原文（`verified_in_resume: true/false`），在云端大模型漏报时强制执行确定性反灌水上限，确定性兜底时显式透传 `degraded: true` 标记，并将反思回环上限锁定为 `loop_count <= 2`。
 - **分级路由与滑动窗口单探针熔断器**：支持 OpenAI 兼容协议接入（`Tier-1` 轻量 / `Tier-2` 旗舰 / 备选提供商含硅基流动 SiliconFlow 与本地 Ollama），按 `(tier, base_url)` 彻底隔离熔断器，错误率 `>= 40%` 触发 60 秒冷却，并采用单探针 `HALF_OPEN` 互斥门控防止惊群效应。
-- **多租户隔离、免费额度与 BYOK 无限解锁**：零三方依赖 `scrypt` 密码哈希 + HS256 JWT + 短时资源作用域 Token（用于 `SSE` 与内嵌 PDF 预览），支持 **1 键创建独立游客沙盒**及随时绑定邮箱**无损转正**；全链路校验 `owner_id` 防越权（IDOR），Redis L1 缓存按租户键隔离（`parse:v2:{owner_id}:{sha256}`）；提供防删库绕过的累计**免费体验额度**（游客 8 份简历 / 5 次 AI 追问对比 / 3 批次；注册用户 20 份简历 / 15 次 AI 追问对比 / 10 批次），以及**个人 JD 模板库**、有效期可控/可撤销的**只读分享链接（`/share/[token]`）**和静态加密 **BYOK 自带模型 API Key**（内置 OpenAI / Gemini / 硅基流动 / DeepSeek / OpenRouter 预设、防 SSRF 地址校验及 `/byok/test` 在线连通测试），绑定后立即解锁**无限简历与 AI 调用**并扩容至 **200 批次 / 单批 50 份**。
+- **多租户隔离、团队工作组（三档 RBAC）、免费额度与 BYOK 无限解锁**：零三方依赖 `scrypt` 密码哈希 + HS256 JWT + 短时资源作用域 Token（用于 `SSE` 与内嵌 PDF 预览），支持 **1 键创建独立游客沙盒**及随时绑定邮箱**无损转正**；全链路校验 `owner_id` 与 `X-Workspace-ID` 防越权（IDOR），Redis L1 缓存按个人/工作组双轨隔离（`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`）；提供防删库绕过的累计**免费体验额度**（游客 8 份简历 / 5 次 AI 追问对比 / 3 批次；注册用户 20 份简历 / 15 次 AI 追问对比 / 10 批次）；支持完整**团队工作组**（`owner` / `member` / `viewer` 三档权限、可配置权限与上限的 `/join/[code]` 邀请链接、候选人抽屉协作评审批注、遵循 `工作组 BYOK > 个人 BYOK > 平台免费额度` 的**团队共享 BYOK**，注册用户免费可建 `3` 个工作组、绑定 BYOK 扩容至 `20` 个，游客需先转正），以及 **JD 模板库**、有效期可控/可撤销的**只读分享链接（`/share/[token]`）**和静态加密 **BYOK 自带模型 API Key**（内置 OpenAI / Gemini / 硅基流动 / DeepSeek / OpenRouter 预设、防 SSRF 地址校验及 `/byok/test` 在线连通测试），绑定后立即解锁**无限简历与 AI 调用**并扩容至 **200 批次 / 单批 50 份**。
 - **Calibration Memory（`pgvector` HNSW 人工校准记忆）**：面试官调整候选人分数与原因（`POST /api/v1/tasks/{id}/feedback`）时会保留 `ai_original_score`，并将规则按 `owner_id` 隔离写入 `calibration_memory`，在后续同类岗位评估中按相似度（`>= 0.30`）自动召回注入。
 - **中英双语前端控制台（`EN / 中文` 实时切换）**：Next.js 15 前端内置轻量化 `LanguageProvider`（支持导航栏一键切换、示例 JD 智能联动以及 `localStorage` + 浏览器语言自动记忆）。
 
@@ -136,7 +136,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 PyTest 测试（98 项单元/安全/多租户测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（103 项单元/安全/多租户/工作组测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -171,17 +171,17 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # 免费层级 Google AI Studio + 硅基流动 (+ Ollama) 配置模板
 ├── backend/
-│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0005：用户体系、模板、分享链接、多租户隔离与免费额度追踪）
+│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0006：用户体系、模板、分享链接、多租户隔离、免费额度追踪与团队工作组）
 │   ├── app/
-│   │   ├── auth/                 # 零依赖 scrypt + HS256 JWT、资源作用域 Token、BYOK 加密与 Redis IP 限流
-│   │   ├── api/                  # auth、batches (+ demo/compare/bulk-stage)、tasks (+ file/rerun/copilot)、templates、shares、benchmarks 与 memory
+│   │   ├── auth/                 # 零依赖 scrypt + HS256 JWT、资源作用域 Token、BYOK 加密、工作组 RBAC 与 Redis IP 限流
+│   │   ├── api/                  # auth、workspaces (+ 邀请/加入/团队 BYOK)、batches (+ demo/compare/bulk-stage)、tasks (+ file/rerun/copilot/comments)、templates、shares、benchmarks 与 memory
 │   │   ├── agent/                # LangGraph 四节点状态机与租户隔离 pgvector 校准记忆
 │   │   ├── mcp_tools/            # FastMCP GitHub 核验器与 IP 绑定级 SSRF 防护
 │   │   ├── queue/                # Redis Streams、消费组、XAUTOCLAIM、DLQ 与租户隔离 L1 解析缓存
 │   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由（支持 BYOK 覆盖）+ 滑动窗口单探针熔断器
 │   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 106 项 PyTest 单元、认证/IDOR 安全、新特性与真容器集成测试
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/share/[token]）
+│   └── tests/                    # 114 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC 与真容器集成测试
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/share/[token]、/join/[code]）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

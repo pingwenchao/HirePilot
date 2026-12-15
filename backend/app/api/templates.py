@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
-from app.db.models import JobTemplate, User
+from app.auth.deps import ActiveScope, get_active_scope, require_scope_write
+from app.db.models import JobTemplate
 from app.db.session import get_db
 from app.schemas import JobTemplateListResponse, JobTemplateOut
 
@@ -61,16 +61,18 @@ def _normalize_weights(raw: dict[str, Any] | None) -> dict[str, int] | None:
 
 @router.get("", response_model=JobTemplateListResponse)
 async def list_templates(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobTemplateListResponse:
-    rows = (
-        await db.execute(
-            select(JobTemplate)
-            .where(JobTemplate.owner_id == current_user.id)
-            .order_by(desc(JobTemplate.updated_at))
+    stmt = select(JobTemplate)
+    if scope.workspace_id is not None:
+        stmt = stmt.where(JobTemplate.workspace_id == scope.workspace_id)
+    else:
+        stmt = stmt.where(
+            JobTemplate.workspace_id.is_(None),
+            JobTemplate.owner_id == scope.user.id,
         )
-    ).scalars().all()
+    rows = (await db.execute(stmt.order_by(desc(JobTemplate.updated_at)))).scalars().all()
     return JobTemplateListResponse(
         count=len(rows),
         items=[JobTemplateOut.model_validate(r, from_attributes=True) for r in rows],
@@ -80,16 +82,19 @@ async def list_templates(
 @router.post("", response_model=JobTemplateOut, status_code=status.HTTP_201_CREATED)
 async def create_template(
     payload: JobTemplateCreateRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobTemplateOut:
-    existing_count = int(
-        (
-            await db.execute(
-                select(func.count(JobTemplate.id)).where(JobTemplate.owner_id == current_user.id)
-            )
-        ).scalar_one()
-    )
+    require_scope_write(scope)
+    count_stmt = select(func.count(JobTemplate.id))
+    if scope.workspace_id is not None:
+        count_stmt = count_stmt.where(JobTemplate.workspace_id == scope.workspace_id)
+    else:
+        count_stmt = count_stmt.where(
+            JobTemplate.workspace_id.is_(None),
+            JobTemplate.owner_id == scope.user.id,
+        )
+    existing_count = int((await db.execute(count_stmt)).scalar_one())
     if existing_count >= MAX_TEMPLATES_PER_USER:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -97,7 +102,8 @@ async def create_template(
         )
 
     item = JobTemplate(
-        owner_id=current_user.id,
+        owner_id=scope.user.id,
+        workspace_id=scope.workspace_id,
         name=payload.name.strip(),
         job_title=payload.job_title.strip(),
         jd_text=payload.jd_text.strip(),
@@ -113,17 +119,17 @@ async def create_template(
 async def update_template(
     template_id: UUID,
     payload: JobTemplateUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobTemplateOut:
-    item = (
-        await db.execute(
-            select(JobTemplate).where(
-                JobTemplate.id == template_id,
-                JobTemplate.owner_id == current_user.id,
-            )
-        )
-    ).scalar_one_or_none()
+    require_scope_write(scope)
+    where_clause = [JobTemplate.id == template_id]
+    if scope.workspace_id is not None:
+        where_clause.append(JobTemplate.workspace_id == scope.workspace_id)
+    else:
+        where_clause.append(JobTemplate.workspace_id.is_(None))
+        where_clause.append(JobTemplate.owner_id == scope.user.id)
+    item = (await db.execute(select(JobTemplate).where(*where_clause))).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
 
@@ -144,17 +150,17 @@ async def update_template(
 @router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_template(
     template_id: UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
-    item = (
-        await db.execute(
-            select(JobTemplate).where(
-                JobTemplate.id == template_id,
-                JobTemplate.owner_id == current_user.id,
-            )
-        )
-    ).scalar_one_or_none()
+    require_scope_write(scope)
+    where_clause = [JobTemplate.id == template_id]
+    if scope.workspace_id is not None:
+        where_clause.append(JobTemplate.workspace_id == scope.workspace_id)
+    else:
+        where_clause.append(JobTemplate.workspace_id.is_(None))
+        where_clause.append(JobTemplate.owner_id == scope.user.id)
+    item = (await db.execute(select(JobTemplate).where(*where_clause))).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
 

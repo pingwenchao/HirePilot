@@ -14,6 +14,7 @@ import {
   updateTaskStage,
 } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 export default function TalentPoolPage() {
   return (
@@ -25,6 +26,7 @@ export default function TalentPoolPage() {
 
 function TalentPoolWorkspace() {
   const { t, formatPipelineStage } = useI18n();
+  const { canWrite, workspaceVersion } = useWorkspace();
   const { toast } = useToast();
 
   const [items, setItems] = useState<TalentPoolItem[]>([]);
@@ -57,7 +59,7 @@ function TalentPoolWorkspace() {
       loadPool();
     }, 220);
     return () => clearTimeout(timer);
-  }, [loadPool]);
+  }, [loadPool, workspaceVersion]);
 
   const handleStageChange = async (taskId: string, nextStage: PipelineStage) => {
     setItems((prev) =>
@@ -218,10 +220,11 @@ function TalentPoolWorkspace() {
                     <td className="px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
                       <select
                         value={cand.pipeline_stage || "NEW"}
+                        disabled={!canWrite}
                         onChange={(e) =>
                           handleStageChange(cand.id, e.target.value as PipelineStage)
                         }
-                        className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                        className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
                       >
                         {PIPELINE_STAGES.map((stg) => (
                           <option key={stg} value={stg}>

@@ -17,6 +17,7 @@ import {
   seedDemoBenchmarks,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 const ROLE_OPTIONS = ["agent", "backend", "rag", "frontend"];
 
@@ -30,6 +31,7 @@ export default function KnowledgePage() {
 
 function KnowledgeWorkspace() {
   const { locale, t } = useI18n();
+  const { canWrite, workspaceVersion } = useWorkspace();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"benchmarks" | "memory">("benchmarks");
@@ -62,7 +64,7 @@ function KnowledgeWorkspace() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, workspaceVersion]);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -138,19 +140,21 @@ function KnowledgeWorkspace() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleSeed}
-          disabled={seeding}
-          className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
-        >
-          {seeding ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Database className="h-4 w-4 text-[#6E6E73]" />
-          )}
-          <span>{t.seedBenchmarksBtn}</span>
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={handleSeed}
+            disabled={seeding}
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+          >
+            {seeding ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Database className="h-4 w-4 text-[#6E6E73]" />
+            )}
+            <span>{t.seedBenchmarksBtn}</span>
+          </button>
+        )}
       </div>
 
       {/* Tabs & Role Filter */}
@@ -202,10 +206,11 @@ function KnowledgeWorkspace() {
 
       {activeTab === "benchmarks" ? (
         <div className="space-y-6">
-          <form
-            onSubmit={handleAddBenchmark}
-            className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]"
-          >
+          {canWrite && (
+            <form
+              onSubmit={handleAddBenchmark}
+              className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]"
+            >
             <div className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
               {t.addBenchmarkTitle}
             </div>
@@ -279,10 +284,11 @@ function KnowledgeWorkspace() {
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )}
-                <span>{t.addBenchmarkBtn}</span>
+              <span>{t.addBenchmarkBtn}</span>
               </button>
             </div>
-          </form>
+            </form>
+          )}
 
           {loading ? (
             <CardGridSkeleton count={4} />
@@ -320,10 +326,16 @@ function KnowledgeWorkspace() {
                         className={`rounded-full px-2.5 py-0.5 font-medium ${
                           item.is_system
                             ? "bg-black/[0.05] text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]"
-                            : "bg-[#0071E3]/10 text-[#0071E3] dark:text-[#2997FF]"
+                            : item.is_workspace
+                              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : "bg-[#0071E3]/10 text-[#0071E3] dark:text-[#2997FF]"
                         }`}
                       >
-                        {item.is_system ? t.systemBenchmarkTag : t.privateBenchmarkTag}
+                        {item.is_system
+                          ? t.systemBenchmarkTag
+                          : item.is_workspace
+                            ? t.wsTeamBadge
+                            : t.privateBenchmarkTag}
                       </span>
                     </div>
                     <p className="text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -331,9 +343,9 @@ function KnowledgeWorkspace() {
                     </p>
                   </div>
 
-                  {item.is_system ? (
+                  {item.is_system || !canWrite ? (
                     <span
-                      title={t.systemDeleteTooltip}
+                      title={item.is_system ? t.systemDeleteTooltip : t.wsViewerReadOnlyBadge}
                       className="shrink-0 rounded-full p-2 text-[#6E6E73]/50"
                     >
                       <Lock className="h-4 w-4" />
@@ -388,19 +400,21 @@ function KnowledgeWorkspace() {
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setConfirmTarget({ kind: "memory", id: rule.id })}
-                disabled={deletingId === rule.id}
-                aria-label={t.deleteBtn}
-                className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
-              >
-                {deletingId === rule.id ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmTarget({ kind: "memory", id: rule.id })}
+                  disabled={deletingId === rule.id}
+                  aria-label={t.deleteBtn}
+                  className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                >
+                  {deletingId === rule.id ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                </button>
+              )}
             </div>
           ))}
         </div>

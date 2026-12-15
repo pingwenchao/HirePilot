@@ -1,0 +1,963 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Link2,
+  Loader2,
+  Settings2,
+  Shield,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { useToast } from "@/components/ToastProvider";
+import {
+  ByokTestResult,
+  WorkspaceDetail,
+  WorkspaceInviteItem,
+  createWorkspace,
+  createWorkspaceInvite,
+  deleteWorkspace,
+  getWorkspaceDetail,
+  isQuotaExceededError,
+  joinWorkspaceByCode,
+  listWorkspaceInvites,
+  openAccountSettingsModal,
+  removeWorkspaceMember,
+  revokeWorkspaceInvite,
+  testWorkspaceByok,
+  updateWorkspace,
+  updateWorkspaceMemberRole,
+} from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
+
+const TEAM_BYOK_PRESETS = [
+  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  {
+    label: "Google Gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    model: "gemini-2.5-flash",
+  },
+  {
+    label: "SiliconFlow",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    model: "Qwen/Qwen2.5-7B-Instruct",
+  },
+  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+] as const;
+
+interface Props {
+  open: boolean;
+  mode: "create" | "join" | "settings";
+  initialTab?: "members" | "byok" | "general";
+  onClose: () => void;
+}
+
+export function WorkspaceModal({
+  open,
+  mode,
+  initialTab = "members",
+  onClose,
+}: Props) {
+  const { user } = useAuth();
+  const { activeWorkspaceId, refreshWorkspaces, selectWorkspace } = useWorkspace();
+  const { t } = useI18n();
+  const { toast } = useToast();
+
+  // Create & Join form state
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [createQuotaBlocked, setCreateQuotaBlocked] = useState(false);
+
+  // Settings mode state
+  const [tab, setTab] = useState<"members" | "byok" | "general">(initialTab);
+  const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
+  const [invites, setInvites] = useState<WorkspaceInviteItem[]>([]);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  // Invite creation
+  const [inviteRole, setInviteRole] = useState<"member" | "viewer">("member");
+  const [inviteExpiry, setInviteExpiry] = useState<number | null>(168);
+  const [creatingInvite, setCreatingInvite] = useState(false);
+
+  // Team BYOK
+  const [byokEnabled, setByokEnabled] = useState(false);
+  const [byokBaseUrl, setByokBaseUrl] = useState("https://api.openai.com/v1");
+  const [byokModel, setByokModel] = useState("gpt-4o-mini");
+  const [byokApiKey, setByokApiKey] = useState("");
+  const [testingByok, setTestingByok] = useState(false);
+  const [testResult, setTestResult] = useState<ByokTestResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
+
+  // General & dissolve
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [confirmDissolve, setConfirmDissolve] = useState(false);
+
+  const loadSettingsData = useCallback(async () => {
+    if (!activeWorkspaceId) return;
+    setLoadingDetail(true);
+    try {
+      const ws = await getWorkspaceDetail(activeWorkspaceId);
+      setDetail(ws);
+      setEditName(ws.name);
+      setEditDesc(ws.description || "");
+      setByokEnabled(ws.byok.byok_enabled);
+      setByokBaseUrl(ws.byok.byok_base_url || "https://api.openai.com/v1");
+      setByokModel(ws.byok.byok_model || "gpt-4o-mini");
+      setByokApiKey("");
+      if (ws.role === "owner") {
+        const inv = await listWorkspaceInvites(activeWorkspaceId);
+        setInvites(inv);
+      } else {
+        setInvites([]);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load workspace.");
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, [activeWorkspaceId, toast]);
+
+  useEffect(() => {
+    if (!open) return;
+    setCreateQuotaBlocked(false);
+    setConfirmDissolve(false);
+    setTestResult(null);
+    setTestError(null);
+    if (mode === "settings") {
+      setTab(initialTab);
+      loadSettingsData();
+    } else if (mode === "create") {
+      setName("");
+      setDescription("");
+    } else {
+      setJoinCode("");
+    }
+  }, [open, mode, initialTab, loadSettingsData]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !submitting) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
+  if (!open || !user) return null;
+
+  const isGuest = user.role === "guest";
+  const isOwner = detail?.role === "owner";
+
+  const formatRole = (role: string) => {
+    if (role === "owner") return t.wsRoleOwner;
+    if (role === "viewer") return t.wsRoleViewer;
+    return t.wsRoleMember;
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setSubmitting(true);
+    setCreateQuotaBlocked(false);
+    try {
+      const created = await createWorkspace({
+        name: name.trim(),
+        description: description.trim() || undefined,
+      });
+      await refreshWorkspaces();
+      selectWorkspace(created.id);
+      toast.success(t.wsCreatedMsg(created.name));
+      onClose();
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setCreateQuotaBlocked(true);
+      }
+      toast.error(err instanceof Error ? err.message : "Failed to create workspace.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!joinCode.trim()) return;
+    setSubmitting(true);
+    try {
+      const joined = await joinWorkspaceByCode(joinCode.trim());
+      await refreshWorkspaces();
+      selectWorkspace(joined.id);
+      toast.success(t.wsJoinedMsg(joined.name));
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to join workspace.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCreateInvite = async () => {
+    if (!detail) return;
+    setCreatingInvite(true);
+    try {
+      const created = await createWorkspaceInvite(detail.id, {
+        role: inviteRole,
+        max_uses: 20,
+        expires_in_hours: inviteExpiry,
+      });
+      setInvites((prev) => [created, ...prev]);
+      toast.success(t.wsInviteLinkCreated);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to generate invite.");
+    } finally {
+      setCreatingInvite(false);
+    }
+  };
+
+  const handleCopyInvite = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/join/${code}`);
+      toast.success(t.shareCopiedMsg);
+    } catch {
+      toast.error("Clipboard access denied.");
+    }
+  };
+
+  const handleRevokeInvite = async (inviteId: string) => {
+    if (!detail) return;
+    try {
+      await revokeWorkspaceInvite(detail.id, inviteId);
+      setInvites((prev) => prev.filter((item) => item.id !== inviteId));
+      toast.success(t.shareRevokedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to revoke invite.");
+    }
+  };
+
+  const handleRoleChange = async (memberUserId: string, nextRole: "owner" | "member" | "viewer") => {
+    if (!detail) return;
+    try {
+      const updated = await updateWorkspaceMemberRole(detail.id, memberUserId, nextRole);
+      setDetail(updated);
+      refreshWorkspaces().catch(() => {});
+      toast.success(t.wsSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update role.");
+    }
+  };
+
+  const handleRemoveMember = async (memberUserId: string) => {
+    if (!detail) return;
+    try {
+      await removeWorkspaceMember(detail.id, memberUserId);
+      if (memberUserId === user.id) {
+        selectWorkspace(null);
+        await refreshWorkspaces();
+        onClose();
+        return;
+      }
+      await loadSettingsData();
+      refreshWorkspaces().catch(() => {});
+      toast.success(t.wsSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove member.");
+    }
+  };
+
+  const handleTestByok = async () => {
+    if (!detail) return;
+    setTestingByok(true);
+    setTestResult(null);
+    setTestError(null);
+    try {
+      const res = await testWorkspaceByok(detail.id, {
+        base_url: byokBaseUrl.trim() || undefined,
+        model: byokModel.trim() || undefined,
+        api_key: byokApiKey.trim() || undefined,
+      });
+      setTestResult(res);
+      toast.success(t.byokTestSuccess(res.model, res.latency_ms));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Team connection test failed.";
+      setTestError(msg);
+      toast.error(msg);
+    } finally {
+      setTestingByok(false);
+    }
+  };
+
+  const handleSaveByok = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    setSubmitting(true);
+    try {
+      const updated = await updateWorkspace(detail.id, {
+        byok: {
+          byok_enabled: byokEnabled,
+          byok_base_url: byokBaseUrl.trim(),
+          byok_model: byokModel.trim(),
+          ...(byokApiKey.trim() ? { byok_api_key: byokApiKey.trim() } : {}),
+        },
+      });
+      setDetail(updated);
+      setByokApiKey("");
+      await refreshWorkspaces();
+      toast.success(t.wsSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save Team BYOK.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleClearByok = async () => {
+    if (!detail) return;
+    setSubmitting(true);
+    try {
+      const updated = await updateWorkspace(detail.id, {
+        byok: { clear_byok_key: true, byok_enabled: false },
+      });
+      setDetail(updated);
+      setByokEnabled(false);
+      setTestResult(null);
+      setTestError(null);
+      await refreshWorkspaces();
+      toast.success(t.wsSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to clear Team API key.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveGeneral = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !editName.trim()) return;
+    setSubmitting(true);
+    try {
+      const updated = await updateWorkspace(detail.id, {
+        name: editName.trim(),
+        description: editDesc.trim(),
+      });
+      setDetail(updated);
+      await refreshWorkspaces();
+      toast.success(t.wsSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update workspace.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDissolve = async () => {
+    if (!detail) return;
+    if (!confirmDissolve) {
+      setConfirmDissolve(true);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await deleteWorkspace(detail.id);
+      selectWorkspace(null);
+      await refreshWorkspaces();
+      toast.success(t.wsDissolvedMsg);
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete workspace.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const modalTitle =
+    mode === "create"
+      ? t.wsCreateTitle
+      : mode === "join"
+        ? t.wsJoinTitle
+        : detail?.name || t.wsSettingsBtn;
+
+  return (
+    <div
+      onClick={() => !submitting && onClose()}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.12] dark:bg-[#161617]"
+      >
+        <div className="flex items-center justify-between border-b border-black/[0.07] px-6 py-4 dark:border-white/[0.1]">
+          <div>
+            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {modalTitle}
+            </h2>
+            {(mode === "create" || mode === "join") && (
+              <p className="mt-0.5 text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
+                {mode === "create" ? t.wsCreateSubtitle : t.wsJoinSubtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.closeBtn}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-[#6E6E73] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#A1A1A6]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {(mode === "create" || mode === "join") && isGuest ? (
+          <div className="space-y-4 p-6">
+            <div className="space-y-2 rounded-2xl border border-[#0071E3]/25 bg-[#0071E3]/[0.05] p-5 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08]">
+              <div className="text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {t.wsGuestBlockedTitle}
+              </div>
+              <p className="text-[14px] leading-[1.55] text-[#6E6E73] dark:text-[#A1A1A6]">
+                {t.wsGuestBlockedDesc}
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    openAccountSettingsModal("profile");
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0071E3] px-4 text-[14px] leading-[1.4] font-medium text-white hover:bg-[#0071E3]/90 dark:bg-[#2997FF] dark:text-[#1D1D1F]"
+                >
+                  <span>{t.guestUpgradeBtn}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : mode === "create" ? (
+          <form onSubmit={handleCreate} className="space-y-5 p-6">
+            {createQuotaBlocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
+                  {t.quotaUnlockCtaDesc}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    openAccountSettingsModal("byok");
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>{t.connectByokBtn}</span>
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                {t.wsNameLabel}
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t.wsNamePlaceholder}
+                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                {t.wsDescLabel}
+              </label>
+              <input
+                type="text"
+                maxLength={300}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t.wsDescPlaceholder}
+                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 items-center rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+              >
+                {t.confirmCancelBtn}
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || !name.trim()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              >
+                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{t.wsCreateSubmit}</span>
+              </button>
+            </div>
+          </form>
+        ) : mode === "join" ? (
+          <form onSubmit={handleJoin} className="space-y-5 p-6">
+            <div>
+              <input
+                type="text"
+                required
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                placeholder={t.wsJoinCodePlaceholder}
+                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 font-mono text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 items-center rounded-full border border-black/[0.08] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:text-[#F5F5F7]"
+              >
+                {t.confirmCancelBtn}
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || !joinCode.trim()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              >
+                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{t.wsJoinSubmit}</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-1.5 border-b border-black/[0.06] px-6 py-2.5 dark:border-white/[0.08]">
+              {(
+                [
+                  { key: "members", label: t.wsTabMembers, icon: Users },
+                  { key: "byok", label: t.wsTabByok, icon: KeyRound },
+                  { key: "general", label: t.wsTabGeneral, icon: Settings2 },
+                ] as const
+              ).map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] leading-[1.4] font-medium transition ${
+                    tab === key
+                      ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                      : "bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] dark:bg-black/40 dark:text-[#A1A1A6]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+              {loadingDetail || !detail ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#6E6E73]" />
+                </div>
+              ) : (
+                <>
+                  {tab === "members" && (
+                    <div className="space-y-6">
+                      {/* Member list */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <span>{t.wsMembersCount(detail.members.length)}</span>
+                        </div>
+                        <div className="space-y-2">
+                          {detail.members.map((m) => (
+                            <div
+                              key={m.user_id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-black/30"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  {m.name}
+                                  {m.user_id === user.id && (
+                                    <span className="ml-1.5 text-[12px] text-[#0071E3] dark:text-[#2997FF]">
+                                      (You)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="truncate text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+                                  {m.email || formatRole(m.role)}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {isOwner ? (
+                                  <select
+                                    value={m.role}
+                                    onChange={(e) =>
+                                      handleRoleChange(
+                                        m.user_id,
+                                        e.target.value as "owner" | "member" | "viewer"
+                                      )
+                                    }
+                                    className="h-8 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                  >
+                                    <option value="owner">{t.wsRoleOwner}</option>
+                                    <option value="member">{t.wsRoleMember}</option>
+                                    <option value="viewer">{t.wsRoleViewer}</option>
+                                  </select>
+                                ) : (
+                                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[12px] font-medium text-[#6E6E73] dark:bg-[#161617] dark:text-[#A1A1A6]">
+                                    {formatRole(m.role)}
+                                  </span>
+                                )}
+
+                                {(isOwner || m.user_id === user.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveMember(m.user_id)}
+                                    className="rounded-full border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                  >
+                                    {m.user_id === user.id ? t.wsLeaveTeamBtn : t.wsRemoveMemberBtn}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Owner Invite Generator */}
+                      {isOwner && (
+                        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.08] dark:bg-black/30">
+                          <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            <UserPlus className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                            <span>{t.wsInviteCreateTitle}</span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <select
+                              value={inviteRole}
+                              onChange={(e) =>
+                                setInviteRole(e.target.value as "member" | "viewer")
+                              }
+                              className="h-9 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                            >
+                              <option value="member">{t.wsRoleMember}</option>
+                              <option value="viewer">{t.wsRoleViewer}</option>
+                            </select>
+                            <select
+                              value={inviteExpiry === null ? "never" : String(inviteExpiry)}
+                              onChange={(e) =>
+                                setInviteExpiry(
+                                  e.target.value === "never" ? null : Number(e.target.value)
+                                )
+                              }
+                              className="h-9 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[12px] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                            >
+                              <option value="24">{t.shareExpiry24h}</option>
+                              <option value="168">{t.shareExpiry7d}</option>
+                              <option value="never">{t.shareExpiryNever}</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={creatingInvite}
+                              onClick={handleCreateInvite}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            >
+                              {creatingInvite ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Link2 className="h-3.5 w-3.5" />
+                              )}
+                              <span>{t.wsInviteCreateTitle}</span>
+                            </button>
+                          </div>
+
+                          {invites.length > 0 && (
+                            <div className="space-y-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                              <div className="text-[12px] font-medium text-[#6E6E73]">
+                                {t.wsInviteActiveTitle}
+                              </div>
+                              {invites.map((inv) => (
+                                <div
+                                  key={inv.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/50 px-3 py-2 dark:border-white/[0.08] dark:bg-[#161617]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate font-mono text-[12px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                      /join/{inv.code}
+                                    </div>
+                                    <div className="text-[12px] text-[#6E6E73]">
+                                      {formatRole(inv.role)} ·{" "}
+                                      {t.wsInviteUsesLabel(inv.used_count, inv.max_uses)}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyInvite(inv.code)}
+                                      className="inline-flex h-7 items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                      <span>{t.wsInviteCopyBtn}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRevokeInvite(inv.id)}
+                                      aria-label={t.shareRevokeBtn}
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {tab === "byok" && (
+                    <form onSubmit={handleSaveByok} className="space-y-4">
+                      <div className="flex items-center gap-2.5 rounded-2xl border border-[#0071E3]/25 bg-[#0071E3]/[0.05] px-4 py-3 text-[12px] leading-[1.45] font-medium text-[#1D1D1F] dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08] dark:text-[#F5F5F7]">
+                        <Sparkles className="h-4 w-4 shrink-0 text-[#0071E3] dark:text-[#2997FF]" />
+                        <span>{t.wsTeamByokDesc}</span>
+                      </div>
+
+                      {!isOwner ? (
+                        <div className="rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-4 text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.08] dark:bg-black/30 dark:text-[#A1A1A6]">
+                          <div className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {detail.byok.byok_enabled
+                              ? t.wsTeamByokActiveTag
+                              : t.wsTeamByokTitle}
+                          </div>
+                          <p className="mt-1 text-[12px]">{t.wsTeamByokOwnerOnly}</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/60 p-4 dark:border-white/[0.08] dark:bg-black/30">
+                          <div className="space-y-1.5">
+                            <div className="text-[12px] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                              {t.byokPresetsLabel}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {TEAM_BYOK_PRESETS.map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() => {
+                                    setByokBaseUrl(preset.baseUrl);
+                                    setByokModel(preset.model);
+                                    setTestResult(null);
+                                    setTestError(null);
+                                  }}
+                                  className={`rounded-full border px-3 py-1 text-[12px] font-medium transition ${
+                                    byokBaseUrl.trim() === preset.baseUrl
+                                      ? "border-[#1D1D1F] bg-[#1D1D1F] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                                      : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            <input
+                              type="checkbox"
+                              checked={byokEnabled}
+                              onChange={(e) => setByokEnabled(e.target.checked)}
+                              className="rounded border-black/20"
+                            />
+                            <span>{t.wsTeamByokTitle}</span>
+                          </label>
+
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                                {t.settingsByokBaseUrl}
+                              </label>
+                              <input
+                                type="url"
+                                value={byokBaseUrl}
+                                onChange={(e) => setByokBaseUrl(e.target.value)}
+                                className="h-9 w-full rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                                {t.settingsByokModel}
+                              </label>
+                              <input
+                                type="text"
+                                value={byokModel}
+                                onChange={(e) => setByokModel(e.target.value)}
+                                className="h-9 w-full rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="mb-1 flex items-center justify-between text-[12px]">
+                              <span className="font-medium text-[#6E6E73]">
+                                {t.settingsByokKeyLabel}
+                              </span>
+                              {detail.byok.byok_has_key && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearByok}
+                                  className="font-medium text-rose-600 hover:underline dark:text-rose-400"
+                                >
+                                  {t.settingsByokClearBtn}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <input
+                                type="password"
+                                value={byokApiKey}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setByokApiKey(v);
+                                  if (v.trim()) setByokEnabled(true);
+                                }}
+                                placeholder={
+                                  detail.byok.byok_has_key
+                                    ? t.settingsByokStoredHint(detail.byok.byok_key_hint)
+                                    : "sk-..."
+                                }
+                                className="h-9 min-w-[200px] flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              />
+                              <button
+                                type="button"
+                                disabled={
+                                  testingByok || (!byokApiKey.trim() && !detail.byok.byok_has_key)
+                                }
+                                onClick={handleTestByok}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-3.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                              >
+                                {testingByok && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                <span>{testingByok ? t.byokTestingBtn : t.byokTestBtn}</span>
+                              </button>
+                            </div>
+                            {testResult && (
+                              <div className="mt-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>
+                                  {t.byokTestSuccess(testResult.model, testResult.latency_ms)}
+                                </span>
+                              </div>
+                            )}
+                            {testError && (
+                              <div className="mt-2 text-[12px] text-rose-600 dark:text-rose-400">
+                                {testError}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={submitting}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            >
+                              {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              <span>{t.settingsSaveBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {tab === "general" && (
+                    <div className="space-y-6">
+                      <form onSubmit={handleSaveGeneral} className="space-y-4">
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                            {t.wsNameLabel}
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            disabled={!isOwner}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-[#6E6E73]">
+                            {t.wsDescLabel}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={!isOwner}
+                            value={editDesc}
+                            onChange={(e) => setEditDesc(e.target.value)}
+                            className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          />
+                        </div>
+                        {isOwner && (
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={submitting || !editName.trim()}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            >
+                              {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              <span>{t.wsSaveGeneralBtn}</span>
+                            </button>
+                          </div>
+                        )}
+                      </form>
+
+                      {isOwner && (
+                        <div className="space-y-2.5 rounded-2xl border border-rose-200 bg-rose-50/60 p-4 dark:border-rose-900/40 dark:bg-rose-950/20">
+                          <div className="flex items-center gap-2 text-[14px] font-semibold text-rose-700 dark:text-rose-300">
+                            <Shield className="h-4 w-4" />
+                            <span>{t.wsDissolveTitle}</span>
+                          </div>
+                          <p className="text-[12px] leading-[1.5] text-rose-600/90 dark:text-rose-300/80">
+                            {t.wsDissolveDesc}
+                          </p>
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={handleDissolve}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-[12px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>
+                                {confirmDissolve ? t.wsDissolveConfirmBtn : t.wsDissolveTitle}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

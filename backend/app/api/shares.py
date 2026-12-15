@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
-from app.db.models import ResumeTask, ScreeningBatch, ShareLink, User
+from app.auth.deps import ActiveScope, get_active_scope, get_current_user, verify_batch_access
+from app.db.models import ResumeTask, ScreeningBatch, ShareLink, User, WorkspaceMember
 from app.db.session import get_db
 from app.schemas import (
     PublicShareBatchOut,
@@ -61,8 +61,7 @@ async def create_share_link(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ShareLinkOut:
     batch = await db.get(ScreeningBatch, payload.batch_id)
-    if batch is None or batch.owner_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    await verify_batch_access(db, batch, current_user, require_write=True)
 
     task_filename: str | None = None
     if payload.task_id is not None:
@@ -79,6 +78,7 @@ async def create_share_link(
     share = ShareLink(
         token=secrets.token_urlsafe(24),
         owner_id=current_user.id,
+        workspace_id=getattr(batch, "workspace_id", None),
         batch_id=batch.id,
         task_id=payload.task_id,
         expires_at=expires_at,
@@ -103,7 +103,7 @@ async def create_share_link(
 
 @router.get("", response_model=ShareLinkListResponse)
 async def list_share_links(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     batch_id: Annotated[UUID | None, Query()] = None,
 ) -> ShareLinkListResponse:
@@ -111,13 +111,16 @@ async def list_share_links(
         select(ShareLink, ScreeningBatch.job_title, ResumeTask.filename)
         .join(ScreeningBatch, ShareLink.batch_id == ScreeningBatch.id)
         .outerjoin(ResumeTask, ShareLink.task_id == ResumeTask.id)
-        .where(
-            ShareLink.owner_id == current_user.id,
-            ShareLink.revoked.is_(False),
-        )
-        .order_by(desc(ShareLink.created_at))
-        .limit(50)
+        .where(ShareLink.revoked.is_(False))
     )
+    if scope.workspace_id is not None:
+        stmt = stmt.where(ShareLink.workspace_id == scope.workspace_id)
+    else:
+        stmt = stmt.where(
+            ShareLink.workspace_id.is_(None),
+            ShareLink.owner_id == scope.user.id,
+        )
+    stmt = stmt.order_by(desc(ShareLink.created_at)).limit(50)
     if batch_id is not None:
         stmt = stmt.where(ShareLink.batch_id == batch_id)
 
@@ -146,7 +149,26 @@ async def revoke_share_link(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     share = await db.get(ShareLink, share_id)
-    if share is None or share.owner_id != current_user.id:
+    if share is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share link not found")
+    share_ws_id = getattr(share, "workspace_id", None)
+    if share_ws_id is not None:
+        member = (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == share_ws_id,
+                    WorkspaceMember.user_id == current_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share link not found")
+        if member.role == "viewer":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Viewers have read-only access in this workspace.",
+            )
+    elif share.owner_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share link not found")
     await db.delete(share)
     await db.commit()

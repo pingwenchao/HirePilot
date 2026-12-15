@@ -20,6 +20,7 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  MessageSquare,
   MessageSquarePlus,
   Quote,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { ShareModal } from "@/components/ShareModal";
@@ -35,13 +37,17 @@ import {
   AgentTrace,
   CopilotQuestion,
   PipelineStage,
+  TaskCommentItem,
   TaskDetail,
   TaskFeedbackItem,
   askTaskCopilot,
+  createTaskComment,
+  deleteTaskComment,
   getResourceToken,
   getTaskDetail,
   getTaskFeedback,
   isQuotaExceededError,
+  listTaskComments,
   openAccountSettingsModal,
   rerunTask,
   submitTaskFeedback,
@@ -50,6 +56,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Locale, PIPELINE_STAGES, useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 interface Props {
   taskId: string;
@@ -231,11 +238,15 @@ export function CandidateDrawer({
   totalCount,
 }: Props) {
   const { locale, t, formatDimension, formatTier, formatPipelineStage, formatStage } = useI18n();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
+  const { canWrite, activeRole } = useWorkspace();
   const { toast } = useToast();
 
   const [task, setTask] = useState<TaskDetail | null>(null);
   const [feedbackHistory, setFeedbackHistory] = useState<TaskFeedbackItem[]>([]);
+  const [comments, setComments] = useState<TaskCommentItem[]>([]);
+  const [commentInput, setCommentInput] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -273,12 +284,14 @@ export function CandidateDrawer({
     setActiveQuote(null);
     setCopilotQuestions([]);
     try {
-      const [detail, history] = await Promise.all([
+      const [detail, history, commentList] = await Promise.all([
         getTaskDetail(taskId),
         getTaskFeedback(taskId).catch(() => [] as TaskFeedbackItem[]),
+        listTaskComments(taskId).catch(() => [] as TaskCommentItem[]),
       ]);
       setTask(detail);
       setFeedbackHistory(history);
+      setComments(commentList);
       setAdjustedScore(detail.final_score !== null ? String(detail.final_score) : "");
       const stage = (detail.pipeline_stage as PipelineStage) || "NEW";
       setPipelineStage(stage);
@@ -417,6 +430,33 @@ export function CandidateDrawer({
       toast.error(err instanceof Error ? err.message : "Failed to save notes.");
     } finally {
       setSavingStage(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!task || !commentInput.trim() || postingComment) return;
+    setPostingComment(true);
+    try {
+      const created = await createTaskComment(task.id, commentInput.trim());
+      setComments((prev) => [...prev, created]);
+      setCommentInput("");
+      toast.success(t.commentsPostedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to post comment.");
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!task) return;
+    try {
+      await deleteTaskComment(task.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      toast.success(t.commentsDeletedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete comment.");
     }
   };
 
@@ -607,23 +647,27 @@ export function CandidateDrawer({
           <div className="flex flex-wrap items-center gap-2">
             {task && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowShareModal(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t.shareBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={rerunning}
-                  onClick={handleRerun}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#0071E3]/30 bg-[#0071E3]/10 px-3 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/15 disabled:opacity-50 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
-                >
-                  <RotateCcw className={`h-3.5 w-3.5 ${rerunning ? "animate-spin" : ""}`} />
-                  <span>{rerunning ? t.rerunningBtn : t.rerunBtn}</span>
-                </button>
+                {canWrite && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowShareModal(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">{t.shareBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={rerunning}
+                      onClick={handleRerun}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#0071E3]/30 bg-[#0071E3]/10 px-3 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/15 disabled:opacity-50 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
+                    >
+                      <RotateCcw className={`h-3.5 w-3.5 ${rerunning ? "animate-spin" : ""}`} />
+                      <span>{rerunning ? t.rerunningBtn : t.rerunBtn}</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleCopyBrief}
@@ -870,9 +914,9 @@ export function CandidateDrawer({
                           <button
                             key={stg}
                             type="button"
-                            disabled={savingStage}
+                            disabled={savingStage || !canWrite}
                             onClick={() => handleStageSelect(stg)}
-                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                            className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition disabled:opacity-60 ${
                               pipelineStage === stg
                                 ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                                 : "border border-black/[0.08] bg-white text-[#6E6E73] hover:text-[#1D1D1F] dark:border-white/[0.1] dark:bg-black/40 dark:text-[#A1A1A6]"
@@ -885,36 +929,23 @@ export function CandidateDrawer({
                       <div className="flex gap-2">
                         <input
                           type="text"
+                          disabled={!canWrite}
                           value={reviewerNotes}
                           onChange={(e) => setReviewerNotes(e.target.value)}
                           placeholder={t.reviewerNotesPlaceholder}
-                          className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] disabled:opacity-60 dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                         />
-                        <button
-                          type="button"
-                          disabled={savingStage}
-                          onClick={handleSaveNotes}
-                          className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                        >
-                          {t.saveNotesBtn}
-                        </button>
-                      </div>
-
-                      {copilotQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {copilotQuotaError}
-                          </span>
+                        {canWrite && (
                           <button
                             type="button"
-                            onClick={() => openAccountSettingsModal("byok")}
-                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                            disabled={savingStage}
+                            onClick={handleSaveNotes}
+                            className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                           >
-                            <KeyRound className="h-3 w-3" />
-                            <span>{t.connectByokBtn}</span>
+                            {t.saveNotesBtn}
                           </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
 
                     {/* Sub-scores */}
@@ -1132,6 +1163,86 @@ export function CandidateDrawer({
                       </div>
                     )}
 
+                    {/* Team Collaborative Review Comments */}
+                    <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                          <MessageSquare className="h-4 w-4 text-[#0071E3] dark:text-[#2997FF]" />
+                          <span>{t.commentsTitle}</span>
+                        </div>
+                        <span className="tabular-nums text-[12px] text-[#6E6E73]">
+                          {comments.length}
+                        </span>
+                      </div>
+
+                      {comments.length === 0 ? (
+                        <p className="text-[12px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.commentsEmpty}
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {comments.map((c) => {
+                            const canDeleteComment =
+                              c.author_id === user?.id || activeRole === "owner";
+                            return (
+                              <div
+                                key={c.id}
+                                className="flex items-start justify-between gap-2 rounded-xl bg-[#F5F5F7]/75 px-3.5 py-2.5 dark:bg-black/30"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[1.4]">
+                                    <span className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                      {c.author_name}
+                                    </span>
+                                    <span className="text-[#6E6E73]">
+                                      {new Date(c.created_at).toLocaleString(
+                                        locale === "zh" ? "zh-CN" : "en-US"
+                                      )}
+                                    </span>
+                                  </div>
+                                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                    {c.content}
+                                  </p>
+                                </div>
+                                {canDeleteComment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteComment(c.id)}
+                                    aria-label={t.deleteBtn}
+                                    className="shrink-0 rounded-full p-1 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {canWrite && (
+                        <form onSubmit={handlePostComment} className="flex gap-2 pt-1">
+                          <input
+                            type="text"
+                            maxLength={2000}
+                            value={commentInput}
+                            onChange={(e) => setCommentInput(e.target.value)}
+                            placeholder={t.commentsPlaceholder}
+                            className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={postingComment || !commentInput.trim()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                          >
+                            {postingComment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{t.commentsPostBtn}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
+
+                    {canWrite && (
                     <form
                       onSubmit={handleSaveFeedback}
                       className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-5 dark:border-white/[0.1] dark:bg-[#161617]"
@@ -1178,23 +1289,8 @@ export function CandidateDrawer({
                           <span>{t.saveToMemoryBtn}</span>
                         </button>
                       </div>
-
-                      {copilotQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {copilotQuotaError}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openAccountSettingsModal("byok")}
-                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                          >
-                            <KeyRound className="h-3 w-3" />
-                            <span>{t.connectByokBtn}</span>
-                          </button>
-                        </div>
-                      )}
                     </form>
+                    )}
                   </>
                 )}
 
@@ -1385,6 +1481,7 @@ export function CandidateDrawer({
                         </p>
                       </div>
 
+                      {canWrite && (
                       <div className="flex flex-wrap gap-1.5">
                         {t.copilotChips.map((chip) => (
                           <button
@@ -1398,7 +1495,9 @@ export function CandidateDrawer({
                           </button>
                         ))}
                       </div>
+                      )}
 
+                      {canWrite && (
                       <div className="flex gap-2">
                         <input
                           type="text"
@@ -1423,6 +1522,7 @@ export function CandidateDrawer({
                           <span>{copilotLoading ? t.copilotGenerating : t.copilotAskBtn}</span>
                         </button>
                       </div>
+                      )}
 
                       {copilotQuotaError && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">

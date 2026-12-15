@@ -3,11 +3,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, or_, select
+from sqlalchemy import and_, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user
-from app.db.models import BenchmarkChunk, User
+from app.auth.deps import ActiveScope, get_active_scope, get_current_user, require_scope_write
+from app.db.models import BenchmarkChunk, User, WorkspaceMember
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingServiceError
 from app.rag.retriever import import_benchmark_chunks
@@ -41,9 +41,10 @@ class BenchmarkImportResponse(BaseModel):
 )
 async def import_benchmarks(
     payload: BenchmarkImportRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BenchmarkImportResponse:
+    require_scope_write(scope)
     if not payload.items:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -53,7 +54,8 @@ async def import_benchmarks(
         ids = await import_benchmark_chunks(
             db,
             [item.model_dump() for item in payload.items],
-            owner_id=current_user.id,
+            owner_id=scope.user.id,
+            workspace_id=scope.workspace_id,
         )
     except EmbeddingServiceError as exc:
         raise HTTPException(
@@ -70,19 +72,22 @@ async def import_benchmarks(
 
 @router.get("", response_model=BenchmarkListResponse)
 async def list_benchmarks(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     role_category: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> BenchmarkListResponse:
+    public_cond = and_(BenchmarkChunk.owner_id.is_(None), BenchmarkChunk.workspace_id.is_(None))
+    if scope.workspace_id is not None:
+        owned_cond = BenchmarkChunk.workspace_id == scope.workspace_id
+    else:
+        owned_cond = and_(
+            BenchmarkChunk.workspace_id.is_(None),
+            BenchmarkChunk.owner_id == scope.user.id,
+        )
     stmt = (
         select(BenchmarkChunk)
-        .where(
-            or_(
-                BenchmarkChunk.owner_id.is_(None),
-                BenchmarkChunk.owner_id == current_user.id,
-            )
-        )
+        .where(or_(public_cond, owned_cond))
         .order_by(desc(BenchmarkChunk.created_at))
         .limit(limit)
     )
@@ -99,7 +104,8 @@ async def list_benchmarks(
                 section_type=r.section_type,
                 tier_label=r.tier_label,
                 content=r.content,
-                is_system=getattr(r, "owner_id", None) is None,
+                is_system=getattr(r, "owner_id", None) is None and getattr(r, "workspace_id", None) is None,
+                is_workspace=getattr(r, "workspace_id", None) is not None,
                 metadata=r.chunk_metadata,
             )
             for r in rows
@@ -119,12 +125,32 @@ async def delete_benchmark(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Benchmark chunk not found.",
         )
-    if chunk.owner_id is None:
+    chunk_ws_id = getattr(chunk, "workspace_id", None)
+    if chunk.owner_id is None and chunk_ws_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="System default benchmark chunks cannot be deleted.",
         )
-    if chunk.owner_id != current_user.id:
+    if chunk_ws_id is not None:
+        member = (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == chunk_ws_id,
+                    WorkspaceMember.user_id == current_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Benchmark chunk not found.",
+            )
+        if member.role == "viewer":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Viewers have read-only access in this workspace.",
+            )
+    elif chunk.owner_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Benchmark chunk not found.",

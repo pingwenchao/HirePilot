@@ -94,6 +94,8 @@ class Settings(BaseSettings):
     user_free_resumes: int = 20
     user_free_ai_calls: int = 15
     byok_max_batches: int = 200
+    user_free_max_workspaces: int = 3
+    user_byok_max_workspaces: int = 20
 
     # GitHub MCP Verifier
     github_token: str = ""

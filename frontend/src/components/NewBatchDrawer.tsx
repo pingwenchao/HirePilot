@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
 const PRESET_KEYS: JdPresetKey[] = [
@@ -70,6 +71,7 @@ interface Props {
 
 export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   const { user, refreshUser } = useAuth();
+  const { activeWorkspace } = useWorkspace();
   const { locale, t, formatDimension } = useI18n();
   const { toast } = useToast();
 
@@ -182,7 +184,9 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
       const lower = file.name.toLowerCase();
       return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
     });
-    const maxBatchFiles = user?.quota?.max_files_per_batch ?? 50;
+    const maxBatchFiles = activeWorkspace?.byok_enabled
+      ? 50
+      : (user?.quota?.max_files_per_batch ?? 50);
     setFiles((prev) => {
       const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
       const combined = [...prev];
@@ -468,18 +472,21 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
             {user?.quota && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#161617]">
                 <span className="text-[#6E6E73] dark:text-[#A1A1A6]">
-                  {user.quota.byok_unlocked
-                    ? t.drawerByokUnlimited(user.quota.max_files_per_batch)
-                    : t.drawerFreeRemaining(
-                        Math.max(
-                          0,
-                          (user.quota.free_resumes_limit ?? 20) - (user.quota.free_resumes_used ?? 0)
-                        ),
-                        user.quota.free_resumes_limit ?? 20,
-                        user.quota.max_files_per_batch
-                      )}
+                  {activeWorkspace?.byok_enabled
+                    ? t.drawerByokUnlimited(50)
+                    : user.quota.byok_unlocked
+                      ? t.drawerByokUnlimited(user.quota.max_files_per_batch)
+                      : t.drawerFreeRemaining(
+                          Math.max(
+                            0,
+                            (user.quota.free_resumes_limit ?? 20) -
+                              (user.quota.free_resumes_used ?? 0)
+                          ),
+                          user.quota.free_resumes_limit ?? 20,
+                          user.quota.max_files_per_batch
+                        )}
                 </span>
-                {!user.quota.byok_unlocked && (
+                {!activeWorkspace?.byok_enabled && !user.quota.byok_unlocked && (
                   <button
                     type="button"
                     onClick={() => openAccountSettingsModal("byok")}

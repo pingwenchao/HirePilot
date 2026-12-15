@@ -112,6 +112,7 @@ class BenchmarkItemOut(BaseModel):
     tier_label: str
     content: str
     is_system: bool = True
+    is_workspace: bool = False
     metadata: dict[str, Any] | None = None
 
 
@@ -249,9 +250,11 @@ class UserQuotaOut(BaseModel):
     role: str
     plan: str = "free"  # "guest_free" | "free" | "byok"
     byok_unlocked: bool = False
+    byok_source: str = "none"  # "none" | "user" | "workspace"
     batches_used: int = 0
     max_batches: int
     max_files_per_batch: int
+    max_workspaces: int = 3
     free_resumes_used: int = 0
     free_resumes_limit: int | None = None
     free_ai_calls_used: int = 0
@@ -364,3 +367,86 @@ class PublicShareResponse(BaseModel):
     expires_at: datetime | None = None
     batch: PublicShareBatchOut
     task: PublicShareTaskOut | None = None
+
+
+class WorkspaceByokOut(BaseModel):
+    byok_enabled: bool = False
+    byok_base_url: str = ""
+    byok_model: str = ""
+    byok_has_key: bool = False
+    byok_key_hint: str = ""
+
+
+class WorkspaceSummaryOut(BaseModel):
+    id: UUID
+    name: str
+    description: str | None = None
+    role: str
+    member_count: int = 1
+    byok_enabled: bool = False
+    created_by: UUID
+    created_at: datetime
+
+
+class WorkspaceListResponse(BaseModel):
+    count: int
+    items: list[WorkspaceSummaryOut]
+
+
+class WorkspaceMemberOut(BaseModel):
+    user_id: UUID
+    name: str
+    email: str | None = None
+    role: str
+    joined_at: datetime
+
+
+class WorkspaceDetailOut(BaseModel):
+    id: UUID
+    name: str
+    description: str | None = None
+    role: str
+    created_by: UUID
+    byok: WorkspaceByokOut
+    members: list[WorkspaceMemberOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkspaceInviteOut(BaseModel):
+    id: UUID
+    code: str
+    role: str
+    max_uses: int
+    used_count: int
+    expires_at: datetime | None = None
+    revoked: bool = False
+    created_at: datetime
+
+
+class WorkspaceInviteListResponse(BaseModel):
+    count: int
+    items: list[WorkspaceInviteOut]
+
+
+class PublicInvitePreviewOut(BaseModel):
+    code: str
+    workspace_name: str
+    description: str | None = None
+    role: str
+    member_count: int
+    valid: bool = True
+
+
+class TaskCommentOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    author_id: UUID | None = None
+    author_name: str
+    content: str
+    created_at: datetime
+
+
+class TaskCommentListResponse(BaseModel):
+    count: int
+    items: list[TaskCommentOut]

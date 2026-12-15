@@ -28,16 +28,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD
 from app.auth.deps import (
+    ActiveScope,
     build_quota_exceeded_exception,
     consume_free_ai_call_quota,
     consume_free_resume_quota,
-    extract_user_byok_override,
+    get_active_scope,
     get_current_user,
     get_user_from_header_or_resource_token,
     get_user_quota,
+    require_scope_write,
+    resolve_effective_byok_override,
+    verify_batch_access,
 )
 from app.config import get_settings
-from app.db.models import ResumeTask, ScreeningBatch, User
+from app.db.models import ResumeTask, ScreeningBatch, User, Workspace
 from app.db.redis_client import get_redis
 from app.db.session import get_db, get_session_factory
 from app.queue.streams import (
@@ -287,16 +291,19 @@ def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) ->
 
 @router.get("", response_model=BatchListResponse)
 async def list_batches(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> BatchListResponse:
-    result = await db.execute(
-        select(ScreeningBatch)
-        .where(ScreeningBatch.owner_id == current_user.id)
-        .order_by(desc(ScreeningBatch.created_at))
-        .limit(limit)
-    )
+    stmt = select(ScreeningBatch)
+    if scope.workspace_id is not None:
+        stmt = stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
+    else:
+        stmt = stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    result = await db.execute(stmt.order_by(desc(ScreeningBatch.created_at)).limit(limit))
     batches = result.scalars().all()
     return BatchListResponse(
         count=len(batches),
@@ -376,12 +383,13 @@ async def _persist_and_enqueue_batch(
     db: AsyncSession,
     *,
     owner: User,
+    workspace: Workspace | None = None,
     clean_title: str,
     clean_jd: str,
     staged_uploads: list[tuple[str, bytes]],
     initial_rubric: dict[str, Any] | None = None,
 ) -> BatchCreateResponse:
-    quota = get_user_quota(owner)
+    quota = get_user_quota(owner, workspace)
     if len(staged_uploads) > quota["max_files_per_batch"]:
         raise build_quota_exceeded_exception(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -394,13 +402,15 @@ async def _persist_and_enqueue_batch(
                 "Connect your own API key to unlock up to 50 files per batch."
             ),
         )
-    existing_batches = int(
-        (
-            await db.execute(
-                select(func.count(ScreeningBatch.id)).where(ScreeningBatch.owner_id == owner.id)
-            )
-        ).scalar_one()
-    )
+    count_stmt = select(func.count(ScreeningBatch.id))
+    if workspace is not None:
+        count_stmt = count_stmt.where(ScreeningBatch.workspace_id == workspace.id)
+    else:
+        count_stmt = count_stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == owner.id,
+        )
+    existing_batches = int((await db.execute(count_stmt)).scalar_one())
     if existing_batches >= quota["max_batches"]:
         raise build_quota_exceeded_exception(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -419,9 +429,11 @@ async def _persist_and_enqueue_batch(
     await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
 
     batch_id = uuid4()
+    workspace_id = workspace.id if workspace is not None else None
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=owner.id,
+        workspace_id=workspace_id,
         job_title=clean_title,
         jd_text=clean_jd,
         rubric_json=initial_rubric,
@@ -434,6 +446,7 @@ async def _persist_and_enqueue_batch(
     saved_paths: list[Path] = []
     cached_files = 0
     owner_id_str = str(owner.id)
+    workspace_id_str = str(workspace_id) if workspace_id is not None else None
 
     try:
         for filename, raw_bytes in staged_uploads:
@@ -450,7 +463,12 @@ async def _persist_and_enqueue_batch(
             )
             saved_paths.append(saved_path)
 
-            cached_parse = await get_parse_cache(redis, file_sha256, owner_id=owner_id_str)
+            cached_parse = await get_parse_cache(
+                redis,
+                file_sha256,
+                owner_id=owner_id_str,
+                workspace_id=workspace_id_str,
+            )
             raw_text = None
             parsed_sections = None
             checkpoint_state = None
@@ -478,7 +496,7 @@ async def _persist_and_enqueue_batch(
             db.add(task)
             enqueued_payloads.append((task_id, str(saved_path)))
 
-        await consume_free_resume_quota(db, owner, len(staged_uploads))
+        await consume_free_resume_quota(db, owner, len(staged_uploads), workspace=workspace)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -521,10 +539,11 @@ async def create_batch(
     job_title: Annotated[str, Form(...)],
     jd_text: Annotated[str, Form(...)],
     files: Annotated[list[UploadFile], File(...)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     weights_json: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
+    require_scope_write(scope)
     initial_rubric = _parse_custom_weights(weights_json)
     clean_title = job_title.strip()
     if not clean_title or len(clean_title) > 128:
@@ -572,7 +591,8 @@ async def create_batch(
 
     return await _persist_and_enqueue_batch(
         db,
-        owner=current_user,
+        owner=scope.user,
+        workspace=scope.workspace,
         clean_title=clean_title,
         clean_jd=clean_jd,
         staged_uploads=staged_uploads,
@@ -586,17 +606,19 @@ async def create_batch(
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def create_demo_batch(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     lang: Annotated[Literal["en", "zh"], Query()] = "en",
 ) -> BatchCreateResponse:
+    require_scope_write(scope)
     preset = DEMO_PRESETS[lang]
     staged_uploads = [
         (filename, content.encode("utf-8")) for filename, content in preset["resumes"]
     ]
     return await _persist_and_enqueue_batch(
         db,
-        owner=current_user,
+        owner=scope.user,
+        workspace=scope.workspace,
         clean_title=preset["job_title"],
         clean_jd=preset["jd_text"],
         staged_uploads=staged_uploads,
@@ -610,8 +632,7 @@ async def delete_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     batch = await db.get(ScreeningBatch, batch_id)
-    if batch is None or batch.owner_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    await verify_batch_access(db, batch, current_user, require_write=True)
 
     settings = get_settings()
     await db.delete(batch)
@@ -635,8 +656,7 @@ async def bulk_update_stage(
             detail=f"Invalid pipeline_stage '{payload.pipeline_stage}'.",
         )
     batch = await db.get(ScreeningBatch, batch_id)
-    if batch is None or batch.owner_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    await verify_batch_access(db, batch, current_user, require_write=True)
 
     result = await db.execute(
         select(ResumeTask).where(
@@ -754,8 +774,7 @@ async def compare_batch_candidates(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchCompareResponse:
     batch = await db.get(ScreeningBatch, batch_id)
-    if batch is None or batch.owner_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    ws = await verify_batch_access(db, batch, current_user)
 
     result = await db.execute(
         select(ResumeTask).where(
@@ -798,8 +817,8 @@ async def compare_batch_candidates(
         f"Candidates JSON:\n{json.dumps(candidates_digest, ensure_ascii=False)}"
     )
 
-    byok_override = extract_user_byok_override(current_user)
-    if await consume_free_ai_call_quota(db, current_user, 1):
+    byok_override, _byok_src = resolve_effective_byok_override(current_user, ws)
+    if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
         await db.commit()
     router_client = TieredModelRouter(byok_override=byok_override)
     try:
@@ -866,8 +885,7 @@ async def get_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchDetailResponse:
     batch = await db.get(ScreeningBatch, batch_id)
-    if batch is None or batch.owner_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    await verify_batch_access(db, batch, current_user)
 
     result = await db.execute(
         select(ResumeTask)
@@ -926,9 +944,7 @@ async def stream_batch_events(
     try:
         async with session_factory() as db:
             batch = await db.get(ScreeningBatch, batch_id)
-            if batch is None or batch.owner_id != current_user.id:
-                await _safe_close_pubsub(pubsub, channel)
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+            await verify_batch_access(db, batch, current_user)
 
             initial_snapshot = {
                 "batch_id": str(batch.id),
@@ -1020,15 +1036,11 @@ async def retry_failed_tasks(
 ) -> RetryFailedResponse:
     batch_res = await db.execute(
         select(ScreeningBatch)
-        .where(
-            ScreeningBatch.id == batch_id,
-            ScreeningBatch.owner_id == current_user.id,
-        )
+        .where(ScreeningBatch.id == batch_id)
         .with_for_update()
     )
     batch = batch_res.scalar_one_or_none()
-    if batch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    await verify_batch_access(db, batch, current_user, require_write=True)
 
     result = await db.execute(
         select(ResumeTask)

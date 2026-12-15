@@ -16,6 +16,7 @@ import { AnalyticsSkeleton } from "@/components/Skeletons";
 import { SystemMetricsResponse, getSystemMetrics, openAccountSettingsModal } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
+import { useWorkspace } from "@/lib/workspace";
 
 export default function AnalyticsPage() {
   return (
@@ -27,6 +28,7 @@ export default function AnalyticsPage() {
 
 function AnalyticsWorkspace() {
   const { t, formatPipelineStage, formatTier } = useI18n();
+  const { workspaceVersion } = useWorkspace();
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
@@ -46,7 +48,7 @@ function AnalyticsWorkspace() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceVersion]);
 
   if (loading) {
     return <AnalyticsSkeleton />;

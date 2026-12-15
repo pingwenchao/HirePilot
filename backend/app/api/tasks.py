@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
@@ -14,14 +14,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.auth.deps import (
+    ActiveScope,
     consume_free_ai_call_quota,
     consume_free_resume_quota,
-    extract_user_byok_override,
+    get_active_scope,
     get_current_user,
     get_user_from_header_or_resource_token,
+    resolve_effective_byok_override,
+    verify_batch_access,
 )
 from app.config import get_settings
-from app.db.models import ResumeTask, ScreeningBatch, User
+from app.db.models import (
+    ResumeTask,
+    ScreeningBatch,
+    TaskComment,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
 from app.db.redis_client import get_redis
 from app.db.session import get_db
 from app.queue.streams import enqueue_task, ensure_consumer_group
@@ -33,6 +43,8 @@ from app.schemas import (
     StageUpdateResponse,
     TalentPoolItem,
     TalentPoolListResponse,
+    TaskCommentListResponse,
+    TaskCommentOut,
     TaskDetailResponse,
     TaskFeedbackItem,
     TaskFeedbackListResponse,
@@ -58,29 +70,30 @@ class StageUpdateRequest(BaseModel):
     reviewer_notes: str | None = Field(default=None, max_length=4000)
 
 
-async def _get_owned_task_and_batch(
+async def _get_accessible_task_and_batch(
     db: AsyncSession,
     task_id: UUID,
-    owner_id: UUID,
-) -> tuple[ResumeTask, ScreeningBatch]:
+    user: User,
+    *,
+    require_write: bool = False,
+) -> tuple[ResumeTask, ScreeningBatch, Workspace | None]:
     row = (
         await db.execute(
             select(ResumeTask, ScreeningBatch)
             .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-            .where(
-                ResumeTask.id == task_id,
-                ScreeningBatch.owner_id == owner_id,
-            )
+            .where(ResumeTask.id == task_id)
         )
     ).one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    return row[0], row[1]
+    task, batch = row
+    ws = await verify_batch_access(db, batch, user, require_write=require_write)
+    return task, batch, ws
 
 
 @router.get("", response_model=TalentPoolListResponse)
 async def list_talent_pool(
-    current_user: Annotated[User, Depends(get_current_user)],
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = None,
     min_score: Annotated[float | None, Query(ge=0.0, le=100.0)] = None,
@@ -97,10 +110,15 @@ async def list_talent_pool(
     stmt = (
         select(ResumeTask, ScreeningBatch.job_title)
         .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-        .where(ScreeningBatch.owner_id == current_user.id)
-        .order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at))
-        .limit(limit)
     )
+    if scope.workspace_id is not None:
+        stmt = stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
+    else:
+        stmt = stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    stmt = stmt.order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at)).limit(limit)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -171,7 +189,9 @@ async def update_task_stage(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StageUpdateResponse:
-    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
+    task, _batch, _ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
 
     if payload.pipeline_stage is not None:
         if payload.pipeline_stage not in VALID_PIPELINE_STAGES:
@@ -198,7 +218,7 @@ async def get_task_detail(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskDetailResponse:
-    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
+    task, _batch, _ws = await _get_accessible_task_and_batch(db, task_id, current_user)
     return TaskDetailResponse.model_validate(task)
 
 
@@ -216,7 +236,7 @@ async def get_task_original_file(
         token_query=token,
         db=db,
     )
-    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
+    task, _batch, _ws = await _get_accessible_task_and_batch(db, task_id, current_user)
 
     settings = get_settings()
     upload_root = Path(settings.upload_dir).resolve()
@@ -260,15 +280,11 @@ async def rerun_task(
 
     batch_res = await db.execute(
         select(ScreeningBatch)
-        .where(
-            ScreeningBatch.id == task.batch_id,
-            ScreeningBatch.owner_id == current_user.id,
-        )
+        .where(ScreeningBatch.id == task.batch_id)
         .with_for_update()
     )
     batch = batch_res.scalar_one_or_none()
-    if batch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    ws = await verify_batch_access(db, batch, current_user, require_write=True)
 
     settings = get_settings()
     if task.raw_text:
@@ -301,7 +317,7 @@ async def rerun_task(
     batch.completed_files = int(completed_q.scalar_one())
     batch.failed_files = int(failed_q.scalar_one())
     batch.status = "RUNNING"
-    await consume_free_resume_quota(db, current_user, 1)
+    await consume_free_resume_quota(db, current_user, 1, workspace=ws)
     await db.commit()
 
     expected_path = (
@@ -343,7 +359,9 @@ async def submit_task_feedback(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> FeedbackResponse:
-    task, batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
+    task, batch, _ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
     role_category = payload.role_category
     if not role_category:
         if isinstance(batch.rubric_json, dict) and batch.rubric_json.get("role_category"):
@@ -359,6 +377,7 @@ async def submit_task_feedback(
             adjusted_score=Decimal(f"{payload.adjusted_score:.2f}"),
             reason=payload.reason,
             owner_id=current_user.id,
+            workspace_id=getattr(batch, "workspace_id", None),
         )
     except EmbeddingServiceError as exc:
         raise HTTPException(
@@ -381,7 +400,7 @@ async def get_task_feedback(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskFeedbackListResponse:
-    await _get_owned_task_and_batch(db, task_id, current_user.id)
+    await _get_accessible_task_and_batch(db, task_id, current_user)
     items = await list_task_feedback(db, task_id)
     return TaskFeedbackListResponse(
         count=len(items),
@@ -475,7 +494,9 @@ async def run_interview_copilot(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CopilotResponse:
-    task, batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
+    task, batch, ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
     focus = payload.focus.strip()
     fallback_payload = _build_copilot_fallback(task, focus=focus, locale=payload.locale)
 
@@ -496,8 +517,8 @@ async def run_interview_copilot(
         "\"strong_signal\": str, \"red_flag\": str}]}."
     )
 
-    byok_override = extract_user_byok_override(current_user)
-    if await consume_free_ai_call_quota(db, current_user, 1):
+    byok_override, _byok_src = resolve_effective_byok_override(current_user, ws)
+    if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
         await db.commit()
     router_client = TieredModelRouter(byok_override=byok_override)
     try:
@@ -536,3 +557,92 @@ async def run_interview_copilot(
         model_used=res.model_used,
         degraded=res.degraded,
     )
+
+
+class TaskCommentCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+
+
+@router.get("/{task_id}/comments", response_model=TaskCommentListResponse)
+async def list_task_comments(
+    task_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TaskCommentListResponse:
+    await _get_accessible_task_and_batch(db, task_id, current_user)
+    rows = (
+        await db.execute(
+            select(TaskComment)
+            .where(TaskComment.task_id == task_id)
+            .order_by(TaskComment.created_at.asc())
+            .limit(100)
+        )
+    ).scalars().all()
+    return TaskCommentListResponse(
+        count=len(rows),
+        items=[TaskCommentOut.model_validate(r, from_attributes=True) for r in rows],
+    )
+
+
+@router.post(
+    "/{task_id}/comments",
+    response_model=TaskCommentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_task_comment(
+    task_id: UUID,
+    payload: TaskCommentCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TaskCommentOut:
+    await _get_accessible_task_and_batch(db, task_id, current_user, require_write=True)
+    clean_content = payload.content.strip()
+    if not clean_content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Comment content cannot be empty.",
+        )
+    comment = TaskComment(
+        task_id=task_id,
+        author_id=current_user.id,
+        author_name=current_user.name,
+        content=clean_content,
+    )
+    db.add(comment)
+    await db.commit()
+    await db.refresh(comment)
+    return TaskCommentOut.model_validate(comment, from_attributes=True)
+
+
+@router.delete("/{task_id}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task_comment(
+    task_id: UUID,
+    comment_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    _task, _batch, ws = await _get_accessible_task_and_batch(db, task_id, current_user)
+    comment = await db.get(TaskComment, comment_id)
+    if comment is None or comment.task_id != task_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+
+    allowed = comment.author_id == current_user.id
+    if not allowed and ws is not None:
+        member = (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == ws.id,
+                    WorkspaceMember.user_id == current_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        allowed = member is not None and member.role == "owner"
+
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only delete your own comments.",
+        )
+    await db.delete(comment)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

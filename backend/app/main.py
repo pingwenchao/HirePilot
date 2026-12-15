@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -22,9 +22,11 @@ from app.api.shares import public_router as public_shares_router
 from app.api.shares import router as shares_router
 from app.api.tasks import router as tasks_router
 from app.api.templates import router as templates_router
-from app.auth.deps import get_current_user, get_user_quota
+from app.api.workspaces import public_router as public_invites_router
+from app.api.workspaces import router as workspaces_router
+from app.auth.deps import ActiveScope, get_active_scope, get_user_quota
 from app.config import get_settings
-from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch, User
+from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch
 from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
 from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
@@ -104,26 +106,30 @@ def create_app() -> FastAPI:
     app.include_router(templates_router)
     app.include_router(shares_router)
     app.include_router(public_shares_router)
+    app.include_router(workspaces_router)
+    app.include_router(public_invites_router)
 
     @app.get("/api/v1/system/metrics", response_model=SystemMetricsResponse, tags=["system"])
     async def system_metrics(
-        current_user: Annotated[User, Depends(get_current_user)],
+        scope: Annotated[ActiveScope, Depends(get_active_scope)],
         db: Annotated[AsyncSession, Depends(get_db)],
     ) -> SystemMetricsResponse:
-        uid = current_user.id
+        uid = scope.user.id
+        ws_id = scope.workspace_id
+        batch_scope_cond = (
+            ScreeningBatch.workspace_id == ws_id
+            if ws_id is not None
+            else and_(ScreeningBatch.workspace_id.is_(None), ScreeningBatch.owner_id == uid)
+        )
         batch_count = int(
-            (
-                await db.execute(
-                    select(func.count(ScreeningBatch.id)).where(ScreeningBatch.owner_id == uid)
-                )
-            ).scalar_one()
+            (await db.execute(select(func.count(ScreeningBatch.id)).where(batch_scope_cond))).scalar_one()
         )
         task_count = int(
             (
                 await db.execute(
                     select(func.count(ResumeTask.id))
                     .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                    .where(ScreeningBatch.owner_id == uid)
+                    .where(batch_scope_cond)
                 )
             ).scalar_one()
         )
@@ -132,7 +138,7 @@ def create_app() -> FastAPI:
                 await db.execute(
                     select(func.count(ResumeTask.id))
                     .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                    .where(ScreeningBatch.owner_id == uid, ResumeTask.status == "SUCCEEDED")
+                    .where(batch_scope_cond, ResumeTask.status == "SUCCEEDED")
                 )
             ).scalar_one()
         )
@@ -141,25 +147,36 @@ def create_app() -> FastAPI:
                 await db.execute(
                     select(func.count(ResumeTask.id))
                     .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                    .where(ScreeningBatch.owner_id == uid, ResumeTask.status == "FAILED")
+                    .where(batch_scope_cond, ResumeTask.status == "FAILED")
                 )
             ).scalar_one()
+        )
+        public_bench_cond = and_(
+            BenchmarkChunk.owner_id.is_(None), BenchmarkChunk.workspace_id.is_(None)
+        )
+        owned_bench_cond = (
+            BenchmarkChunk.workspace_id == ws_id
+            if ws_id is not None
+            else and_(BenchmarkChunk.workspace_id.is_(None), BenchmarkChunk.owner_id == uid)
         )
         benchmark_count = int(
             (
                 await db.execute(
                     select(func.count(BenchmarkChunk.id)).where(
-                        or_(BenchmarkChunk.owner_id.is_(None), BenchmarkChunk.owner_id == uid)
+                        or_(public_bench_cond, owned_bench_cond)
                     )
                 )
             ).scalar_one()
         )
+        mem_scope_cond = (
+            CalibrationMemory.workspace_id == ws_id
+            if ws_id is not None
+            else and_(CalibrationMemory.workspace_id.is_(None), CalibrationMemory.owner_id == uid)
+        )
         memory_count = int(
             (
                 await db.execute(
-                    select(func.count(CalibrationMemory.id)).where(
-                        CalibrationMemory.owner_id == uid
-                    )
+                    select(func.count(CalibrationMemory.id)).where(mem_scope_cond)
                 )
             ).scalar_one()
         )
@@ -168,7 +185,7 @@ def create_app() -> FastAPI:
                 select(
                     func.coalesce(func.sum(ScreeningBatch.total_tokens), 0),
                     func.coalesce(func.sum(ScreeningBatch.estimated_cost), 0),
-                ).where(ScreeningBatch.owner_id == uid)
+                ).where(batch_scope_cond)
             )
         ).one()
 
@@ -176,7 +193,7 @@ def create_app() -> FastAPI:
             await db.execute(
                 select(ResumeTask.model_tier_used, func.count(ResumeTask.id))
                 .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                .where(ScreeningBatch.owner_id == uid)
+                .where(batch_scope_cond)
                 .group_by(ResumeTask.model_tier_used)
             )
         ).all()
@@ -191,7 +208,7 @@ def create_app() -> FastAPI:
             await db.execute(
                 select(ResumeTask.pipeline_stage, func.count(ResumeTask.id))
                 .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                .where(ScreeningBatch.owner_id == uid)
+                .where(batch_scope_cond)
                 .group_by(ResumeTask.pipeline_stage)
             )
         ).all()
@@ -210,7 +227,7 @@ def create_app() -> FastAPI:
             await db.execute(
                 select(ResumeTask.final_score)
                 .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                .where(ScreeningBatch.owner_id == uid, ResumeTask.final_score.is_not(None))
+                .where(batch_scope_cond, ResumeTask.final_score.is_not(None))
             )
         ).all()
         score_buckets = {"85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0}
@@ -243,7 +260,7 @@ def create_app() -> FastAPI:
                     ResumeTask.pipeline_stage,
                 )
                 .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                .where(ScreeningBatch.owner_id == uid)
+                .where(batch_scope_cond)
             )
         ).all()
         flagged_total = 0
@@ -276,7 +293,7 @@ def create_app() -> FastAPI:
                     ScreeningBatch.completed_files,
                     ScreeningBatch.created_at,
                 )
-                .where(ScreeningBatch.owner_id == uid)
+                .where(batch_scope_cond)
                 .order_by(desc(ScreeningBatch.created_at))
                 .limit(8)
             )
@@ -308,14 +325,16 @@ def create_app() -> FastAPI:
             "inflation_rate": inflation_rate,
             "cache_hit_rate": cache_hit_rate,
         }
-        quota_cfg = get_user_quota(current_user)
+        quota_cfg = get_user_quota(scope.user, scope.workspace)
         quota_info = {
-            "role": current_user.role,
+            "role": scope.user.role,
             "plan": quota_cfg["plan"],
             "byok_unlocked": quota_cfg["byok_unlocked"],
+            "byok_source": quota_cfg["byok_source"],
             "batches_used": batch_count,
             "max_batches": quota_cfg["max_batches"],
             "max_files_per_batch": quota_cfg["max_files_per_batch"],
+            "max_workspaces": quota_cfg["max_workspaces"],
             "free_resumes_used": quota_cfg["free_resumes_used"],
             "free_resumes_limit": quota_cfg["free_resumes_limit"],
             "free_ai_calls_used": quota_cfg["free_ai_calls_used"],

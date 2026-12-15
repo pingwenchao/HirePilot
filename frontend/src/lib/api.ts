@@ -134,6 +134,7 @@ export interface BenchmarkItem {
   tier_label: "S" | "A" | "B" | "C" | string;
   content: string;
   is_system?: boolean;
+  is_workspace?: boolean;
   metadata?: Record<string, unknown> | null;
 }
 
@@ -182,13 +183,83 @@ export interface UserQuota {
   role: string;
   plan?: string;
   byok_unlocked?: boolean;
+  byok_source?: string;
   batches_used: number;
   max_batches: number;
   max_files_per_batch: number;
+  max_workspaces?: number;
   free_resumes_used?: number;
   free_resumes_limit?: number | null;
   free_ai_calls_used?: number;
   free_ai_calls_limit?: number | null;
+}
+
+export interface WorkspaceByokInfo {
+  byok_enabled: boolean;
+  byok_base_url: string;
+  byok_model: string;
+  byok_has_key: boolean;
+  byok_key_hint: string;
+}
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  role: "owner" | "member" | "viewer" | string;
+  member_count: number;
+  byok_enabled: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface WorkspaceMember {
+  user_id: string;
+  name: string;
+  email: string | null;
+  role: "owner" | "member" | "viewer" | string;
+  joined_at: string;
+}
+
+export interface WorkspaceDetail {
+  id: string;
+  name: string;
+  description: string | null;
+  role: "owner" | "member" | "viewer" | string;
+  created_by: string;
+  byok: WorkspaceByokInfo;
+  members: WorkspaceMember[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceInviteItem {
+  id: string;
+  code: string;
+  role: "member" | "viewer" | string;
+  max_uses: number;
+  used_count: number;
+  expires_at: string | null;
+  revoked: boolean;
+  created_at: string;
+}
+
+export interface PublicInvitePreview {
+  code: string;
+  workspace_name: string;
+  description: string | null;
+  role: string;
+  member_count: number;
+  valid: boolean;
+}
+
+export interface TaskCommentItem {
+  id: string;
+  task_id: string;
+  author_id: string | null;
+  author_name: string;
+  content: string;
+  created_at: string;
 }
 
 export interface ByokTestResult {
@@ -390,6 +461,37 @@ export interface CustomWeights {
 }
 
 export const AUTH_TOKEN_STORAGE_KEY = "hirepilot_auth_token";
+export const ACTIVE_WORKSPACE_STORAGE_KEY = "hirepilot_active_workspace_id";
+
+export function getActiveWorkspaceId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (workspaceId) {
+      window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, workspaceId);
+    } else {
+      window.localStorage.removeItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function openWorkspaceModal(
+  mode: "create" | "join" | "settings",
+  tab: "members" | "byok" | "general" = "members"
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("hirepilot:open-workspace", { detail: { mode, tab } }));
+}
 
 export function getStoredAuthToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -423,6 +525,10 @@ async function apiFetch(
     const token = getStoredAuthToken();
     if (token && !headers.has("Authorization")) {
       headers.set("Authorization", `Bearer ${token}`);
+    }
+    const wsId = getActiveWorkspaceId();
+    if (wsId && !headers.has("X-Workspace-ID")) {
+      headers.set("X-Workspace-ID", wsId);
     }
   }
   const res = await fetch(`${API_BASE}${path}`, {
@@ -938,4 +1044,172 @@ export async function compareBatchCandidates(
 export function batchEventsUrl(batchId: string, resourceToken?: string | null): string {
   const base = `${API_BASE}/api/v1/batches/${batchId}/events`;
   return resourceToken ? `${base}?token=${encodeURIComponent(resourceToken)}` : base;
+}
+
+export async function listWorkspaces(): Promise<WorkspaceSummary[]> {
+  const res = await apiFetch("/api/v1/workspaces");
+  if (!res.ok) throw await buildApiError(res, "Failed to load workspaces");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function createWorkspace(payload: {
+  name: string;
+  description?: string;
+}): Promise<WorkspaceDetail> {
+  const res = await apiFetch("/api/v1/workspaces", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to create workspace");
+  return res.json();
+}
+
+export async function getWorkspaceDetail(workspaceId: string): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load workspace details");
+  return res.json();
+}
+
+export async function updateWorkspace(
+  workspaceId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    byok?: {
+      byok_enabled?: boolean;
+      byok_base_url?: string;
+      byok_model?: string;
+      byok_api_key?: string;
+      clear_byok_key?: boolean;
+    };
+  }
+): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update workspace");
+  return res.json();
+}
+
+export async function testWorkspaceByok(
+  workspaceId: string,
+  payload: { base_url?: string; model?: string; api_key?: string }
+): Promise<ByokTestResult> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/byok/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Team API connection test failed");
+  return res.json();
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}`, { method: "DELETE" });
+  if (!res.ok) throw await buildApiError(res, "Failed to delete workspace");
+}
+
+export async function updateWorkspaceMemberRole(
+  workspaceId: string,
+  memberUserId: string,
+  role: "owner" | "member" | "viewer"
+): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/members/${memberUserId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update member role");
+  return res.json();
+}
+
+export async function removeWorkspaceMember(
+  workspaceId: string,
+  memberUserId: string
+): Promise<void> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/members/${memberUserId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to remove member");
+}
+
+export async function createWorkspaceInvite(
+  workspaceId: string,
+  payload: { role: "member" | "viewer"; max_uses?: number; expires_in_hours?: number | null }
+): Promise<WorkspaceInviteItem> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/invites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to create invite link");
+  return res.json();
+}
+
+export async function listWorkspaceInvites(workspaceId: string): Promise<WorkspaceInviteItem[]> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/invites`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load invite links");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function revokeWorkspaceInvite(
+  workspaceId: string,
+  inviteId: string
+): Promise<void> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/invites/${inviteId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to revoke invite");
+}
+
+export async function previewPublicInvite(code: string): Promise<PublicInvitePreview> {
+  const res = await apiFetch(
+    `/api/v1/public/invites/${encodeURIComponent(code)}`,
+    {},
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw await buildApiError(res, "Invite link unavailable or expired");
+  return res.json();
+}
+
+export async function joinWorkspaceByCode(code: string): Promise<WorkspaceSummary> {
+  const res = await apiFetch("/api/v1/workspaces/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to join workspace");
+  return res.json();
+}
+
+export async function listTaskComments(taskId: string): Promise<TaskCommentItem[]> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/comments`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load comments");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function createTaskComment(
+  taskId: string,
+  content: string
+): Promise<TaskCommentItem> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/comments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to post comment");
+  return res.json();
+}
+
+export async function deleteTaskComment(taskId: string, commentId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/comments/${commentId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to delete comment");
 }

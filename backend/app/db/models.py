@@ -58,9 +58,134 @@ class User(Base):
     )
 
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+    __table_args__ = (Index("idx_workspaces_created_by", "created_by"),)
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    byok_preferences_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_members_ws_user"),
+        Index("idx_workspace_members_user", "user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="member", server_default=text("'member'")
+    )
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WorkspaceInvite(Base):
+    __tablename__ = "workspace_invites"
+    __table_args__ = (
+        Index("idx_workspace_invites_code", "code"),
+        Index("idx_workspace_invites_workspace", "workspace_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="member", server_default=text("'member'")
+    )
+    max_uses: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20, server_default=text("20")
+    )
+    used_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_by: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TaskComment(Base):
+    __tablename__ = "task_comments"
+    __table_args__ = (Index("idx_task_comments_task", "task_id"),)
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("resume_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    author_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    author_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class JobTemplate(Base):
     __tablename__ = "job_templates"
-    __table_args__ = (Index("idx_job_templates_owner", "owner_id"),)
+    __table_args__ = (
+        Index("idx_job_templates_owner", "owner_id"),
+        Index("idx_job_templates_workspace", "workspace_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -71,6 +196,11 @@ class JobTemplate(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
     )
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -90,6 +220,7 @@ class ShareLink(Base):
         Index("idx_share_links_token", "token"),
         Index("idx_share_links_owner", "owner_id"),
         Index("idx_share_links_batch", "batch_id"),
+        Index("idx_share_links_workspace", "workspace_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -102,6 +233,11 @@ class ShareLink(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
     )
     batch_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -124,7 +260,10 @@ class ShareLink(Base):
 
 class ScreeningBatch(Base):
     __tablename__ = "screening_batches"
-    __table_args__ = (Index("idx_screening_batches_owner", "owner_id"),)
+    __table_args__ = (
+        Index("idx_screening_batches_owner", "owner_id"),
+        Index("idx_screening_batches_workspace", "workspace_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -135,6 +274,11 @@ class ScreeningBatch(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
     )
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
@@ -243,6 +387,7 @@ class BenchmarkChunk(Base):
     __tablename__ = "benchmark_chunks"
     __table_args__ = (
         Index("idx_benchmark_owner_id", "owner_id"),
+        Index("idx_benchmark_workspace_id", "workspace_id"),
         Index("idx_benchmark_role_category", "role_category"),
         Index("idx_benchmark_tsv", "tsv", postgresql_using="gin"),
         Index(
@@ -254,6 +399,7 @@ class BenchmarkChunk(Base):
         ),
         UniqueConstraint(
             "owner_id",
+            "workspace_id",
             "role_category",
             "section_type",
             "content_sha256",
@@ -269,6 +415,11 @@ class BenchmarkChunk(Base):
     owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=True,
     )
     role_category: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -294,6 +445,7 @@ class CalibrationMemory(Base):
     __tablename__ = "calibration_memory"
     __table_args__ = (
         Index("idx_memory_owner_id", "owner_id"),
+        Index("idx_memory_workspace_id", "workspace_id"),
         Index("idx_memory_role_category", "role_category"),
         Index("idx_memory_resume_task_id", "resume_task_id"),
         Index(
@@ -313,6 +465,11 @@ class CalibrationMemory(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
     )
     role_category: Mapped[str] = mapped_column(String(64), nullable=False)
     resume_task_id: Mapped[UUID | None] = mapped_column(

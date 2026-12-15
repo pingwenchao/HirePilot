@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
 from app.agent.memory import retrieve_calibration_hints
-from app.auth.deps import extract_user_byok_override
-from app.db.models import ResumeTask, ScreeningBatch, User
+from app.auth.deps import resolve_effective_byok_override
+from app.db.models import ResumeTask, ScreeningBatch, User, Workspace
 from app.queue.streams import get_parse_cache, set_parse_cache
 from app.rag.embeddings import EmbeddingClient
 from app.rag.parser import extract_text_from_file, parse_resume_sections
@@ -169,12 +169,19 @@ class LangGraphResumeProcessor:
         raw_text = task.raw_text or checkpoint.get("raw_text", "")
         parsed_sections = dict(task.parsed_sections or checkpoint.get("parsed_sections", {}))
 
-        # Step 1: Parse PDF with section-aware parser & tenant-scoped Redis SHA-256 L1 cache
+        # Step 1: Parse PDF with section-aware parser & tenant/workspace-scoped Redis SHA-256 L1 cache
         owner_id = getattr(batch, "owner_id", None)
+        workspace_id = getattr(batch, "workspace_id", None)
         owner_id_str = str(owner_id) if owner_id is not None else None
+        workspace_id_str = str(workspace_id) if workspace_id is not None else None
         parse_started = time.perf_counter()
         if "PARSING" not in completed_stages or not raw_text:
-            cached = await get_parse_cache(redis, task.file_sha256, owner_id=owner_id_str)
+            cached = await get_parse_cache(
+                redis,
+                task.file_sha256,
+                owner_id=owner_id_str,
+                workspace_id=workspace_id_str,
+            )
             if cached and cached.get("raw_text"):
                 raw_text = cached["raw_text"]
                 parsed_sections = cached["parsed_sections"]
@@ -188,6 +195,7 @@ class LangGraphResumeProcessor:
                     task.file_sha256,
                     {"raw_text": raw_text, "parsed_sections": parsed_sections},
                     owner_id=owner_id_str,
+                    workspace_id=workspace_id_str,
                 )
             if "PARSING" not in completed_stages:
                 completed_stages.append("PARSING")
@@ -215,14 +223,15 @@ class LangGraphResumeProcessor:
 
         byok_override: dict[str, str] | None = None
         async with self.session_factory() as db_session:
-            if owner_id is not None:
-                owner_user = await db_session.get(User, owner_id)
-                byok_override = extract_user_byok_override(owner_user)
+            owner_user = await db_session.get(User, owner_id) if owner_id is not None else None
+            ws_obj = await db_session.get(Workspace, workspace_id) if workspace_id is not None else None
+            byok_override, _byok_src = resolve_effective_byok_override(owner_user, ws_obj)
             rag_benchmarks = await hybrid_search_benchmarks(
                 db_session,
                 query_text=query_text,
                 role_category=role_category,
                 owner_id=owner_id,
+                workspace_id=workspace_id,
                 rrf_limit=10,
                 top_k=3,
                 embedding_client=self.embedding_client,
@@ -233,6 +242,7 @@ class LangGraphResumeProcessor:
                 query_text=query_text,
                 role_category=role_category,
                 owner_id=owner_id,
+                workspace_id=workspace_id,
                 top_k=3,
                 embedding_client=self.embedding_client,
             )

@@ -40,6 +40,7 @@ import {
   updateTaskStage,
 } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 type TierBand = "S" | "A" | "B" | "C";
 
@@ -105,6 +106,7 @@ export default function BatchDetailPage() {
 function BatchDetailWorkspace() {
   const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
     useI18n();
+  const { canWrite } = useWorkspace();
   const { toast } = useToast();
   const params = useParams<{ id: string }>();
   const batchId = params.id;
@@ -479,14 +481,20 @@ function BatchDetailWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowShareModal(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
-          >
-            <Share2 className="h-3.5 w-3.5" />
-            <span>{t.shareBtn}</span>
-          </button>
+          {!canWrite ? (
+            <span className="inline-flex h-9 items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] px-3.5 text-[12px] font-medium text-[#6E6E73] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#A1A1A6]">
+              {t.wsViewerReadOnlyBadge}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span>{t.shareBtn}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -497,7 +505,7 @@ function BatchDetailWorkspace() {
             <span>{t.exportCsvBtn}</span>
           </button>
 
-          {batch.failed_files > 0 && (
+          {canWrite && batch.failed_files > 0 && (
             <button
               type="button"
               onClick={handleRetryFailed}
@@ -790,7 +798,7 @@ function BatchDetailWorkspace() {
       </div>
 
       {/* Bulk Action Bar */}
-      {selectedIds.length > 0 && (
+      {canWrite && selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0071E3]/30 bg-white px-5 py-3 shadow-sm dark:border-[#2997FF]/30 dark:bg-[#161617]">
           <span className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
             {t.bulkSelectedCount(selectedIds.length)}
@@ -925,10 +933,11 @@ function BatchDetailWorkspace() {
                       >
                         <select
                           value={taskItem.pipeline_stage || "NEW"}
+                          disabled={!canWrite}
                           onChange={(e) =>
                             handleStageChange(taskItem.id, e.target.value as PipelineStage)
                           }
-                          className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                          className="h-8 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] outline-none disabled:opacity-60 dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
                         >
                           {PIPELINE_STAGES.map((stg) => (
                             <option key={stg} value={stg}>
@@ -992,6 +1001,7 @@ function BatchDetailWorkspace() {
                 <div
                   key={stage}
                   onDragOver={(e) => {
+                    if (!canWrite) return;
                     e.preventDefault();
                     if (dragOverStage !== stage) setDragOverStage(stage);
                   }}
@@ -999,6 +1009,7 @@ function BatchDetailWorkspace() {
                     if (dragOverStage === stage) setDragOverStage(null);
                   }}
                   onDrop={(e) => {
+                    if (!canWrite) return;
                     e.preventDefault();
                     const droppedId =
                       e.dataTransfer.getData("text/plain") || draggingTaskId;
@@ -1038,8 +1049,9 @@ function BatchDetailWorkspace() {
                         return (
                           <div
                             key={item.id}
-                            draggable
+                            draggable={canWrite}
                             onDragStart={(e) => {
+                              if (!canWrite) return;
                               e.dataTransfer.setData("text/plain", item.id);
                               e.dataTransfer.effectAllowed = "move";
                               setDraggingTaskId(item.id);

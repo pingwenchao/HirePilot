@@ -4,7 +4,7 @@ import re
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text, tuple_
+from sqlalchemy import and_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -134,7 +134,11 @@ HYBRID_RRF_SQL = text(
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
-          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
+          AND (
+              (owner_id IS NULL AND workspace_id IS NULL)
+              OR (CAST(:workspace_id AS uuid) IS NOT NULL AND workspace_id = CAST(:workspace_id AS uuid))
+              OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
+          )
           AND :bm25_query <> ''
           AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
         ORDER BY r_bm25 ASC
@@ -147,7 +151,11 @@ HYBRID_RRF_SQL = text(
                ) AS r_vec
         FROM benchmark_chunks
         WHERE role_category = :role_category
-          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
+          AND (
+              (owner_id IS NULL AND workspace_id IS NULL)
+              OR (CAST(:workspace_id AS uuid) IS NOT NULL AND workspace_id = CAST(:workspace_id AS uuid))
+              OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
+          )
           AND embedding IS NOT NULL
         ORDER BY embedding <=> CAST(:query_vec AS vector) ASC
         LIMIT 20
@@ -179,7 +187,11 @@ BM25_ONLY_SQL = text(
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
-          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
+          AND (
+              (owner_id IS NULL AND workspace_id IS NULL)
+              OR (CAST(:workspace_id AS uuid) IS NOT NULL AND workspace_id = CAST(:workspace_id AS uuid))
+              OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
+          )
           AND :bm25_query <> ''
           AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
         ORDER BY r_bm25 ASC
@@ -213,6 +225,7 @@ async def import_benchmark_chunks(
     embedding_client: EmbeddingClient | None = None,
     *,
     owner_id: UUID | None = None,
+    workspace_id: UUID | None = None,
 ) -> list[UUID]:
     if not items:
         return []
@@ -231,23 +244,30 @@ async def import_benchmark_chunks(
     if not deduped_items:
         return []
 
-    # 2. Pre-filter already-persisted rows scoped to this owner (or public NULL)
+    # 2. Pre-filter already-persisted rows scoped to workspace, personal owner, or public NULL
     lookup_keys = [
         (item["role_category"], item["section_type"], sha)
         for item, sha in deduped_items
     ]
-    owner_cond = (
-        BenchmarkChunk.owner_id == owner_id
-        if owner_id is not None
-        else BenchmarkChunk.owner_id.is_(None)
-    )
+    if workspace_id is not None:
+        scope_cond = BenchmarkChunk.workspace_id == workspace_id
+    elif owner_id is not None:
+        scope_cond = and_(
+            BenchmarkChunk.owner_id == owner_id,
+            BenchmarkChunk.workspace_id.is_(None),
+        )
+    else:
+        scope_cond = and_(
+            BenchmarkChunk.owner_id.is_(None),
+            BenchmarkChunk.workspace_id.is_(None),
+        )
     existing_res = await session.execute(
         select(
             BenchmarkChunk.role_category,
             BenchmarkChunk.section_type,
             BenchmarkChunk.content_sha256,
         ).where(
-            owner_cond,
+            scope_cond,
             tuple_(
                 BenchmarkChunk.role_category,
                 BenchmarkChunk.section_type,
@@ -271,6 +291,7 @@ async def import_benchmark_chunks(
     rows_to_insert = [
         {
             "owner_id": owner_id,
+            "workspace_id": workspace_id,
             "role_category": item["role_category"],
             "section_type": item["section_type"],
             "tier_label": item["tier_label"],
@@ -282,12 +303,26 @@ async def import_benchmark_chunks(
         for (item, sha), vec in zip(new_items, vectors, strict=True)
     ]
 
-    if owner_id is not None:
+    if workspace_id is not None:
         stmt = (
             pg_insert(BenchmarkChunk)
             .values(rows_to_insert)
             .on_conflict_do_nothing(
-                index_elements=["owner_id", "role_category", "section_type", "content_sha256"]
+                index_elements=["workspace_id", "role_category", "section_type", "content_sha256"],
+                index_where=BenchmarkChunk.workspace_id.is_not(None),
+            )
+            .returning(BenchmarkChunk.id)
+        )
+    elif owner_id is not None:
+        stmt = (
+            pg_insert(BenchmarkChunk)
+            .values(rows_to_insert)
+            .on_conflict_do_nothing(
+                index_elements=["owner_id", "role_category", "section_type", "content_sha256"],
+                index_where=and_(
+                    BenchmarkChunk.owner_id.is_not(None),
+                    BenchmarkChunk.workspace_id.is_(None),
+                ),
             )
             .returning(BenchmarkChunk.id)
         )
@@ -297,7 +332,10 @@ async def import_benchmark_chunks(
             .values(rows_to_insert)
             .on_conflict_do_nothing(
                 index_elements=["role_category", "section_type", "content_sha256"],
-                index_where=BenchmarkChunk.owner_id.is_(None),
+                index_where=and_(
+                    BenchmarkChunk.owner_id.is_(None),
+                    BenchmarkChunk.workspace_id.is_(None),
+                ),
             )
             .returning(BenchmarkChunk.id)
         )
@@ -313,6 +351,7 @@ async def hybrid_search_benchmarks(
     role_category: str,
     *,
     owner_id: UUID | None = None,
+    workspace_id: UUID | None = None,
     rrf_limit: int = 10,
     top_k: int = 3,
     embedding_client: EmbeddingClient | None = None,
@@ -323,6 +362,7 @@ async def hybrid_search_benchmarks(
     reranker = rerank_client or RerankClient()
     bm25_query = build_bm25_or_tsquery(query_text, max_terms=16)
     owner_param = str(owner_id) if owner_id is not None else None
+    workspace_param = str(workspace_id) if workspace_id is not None else None
 
     bm25_only = False
     try:
@@ -344,6 +384,7 @@ async def hybrid_search_benchmarks(
                 "bm25_query": bm25_query,
                 "role_category": role_category,
                 "owner_id": owner_param,
+                "workspace_id": workspace_param,
                 "rrf_limit": rrf_limit,
             },
         )
@@ -354,6 +395,7 @@ async def hybrid_search_benchmarks(
                 "bm25_query": bm25_query,
                 "role_category": role_category,
                 "owner_id": owner_param,
+                "workspace_id": workspace_param,
                 "query_vec": format_pgvector(query_vec),
                 "rrf_limit": rrf_limit,
             },

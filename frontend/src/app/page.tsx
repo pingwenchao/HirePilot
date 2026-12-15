@@ -32,6 +32,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 export default function HomePage() {
   return (
@@ -44,6 +45,7 @@ export default function HomePage() {
 function HomeWorkspace() {
   const router = useRouter();
   const { user, refreshUser } = useAuth();
+  const { activeWorkspace, canWrite, workspaceVersion } = useWorkspace();
   const { locale, t, formatBatchStatus } = useI18n();
   const { toast } = useToast();
 
@@ -75,7 +77,7 @@ function HomeWorkspace() {
 
   useEffect(() => {
     refreshDashboard();
-  }, [refreshDashboard]);
+  }, [refreshDashboard, workspaceVersion]);
 
   const handleRunDemo = async () => {
     setRunningDemo(true);
@@ -143,7 +145,7 @@ function HomeWorkspace() {
             </div>
           )}
           <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
-            {t.heroTitle}
+            {activeWorkspace ? `${activeWorkspace.name} · ${t.heroTitle}` : t.heroTitle}
           </h1>
           <p className="text-[14px] leading-[1.55] text-[#6E6E73] dark:text-[#A1A1A6]">
             {t.heroSubtitle}
@@ -151,46 +153,58 @@ function HomeWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowNewDrawer(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F] dark:hover:bg-white/90"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.newBatchBtn}</span>
-          </button>
+          {!canWrite ? (
+            <span className="inline-flex h-9 items-center rounded-full border border-black/[0.08] bg-[#F5F5F7] px-4 text-[12px] font-medium text-[#6E6E73] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#A1A1A6]">
+              {t.wsViewerReadOnlyBadge}
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowNewDrawer(true)}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#1D1D1F] px-5 text-[14px] leading-[1.4] font-medium text-white transition hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F] dark:hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t.newBatchBtn}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleRunDemo}
-            disabled={runningDemo}
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.1] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.14] dark:bg-[#161617] dark:text-[#F5F5F7] dark:hover:bg-white/[0.06]"
-          >
-            {runningDemo ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Play className="h-4 w-4 fill-current" />
-            )}
-            <span>{runningDemo ? t.tryDemoRunning : t.tryDemoBtn}</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleRunDemo}
+                disabled={runningDemo}
+                className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.1] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.14] dark:bg-[#161617] dark:text-[#F5F5F7] dark:hover:bg-white/[0.06]"
+              >
+                {runningDemo ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" />
+                )}
+                <span>{runningDemo ? t.tryDemoRunning : t.tryDemoBtn}</span>
+              </button>
+            </>
+          )}
 
-          <button
-            type="button"
-            onClick={handleSeedBenchmarks}
-            disabled={seeding}
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7] dark:hover:bg-white/[0.06]"
-          >
-            {seeding ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Database className="h-4 w-4 text-[#6E6E73]" />
-            )}
-            <span>{t.seedBenchmarksBtn}</span>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={handleSeedBenchmarks}
+              disabled={seeding}
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7] dark:hover:bg-white/[0.06]"
+            >
+              {seeding ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Database className="h-4 w-4 text-[#6E6E73]" />
+              )}
+              <span>{t.seedBenchmarksBtn}</span>
+            </button>
+          )}
         </div>
       </section>
 
       {user &&
+        canWrite &&
+        !activeWorkspace?.byok_enabled &&
         !user.quota?.byok_unlocked &&
         (() => {
           const limit = user.quota?.free_resumes_limit ?? 20;
@@ -434,14 +448,16 @@ function HomeWorkspace() {
                             <span>{t.viewRankingBtn}</span>
                             <ArrowRight className="h-3 w-3" />
                           </Link>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(batch)}
-                            aria-label={t.deleteBtn}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {canWrite && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(batch)}
+                              aria-label={t.deleteBtn}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

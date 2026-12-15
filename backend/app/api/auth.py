@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user, get_user_quota
+from app.auth.deps import get_current_user, get_user_quota, verify_batch_access
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import (
     SecretDecryptError,
@@ -163,9 +163,11 @@ async def _build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
             role=user.role,
             plan=str(quota_cfg["plan"]),
             byok_unlocked=bool(quota_cfg["byok_unlocked"]),
+            byok_source=str(quota_cfg.get("byok_source", "none")),
             batches_used=batches_used,
             max_batches=int(quota_cfg["max_batches"]),
             max_files_per_batch=int(quota_cfg["max_files_per_batch"]),
+            max_workspaces=int(quota_cfg.get("max_workspaces", 3)),
             free_resumes_used=int(quota_cfg["free_resumes_used"]),
             free_resumes_limit=quota_cfg["free_resumes_limit"],
             free_ai_calls_used=int(quota_cfg["free_ai_calls_used"]),
@@ -392,20 +394,18 @@ async def issue_resource_token(
 ) -> ResourceTokenResponse:
     if payload.resource_type == "batch":
         batch = await db.get(ScreeningBatch, payload.resource_id)
-        if batch is None or batch.owner_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+        await verify_batch_access(db, batch, current_user)
     else:
-        stmt = (
-            select(ResumeTask)
-            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-            .where(
-                ResumeTask.id == payload.resource_id,
-                ScreeningBatch.owner_id == current_user.id,
+        row = (
+            await db.execute(
+                select(ResumeTask, ScreeningBatch)
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(ResumeTask.id == payload.resource_id)
             )
-        )
-        task = (await db.execute(stmt)).scalar_one_or_none()
-        if task is None:
+        ).one_or_none()
+        if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+        await verify_batch_access(db, row[1], current_user)
 
     settings = get_settings()
     token = create_resource_token(

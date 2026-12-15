@@ -4,6 +4,7 @@ import { ToastProvider } from "@/components/ToastProvider";
 import { AuthProvider } from "@/lib/auth";
 import { LanguageProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
+import { WorkspaceProvider } from "@/lib/workspace";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -27,8 +28,10 @@ export default function RootLayout({
           <LanguageProvider>
             <ToastProvider>
               <AuthProvider>
-                <AppHeader />
-                <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">{children}</main>
+                <WorkspaceProvider>
+                  <AppHeader />
+                  <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">{children}</main>
+                </WorkspaceProvider>
               </AuthProvider>
             </ToastProvider>
           </LanguageProvider>

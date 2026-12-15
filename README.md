@@ -48,7 +48,7 @@ flowchart LR
   - `Verifier`: Shared SSRF-hardened GitHub verification engine exposed as an official Python `FastMCP` server (`github_server.py`: `inspect_github_profile`, `inspect_github_repo`) for external MCP clients while the internal worker invokes the shared core in-process — enforces HTTPS-only, `github.com`/`api.github.com` allowlist, rejects non-global IPs (private, loopback, link-local, RFC 6598 CGNAT `100.64.0.0/10`, IPv4-mapped IPv6), pins TCP connections to the validated IP to defeat DNS-rebinding TOCTOU while preserving TLS SNI/`Host`, blocks `..` traversal, disables redirects, 5s timeout, 1MB response cap.
   - `Reflector`: Escalates high-scoring (`>= 65`) or contested resumes to Tier-2 frontier reasoning, programmatically verifies verbatim evidence quotes (`verified_in_resume: true/false`), enforces deterministic anti-inflation caps even if a live LLM omits flags, surfaces explicit `degraded: true` when deterministic fallback occurs, and caps retries at `loop_count <= 2`.
 - **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama) with per-`(tier, base_url)` isolated circuit breakers, 60s cooldown at `>= 40%` error rate, and single-probe `HALF_OPEN` gating to prevent thundering-herd retries.
-- **Multi-Tenant Isolation, Free Quota & BYOK Unlock**: Zero-dependency `scrypt` password auth + HS256 JWT + short-lived resource-scoped tokens (`SSE` & inline PDF `<iframe>` previews), 1-click **Guest Sandbox** (`role="guest"`) with seamless in-place email upgrade preserving all data, strict DB/API/Worker/RAG `owner_id` isolation, tenant-scoped Redis L1 cache (`parse:v2:{owner_id}:{sha256}`), cumulative tamper-proof **Free Tier Quotas** (`guest`: 8 resumes / 5 AI calls / 3 batches; `user`: 20 resumes / 15 AI calls / 10 batches), personal **JD Templates**, expiring/revocable **Read-Only Share Links** (`/share/[token]`), and encrypted **BYOK** (OpenAI / Gemini / SiliconFlow / DeepSeek / OpenRouter presets, SSRF-hardened Base URL check, live `/byok/test` probe) that unlocks unlimited resumes, unlimited AI Copilot/Compare calls, and up to 200 batches / 50 resumes per batch.
+- **Multi-Tenant Isolation, Team Workspaces (3-Tier RBAC), Free Quota & BYOK Unlock**: Zero-dependency `scrypt` password auth + HS256 JWT + short-lived resource-scoped tokens (`SSE` & inline PDF `<iframe>` previews), 1-click **Guest Sandbox** (`role="guest"`) with seamless in-place email upgrade preserving all data, strict DB/API/Worker/RAG `owner_id` & `X-Workspace-ID` isolation, scoped Redis L1 cache (`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`), cumulative tamper-proof **Free Tier Quotas** (`guest`: 8 resumes / 5 AI calls / 3 batches; `user`: 20 resumes / 15 AI calls / 10 batches), **Team Workspaces** (`owner` / `member` / `viewer`, shareable `/join/[code]` invite links, collaborative review comments on `CandidateDrawer`, shared **Team BYOK** prioritizing `Workspace BYOK > Personal BYOK > Free Quota`, free registered users up to `3` owned workspaces & BYOK-unlocked up to `20`, guests prompt-gated to upgrade), **JD Templates**, expiring/revocable **Read-Only Share Links** (`/share/[token]`), and encrypted **BYOK** (OpenAI / Gemini / SiliconFlow / DeepSeek / OpenRouter presets, SSRF-hardened Base URL check, live `/byok/test` probe) that unlocks unlimited resumes, unlimited AI Copilot/Compare calls, and up to 200 batches / 50 resumes per batch.
 - **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) preserve `ai_original_score`, embed into `calibration_memory` scoped by `owner_id`, and retrieve semantically matched hints (`similarity >= 0.30`) into future evaluations.
 
 ---
@@ -135,7 +135,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (98 unit/security/multi-tenant tests + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (103 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -170,17 +170,17 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
-│   ├── alembic/                  # Async Alembic migrations (0001..0005: users, templates, share_links, isolation & free quota tracking)
+│   ├── alembic/                  # Async Alembic migrations (0001..0006: users, templates, share_links, isolation, free quota tracking & team workspaces)
 │   ├── app/
-│   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK AES/CTR+HMAC encryption & Redis rate limiter
-│   │   ├── api/                  # auth, batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot), templates, shares, benchmarks & memory
+│   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK AES/CTR+HMAC encryption, workspace RBAC & Redis rate limiter
+│   │   ├── api/                  # auth, workspaces (+ invites/join/Team BYOK), batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot/comments), templates, shares, benchmarks & memory
 │   │   ├── agent/                # LangGraph 4-node state machine & tenant-isolated pgvector calibration memory
 │   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
 │   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, tenant-scoped L1 cache
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router (+ BYOK override) & sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 106 PyTest unit, auth/IDOR security, feature & live container integration tests
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token])
+│   └── tests/                    # 114 PyTest unit, auth/IDOR security, workspace RBAC & live container integration tests
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token], /join/[code])
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

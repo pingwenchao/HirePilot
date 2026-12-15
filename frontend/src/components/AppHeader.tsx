@@ -5,32 +5,51 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
   KeyRound,
   Languages,
   LogOut,
   Moon,
+  Plus,
   Settings,
   Sun,
+  User as UserIcon,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { BrandLogo } from "@/components/BrandLogo";
+import { WorkspaceModal } from "@/components/WorkspaceModal";
 import { API_BASE, getSystemHealth } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
+import { useWorkspace } from "@/lib/workspace";
 
 export function AppHeader() {
   const pathname = usePathname();
   const { t, toggleLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const { user, isAuthenticated, logout } = useAuth();
+  const {
+    workspaces,
+    activeWorkspace,
+    activeWorkspaceId,
+    activeRole,
+    selectWorkspace,
+  } = useWorkspace();
 
   const [sysState, setSysState] = useState<"ok-mock" | "ok-live" | "offline" | "checking">("checking");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"profile" | "byok" | "quota">("profile");
+  const [wsModalOpen, setWsModalOpen] = useState(false);
+  const [wsModalMode, setWsModalMode] = useState<"create" | "join" | "settings">("create");
+  const [wsModalTab, setWsModalTab] = useState<"members" | "byok" | "general">("members");
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const wsMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,6 +77,9 @@ export function AppHeader() {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
+      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
+      }
     };
     const onOpenSettings = (e: Event) => {
       const detail = (e as CustomEvent<{ tab?: "profile" | "byok" | "quota" }>).detail;
@@ -65,11 +87,25 @@ export function AppHeader() {
       setSettingsOpen(true);
       setMenuOpen(false);
     };
+    const onOpenWorkspace = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          mode?: "create" | "join" | "settings";
+          tab?: "members" | "byok" | "general";
+        }>
+      ).detail;
+      setWsModalMode(detail?.mode || "create");
+      setWsModalTab(detail?.tab || "members");
+      setWsModalOpen(true);
+      setWsMenuOpen(false);
+    };
     window.addEventListener("mousedown", onClickOutside);
     window.addEventListener("hirepilot:open-settings", onOpenSettings);
+    window.addEventListener("hirepilot:open-workspace", onOpenWorkspace);
     return () => {
       window.removeEventListener("mousedown", onClickOutside);
       window.removeEventListener("hirepilot:open-settings", onOpenSettings);
+      window.removeEventListener("hirepilot:open-workspace", onOpenWorkspace);
     };
   }, []);
 
@@ -104,13 +140,135 @@ export function AppHeader() {
     <>
       <header className="sticky top-0 z-30 h-14 border-b border-black/[0.07] bg-white/80 backdrop-blur-xl dark:border-white/[0.08] dark:bg-black/80">
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-7">
+          <div className="flex items-center gap-4">
             <Link href="/" className="flex items-center gap-2.5">
               <BrandLogo className="h-7 w-7" />
               <span className="text-[17px] font-semibold leading-[1.35] tracking-[-0.015em] text-[#1D1D1F] dark:text-[#F5F5F7]">
                 {t.brandName}
               </span>
             </Link>
+
+            {showNav && (
+              <div ref={wsMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-label={t.wsSwitchLabel}
+                  onClick={() => setWsMenuOpen((prev) => !prev)}
+                  className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.06] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                >
+                  {activeWorkspace ? (
+                    <Users className="h-3.5 w-3.5 shrink-0 text-[#0071E3] dark:text-[#2997FF]" />
+                  ) : (
+                    <UserIcon className="h-3.5 w-3.5 shrink-0 text-[#6E6E73]" />
+                  )}
+                  <span className="truncate">
+                    {activeWorkspace ? activeWorkspace.name : t.wsPersonal}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[#6E6E73]" />
+                </button>
+
+                {wsMenuOpen && (
+                  <div className="absolute left-0 z-50 mt-2 w-64 rounded-2xl border border-black/[0.08] bg-white p-1.5 shadow-xl dark:border-white/[0.12] dark:bg-[#161617]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        selectWorkspace(null);
+                        setWsMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <UserIcon className="h-3.5 w-3.5 text-[#6E6E73]" />
+                        <span>{t.wsPersonal}</span>
+                      </span>
+                      {!activeWorkspaceId && (
+                        <Check className="h-3.5 w-3.5 text-[#0071E3] dark:text-[#2997FF]" />
+                      )}
+                    </button>
+
+                    {workspaces.length > 0 && (
+                      <div className="mt-1 border-t border-black/[0.06] pt-1 dark:border-white/[0.08]">
+                        <div className="px-3 py-1 text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.wsMenuHeader}
+                        </div>
+                        {workspaces.map((ws) => (
+                          <button
+                            key={ws.id}
+                            type="button"
+                            onClick={() => {
+                              selectWorkspace(ws.id);
+                              setWsMenuOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                          >
+                            <span className="inline-flex min-w-0 items-center gap-2">
+                              <Users className="h-3.5 w-3.5 shrink-0 text-[#0071E3] dark:text-[#2997FF]" />
+                              <span className="truncate">{ws.name}</span>
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1.5">
+                              <span className="rounded-full bg-[#F5F5F7] px-1.5 text-[12px] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+                                {ws.role === "owner"
+                                  ? t.wsRoleOwner
+                                  : ws.role === "viewer"
+                                    ? t.wsRoleViewer
+                                    : t.wsRoleMember}
+                              </span>
+                              {activeWorkspaceId === ws.id && (
+                                <Check className="h-3.5 w-3.5 text-[#0071E3] dark:text-[#2997FF]" />
+                              )}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-1 space-y-0.5 border-t border-black/[0.06] pt-1 dark:border-white/[0.08]">
+                      {activeWorkspace && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWsMenuOpen(false);
+                            setWsModalMode("settings");
+                            setWsModalTab("members");
+                            setWsModalOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                        >
+                          <Settings className="h-3.5 w-3.5 text-[#6E6E73]" />
+                          <span>
+                            {t.wsSettingsBtn} ({activeRole === "owner" ? t.wsRoleOwner : activeRole})
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          setWsModalMode("create");
+                          setWsModalOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/[0.06] dark:text-[#2997FF]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t.wsCreateBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          setWsModalMode("join");
+                          setWsModalOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                      >
+                        <UserPlus className="h-3.5 w-3.5 text-[#6E6E73]" />
+                        <span>{t.wsJoinBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {showNav && (
               <nav className="hidden items-center gap-1 md:flex">
@@ -188,7 +346,8 @@ export function AppHeader() {
               <>
                 {(() => {
                   const q = user.quota;
-                  const byokUnlocked = Boolean(q?.byok_unlocked);
+                  const teamByok = Boolean(activeWorkspace?.byok_enabled);
+                  const byokUnlocked = teamByok || Boolean(q?.byok_unlocked);
                   const limit = q?.free_resumes_limit ?? 20;
                   const used = q?.free_resumes_used ?? 0;
                   const left = Math.max(0, limit - used);
@@ -197,8 +356,14 @@ export function AppHeader() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSettingsTab("byok");
-                        setSettingsOpen(true);
+                        if (teamByok && activeWorkspace) {
+                          setWsModalMode("settings");
+                          setWsModalTab("byok");
+                          setWsModalOpen(true);
+                        } else {
+                          setSettingsTab("byok");
+                          setSettingsOpen(true);
+                        }
                       }}
                       className={`hidden h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] leading-[1.4] font-medium transition sm:inline-flex ${
                         byokUnlocked
@@ -210,7 +375,11 @@ export function AppHeader() {
                     >
                       <KeyRound className="h-3.5 w-3.5" />
                       <span>
-                        {byokUnlocked ? t.headerQuotaByok : t.headerQuotaFree(left, limit)}
+                        {teamByok
+                          ? t.wsHeaderTeamByok
+                          : byokUnlocked
+                            ? t.headerQuotaByok
+                            : t.headerQuotaFree(left, limit)}
                       </span>
                     </button>
                   );
@@ -306,6 +475,13 @@ export function AppHeader() {
         open={settingsOpen}
         initialTab={settingsTab}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <WorkspaceModal
+        open={wsModalOpen}
+        mode={wsModalMode}
+        initialTab={wsModalTab}
+        onClose={() => setWsModalOpen(false)}
       />
     </>
   );
