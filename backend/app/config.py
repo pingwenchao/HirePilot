@@ -81,6 +81,14 @@ class Settings(BaseSettings):
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     rerank_enabled: bool = True
 
+    # Auth, Multi-Tenant Quotas & Encryption
+    auth_secret_key: str = ""
+    auth_token_ttl_hours: int = 168
+    resource_token_ttl_seconds: int = 600
+    guest_max_batches: int = 3
+    guest_max_files_per_batch: int = 6
+    user_max_batches: int = 50
+
     # GitHub MCP Verifier
     github_token: str = ""
 

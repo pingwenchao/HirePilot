@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   FileText,
@@ -11,7 +12,15 @@ import {
   X,
 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
-import { CustomWeights, createBatch } from "@/lib/api";
+import {
+  CustomWeights,
+  JobTemplateItem,
+  createBatch,
+  createJobTemplate,
+  deleteJobTemplate,
+  listJobTemplates,
+} from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
@@ -57,12 +66,19 @@ interface Props {
 }
 
 export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
+  const { user, refreshUser } = useAuth();
   const { locale, t, formatDimension } = useI18n();
   const { toast } = useToast();
 
   const [selectedPreset, setSelectedPreset] = useState<JdPresetKey>("ai_fullstack");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [jobTitle, setJobTitle] = useState<string>(JD_PRESETS.en.ai_fullstack.title);
   const [jdText, setJdText] = useState<string>(JD_PRESETS.en.ai_fullstack.jd);
+
+  const [savedTemplates, setSavedTemplates] = useState<JobTemplateItem[]>([]);
+  const [showSaveTemplate, setShowSaveTemplate] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
   const [showCustomWeights, setShowCustomWeights] = useState(false);
   const [weightsModified, setWeightsModified] = useState(false);
@@ -87,19 +103,68 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
   useEffect(() => {
     if (!open) return;
+    listJobTemplates().then(setSavedTemplates).catch(() => {});
+    if (user?.preferences.default_weights) {
+      setWeights(user.preferences.default_weights);
+      setWeightsModified(true);
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !submitting) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, submitting, onClose]);
+  }, [open, submitting, onClose, user?.preferences.default_weights]);
 
   if (!open) return null;
 
   const handleSelectPreset = (key: JdPresetKey) => {
     setSelectedPreset(key);
+    setSelectedTemplateId(null);
     setJobTitle(JD_PRESETS[locale][key].title);
     setJdText(JD_PRESETS[locale][key].jd);
+  };
+
+  const handleSelectSavedTemplate = (tpl: JobTemplateItem) => {
+    setSelectedTemplateId(tpl.id);
+    setJobTitle(tpl.job_title);
+    setJdText(tpl.jd_text);
+    if (tpl.weights_json) {
+      setWeights(tpl.weights_json);
+      setWeightsModified(true);
+    }
+  };
+
+  const handleSaveTemplate = async () => {
+    if (!templateName.trim() || !jobTitle.trim() || jdText.trim().length < 5) return;
+    setSavingTemplate(true);
+    try {
+      const created = await createJobTemplate({
+        name: templateName.trim(),
+        job_title: jobTitle.trim(),
+        jd_text: jdText.trim(),
+        weights_json: weightsModified ? normalizeWeightsTo100(weights) : null,
+      });
+      setSavedTemplates((prev) => [created, ...prev]);
+      setSelectedTemplateId(created.id);
+      setTemplateName("");
+      setShowSaveTemplate(false);
+      toast.success(t.templateSavedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save template.");
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    try {
+      await deleteJobTemplate(templateId);
+      setSavedTemplates((prev) => prev.filter((item) => item.id !== templateId));
+      if (selectedTemplateId === templateId) setSelectedTemplateId(null);
+      toast.success(t.templateDeletedMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete template.");
+    }
   };
 
   const handleWeightChange = (key: keyof CustomWeights, value: number) => {
@@ -157,6 +222,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
       const res = await createBatch(jobTitle.trim(), jdText.trim(), uploadFiles, normalized);
       setFiles([]);
       setPasteContent("");
+      refreshUser().catch(() => {});
       onBatchCreated(res.batch_id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to create batch.";
@@ -220,7 +286,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     type="button"
                     onClick={() => handleSelectPreset(key)}
                     className={`rounded-full px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
-                      selectedPreset === key
+                      selectedPreset === key && !selectedTemplateId
                         ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
                         : "bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#A1A1A6]"
                     }`}
@@ -231,23 +297,76 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
               </div>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                {t.labelJobTitle}
-              </label>
-              <input
-                type="text"
-                value={jobTitle}
-                onChange={(e) => setJobTitle(e.target.value)}
-                placeholder={t.placeholderJobTitle}
-                className="h-10 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3.5 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
-              />
-            </div>
+            {savedTemplates.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {t.myTemplatesLabel}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {savedTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                        selectedTemplateId === tpl.id
+                          ? "border-[#0071E3] bg-[#0071E3]/10 text-[#0071E3] dark:border-[#2997FF] dark:text-[#2997FF]"
+                          : "border-black/[0.08] bg-white text-[#1D1D1F] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSavedTemplate(tpl)}
+                        className="hover:underline"
+                      >
+                        {tpl.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTemplate(tpl.id)}
+                        aria-label={t.deleteBtn}
+                        className="text-[#6E6E73] hover:text-rose-600"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
-                {t.labelJdAndRedFlags}
-              </label>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                  {t.labelJdAndRedFlags}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveTemplate((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  <span>{t.saveTemplateToggle}</span>
+                </button>
+              </div>
+              {showSaveTemplate && (
+                <div className="mb-2.5 flex gap-2">
+                  <input
+                    type="text"
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                    placeholder={t.templateNamePlaceholder}
+                    className="h-9 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingTemplate || !templateName.trim()}
+                    onClick={handleSaveTemplate}
+                    className="inline-flex h-9 items-center gap-1 rounded-full bg-[#0071E3] px-3.5 text-[12px] font-medium text-white disabled:opacity-50 dark:bg-[#2997FF] dark:text-[#1D1D1F]"
+                  >
+                    {savingTemplate && <Loader2 className="h-3 w-3 animate-spin" />}
+                    <span>{t.templateSaveBtn}</span>
+                  </button>
+                </div>
+              )}
               <textarea
                 rows={5}
                 value={jdText}

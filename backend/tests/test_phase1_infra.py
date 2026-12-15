@@ -9,6 +9,9 @@ from app.db.models import Base
 
 def test_orm_metadata_contains_four_core_tables() -> None:
     expected_tables = {
+        "users",
+        "job_templates",
+        "share_links",
         "screening_batches",
         "resume_tasks",
         "benchmark_chunks",

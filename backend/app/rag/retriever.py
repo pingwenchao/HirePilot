@@ -134,6 +134,7 @@ HYBRID_RRF_SQL = text(
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
+          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
           AND :bm25_query <> ''
           AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
         ORDER BY r_bm25 ASC
@@ -146,6 +147,7 @@ HYBRID_RRF_SQL = text(
                ) AS r_vec
         FROM benchmark_chunks
         WHERE role_category = :role_category
+          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
           AND embedding IS NOT NULL
         ORDER BY embedding <=> CAST(:query_vec AS vector) ASC
         LIMIT 20
@@ -177,6 +179,7 @@ BM25_ONLY_SQL = text(
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
+          AND (owner_id IS NULL OR (CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid)))
           AND :bm25_query <> ''
           AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
         ORDER BY r_bm25 ASC
@@ -208,6 +211,8 @@ async def import_benchmark_chunks(
     session: AsyncSession,
     items: list[dict[str, Any]],
     embedding_client: EmbeddingClient | None = None,
+    *,
+    owner_id: UUID | None = None,
 ) -> list[UUID]:
     if not items:
         return []
@@ -226,22 +231,28 @@ async def import_benchmark_chunks(
     if not deduped_items:
         return []
 
-    # 2. Pre-filter already-persisted (role_category, section_type, content_sha256) rows
+    # 2. Pre-filter already-persisted rows scoped to this owner (or public NULL)
     lookup_keys = [
         (item["role_category"], item["section_type"], sha)
         for item, sha in deduped_items
     ]
+    owner_cond = (
+        BenchmarkChunk.owner_id == owner_id
+        if owner_id is not None
+        else BenchmarkChunk.owner_id.is_(None)
+    )
     existing_res = await session.execute(
         select(
             BenchmarkChunk.role_category,
             BenchmarkChunk.section_type,
             BenchmarkChunk.content_sha256,
         ).where(
+            owner_cond,
             tuple_(
                 BenchmarkChunk.role_category,
                 BenchmarkChunk.section_type,
                 BenchmarkChunk.content_sha256,
-            ).in_(lookup_keys)
+            ).in_(lookup_keys),
         )
     )
     existing_keys = {tuple(row) for row in existing_res.fetchall()}
@@ -259,6 +270,7 @@ async def import_benchmark_chunks(
 
     rows_to_insert = [
         {
+            "owner_id": owner_id,
             "role_category": item["role_category"],
             "section_type": item["section_type"],
             "tier_label": item["tier_label"],
@@ -270,14 +282,25 @@ async def import_benchmark_chunks(
         for (item, sha), vec in zip(new_items, vectors, strict=True)
     ]
 
-    stmt = (
-        pg_insert(BenchmarkChunk)
-        .values(rows_to_insert)
-        .on_conflict_do_nothing(
-            index_elements=["role_category", "section_type", "content_sha256"]
+    if owner_id is not None:
+        stmt = (
+            pg_insert(BenchmarkChunk)
+            .values(rows_to_insert)
+            .on_conflict_do_nothing(
+                index_elements=["owner_id", "role_category", "section_type", "content_sha256"]
+            )
+            .returning(BenchmarkChunk.id)
         )
-        .returning(BenchmarkChunk.id)
-    )
+    else:
+        stmt = (
+            pg_insert(BenchmarkChunk)
+            .values(rows_to_insert)
+            .on_conflict_do_nothing(
+                index_elements=["role_category", "section_type", "content_sha256"],
+                index_where=BenchmarkChunk.owner_id.is_(None),
+            )
+            .returning(BenchmarkChunk.id)
+        )
     insert_res = await session.execute(stmt)
     inserted_ids = list(insert_res.scalars().all())
     await session.commit()
@@ -289,6 +312,7 @@ async def hybrid_search_benchmarks(
     query_text: str,
     role_category: str,
     *,
+    owner_id: UUID | None = None,
     rrf_limit: int = 10,
     top_k: int = 3,
     embedding_client: EmbeddingClient | None = None,
@@ -298,6 +322,7 @@ async def hybrid_search_benchmarks(
     embedder = embedding_client or EmbeddingClient()
     reranker = rerank_client or RerankClient()
     bm25_query = build_bm25_or_tsquery(query_text, max_terms=16)
+    owner_param = str(owner_id) if owner_id is not None else None
 
     bm25_only = False
     try:
@@ -318,6 +343,7 @@ async def hybrid_search_benchmarks(
             {
                 "bm25_query": bm25_query,
                 "role_category": role_category,
+                "owner_id": owner_param,
                 "rrf_limit": rrf_limit,
             },
         )
@@ -327,6 +353,7 @@ async def hybrid_search_benchmarks(
             {
                 "bm25_query": bm25_query,
                 "role_category": role_category,
+                "owner_id": owner_param,
                 "query_vec": format_pgvector(query_vec),
                 "rrf_limit": rrf_limit,
             },

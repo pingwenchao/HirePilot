@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
@@ -13,8 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
+from app.auth.deps import (
+    extract_user_byok_override,
+    get_current_user,
+    get_user_from_header_or_resource_token,
+)
 from app.config import get_settings
-from app.db.models import ResumeTask, ScreeningBatch
+from app.db.models import ResumeTask, ScreeningBatch, User
 from app.db.redis_client import get_redis
 from app.db.session import get_db
 from app.queue.streams import enqueue_task, ensure_consumer_group
@@ -51,8 +56,29 @@ class StageUpdateRequest(BaseModel):
     reviewer_notes: str | None = Field(default=None, max_length=4000)
 
 
+async def _get_owned_task_and_batch(
+    db: AsyncSession,
+    task_id: UUID,
+    owner_id: UUID,
+) -> tuple[ResumeTask, ScreeningBatch]:
+    row = (
+        await db.execute(
+            select(ResumeTask, ScreeningBatch)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(
+                ResumeTask.id == task_id,
+                ScreeningBatch.owner_id == owner_id,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    return row[0], row[1]
+
+
 @router.get("", response_model=TalentPoolListResponse)
 async def list_talent_pool(
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = None,
     min_score: Annotated[float | None, Query(ge=0.0, le=100.0)] = None,
@@ -69,6 +95,7 @@ async def list_talent_pool(
     stmt = (
         select(ResumeTask, ScreeningBatch.job_title)
         .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+        .where(ScreeningBatch.owner_id == current_user.id)
         .order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at))
         .limit(limit)
     )
@@ -139,11 +166,10 @@ class FeedbackResponse(BaseModel):
 async def update_task_stage(
     task_id: UUID,
     payload: StageUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StageUpdateResponse:
-    task = await db.get(ResumeTask, task_id)
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
 
     if payload.pipeline_stage is not None:
         if payload.pipeline_stage not in VALID_PIPELINE_STAGES:
@@ -167,22 +193,28 @@ async def update_task_stage(
 @router.get("/{task_id}", response_model=TaskDetailResponse)
 async def get_task_detail(
     task_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskDetailResponse:
-    task = await db.get(ResumeTask, task_id)
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
     return TaskDetailResponse.model_validate(task)
 
 
 @router.get("/{task_id}/file")
 async def get_task_original_file(
     task_id: UUID,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
+    token: Annotated[str | None, Query()] = None,
 ) -> FileResponse:
-    task = await db.get(ResumeTask, task_id)
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    current_user = await get_user_from_header_or_resource_token(
+        resource_type="task",
+        resource_id=task_id,
+        request=request,
+        token_query=token,
+        db=db,
+    )
+    task, _batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
 
     settings = get_settings()
     upload_root = Path(settings.upload_dir).resolve()
@@ -214,6 +246,7 @@ async def get_task_original_file(
 )
 async def rerun_task(
     task_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskRerunResponse:
     task_res = await db.execute(
@@ -224,11 +257,16 @@ async def rerun_task(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
     batch_res = await db.execute(
-        select(ScreeningBatch).where(ScreeningBatch.id == task.batch_id).with_for_update()
+        select(ScreeningBatch)
+        .where(
+            ScreeningBatch.id == task.batch_id,
+            ScreeningBatch.owner_id == current_user.id,
+        )
+        .with_for_update()
     )
     batch = batch_res.scalar_one_or_none()
     if batch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent batch not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
     settings = get_settings()
     if task.raw_text:
@@ -299,21 +337,16 @@ async def rerun_task(
 async def submit_task_feedback(
     task_id: UUID,
     payload: FeedbackRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> FeedbackResponse:
-    task = await db.get(ResumeTask, task_id)
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
-    batch = await db.get(ScreeningBatch, task.batch_id)
+    task, batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
     role_category = payload.role_category
     if not role_category:
-        if batch and isinstance(batch.rubric_json, dict) and batch.rubric_json.get("role_category"):
+        if isinstance(batch.rubric_json, dict) and batch.rubric_json.get("role_category"):
             role_category = str(batch.rubric_json["role_category"])
-        elif batch:
-            role_category = infer_role_category(batch.job_title, batch.jd_text)
         else:
-            role_category = "backend"
+            role_category = infer_role_category(batch.job_title, batch.jd_text)
 
     try:
         memory = await store_calibration_feedback(
@@ -322,6 +355,7 @@ async def submit_task_feedback(
             role_category=role_category,
             adjusted_score=Decimal(f"{payload.adjusted_score:.2f}"),
             reason=payload.reason,
+            owner_id=current_user.id,
         )
     except EmbeddingServiceError as exc:
         raise HTTPException(
@@ -341,8 +375,10 @@ async def submit_task_feedback(
 @router.get("/{task_id}/feedback", response_model=TaskFeedbackListResponse)
 async def get_task_feedback(
     task_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskFeedbackListResponse:
+    await _get_owned_task_and_batch(db, task_id, current_user.id)
     items = await list_task_feedback(db, task_id)
     return TaskFeedbackListResponse(
         count=len(items),
@@ -433,19 +469,16 @@ def _build_copilot_fallback(
 async def run_interview_copilot(
     task_id: UUID,
     payload: CopilotRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CopilotResponse:
-    task = await db.get(ResumeTask, task_id)
-    if task is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
-    batch = await db.get(ScreeningBatch, task.batch_id)
+    task, batch = await _get_owned_task_and_batch(db, task_id, current_user.id)
     focus = payload.focus.strip()
     fallback_payload = _build_copilot_fallback(task, focus=focus, locale=payload.locale)
 
     lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
     user_prompt = (
-        f"Target Role: {batch.job_title if batch else 'Software Engineer'}\n"
+        f"Target Role: {batch.job_title}\n"
         f"Interviewer Focus Topic: {focus}\n"
         f"Candidate Score: {task.final_score}\n"
         f"Inflation Flags: {task.inflation_flags or []}\n"
@@ -460,7 +493,8 @@ async def run_interview_copilot(
         "\"strong_signal\": str, \"red_flag\": str}]}."
     )
 
-    router_client = TieredModelRouter()
+    byok_override = extract_user_byok_override(current_user)
+    router_client = TieredModelRouter(byok_override=byok_override)
     try:
         res = await router_client.call_json(
             tier="light",

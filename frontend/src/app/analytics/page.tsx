@@ -11,12 +11,21 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AuthGate } from "@/components/AuthGate";
 import { AnalyticsSkeleton } from "@/components/Skeletons";
 import { SystemMetricsResponse, getSystemMetrics } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
 export default function AnalyticsPage() {
+  return (
+    <AuthGate>
+      <AnalyticsWorkspace />
+    </AuthGate>
+  );
+}
+
+function AnalyticsWorkspace() {
   const { t, formatPipelineStage, formatTier } = useI18n();
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -342,6 +351,12 @@ export default function AnalyticsPage() {
           </div>
 
           <div className="rounded-xl bg-[#F5F5F7]/80 p-3.5 font-mono text-[12px] leading-[1.5] text-[#6E6E73] dark:bg-black/40 dark:text-[#A1A1A6]">
+            {metrics?.quota && (
+              <div className="mb-1 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {t.quotaBatchesLabel(metrics.quota.batches_used, metrics.quota.max_batches)} ·{" "}
+                {t.quotaFilesLabel(metrics.quota.max_files_per_batch)}
+              </div>
+            )}
             Tier-1: {metrics?.runtime.tier1_model || "-"} · Tier-2:{" "}
             {metrics?.runtime.tier2_model || "-"} · Embedding:{" "}
             {metrics?.runtime.embedding_model || "-"}

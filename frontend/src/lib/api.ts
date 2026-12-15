@@ -133,6 +133,7 @@ export interface BenchmarkItem {
   section_type: string;
   tier_label: "S" | "A" | "B" | "C" | string;
   content: string;
+  is_system?: boolean;
   metadata?: Record<string, unknown> | null;
 }
 
@@ -170,10 +171,102 @@ export interface CopilotResponse {
 
 export interface SystemHealthResponse {
   status: "ok" | "degraded" | string;
+  llm_mock_mode?: boolean;
   services: {
     postgres: { status: string; extensions?: string[] };
     redis: { status: string };
   };
+}
+
+export interface UserQuota {
+  role: string;
+  batches_used: number;
+  max_batches: number;
+  max_files_per_batch: number;
+}
+
+export interface UserPreferences {
+  default_weights: CustomWeights | null;
+  byok_enabled: boolean;
+  byok_base_url: string;
+  byok_model: string;
+  byok_has_key: boolean;
+  byok_key_hint: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  name: string;
+  role: "user" | "guest" | "admin" | string;
+  preferences: UserPreferences;
+  quota: UserQuota;
+  created_at: string;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
+}
+
+export interface JobTemplateItem {
+  id: string;
+  name: string;
+  job_title: string;
+  jd_text: string;
+  weights_json: CustomWeights | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShareLinkItem {
+  id: string;
+  token: string;
+  batch_id: string;
+  task_id: string | null;
+  batch_job_title: string;
+  task_filename: string | null;
+  expires_at: string | null;
+  revoked: boolean;
+  created_at: string;
+}
+
+export interface PublicShareTask {
+  id: string;
+  filename: string;
+  status: string;
+  final_score: number | null;
+  sub_scores: Record<string, number> | null;
+  evidence_quotes: EvidenceQuote[] | null;
+  inflation_flags: InflationFlag[] | null;
+  interview_questions: string[] | null;
+  github_verification: Record<string, unknown> | null;
+  parsed_sections: Record<string, unknown> | null;
+  checkpoint_state: Record<string, unknown> | null;
+  model_tier_used: string | null;
+  pipeline_stage: PipelineStage | string;
+  token_usage: number;
+  latency_ms: number;
+}
+
+export interface PublicShareResponse {
+  kind: "batch" | "task" | string;
+  created_at: string;
+  expires_at: string | null;
+  batch: {
+    id: string;
+    job_title: string;
+    jd_text: string;
+    rubric_json: Record<string, unknown> | null;
+    status: string;
+    total_files: number;
+    completed_files: number;
+    failed_files: number;
+    created_at: string;
+    tasks: PublicShareTask[];
+  };
+  task: PublicShareTask | null;
 }
 
 export interface AgentTraceRagHit {
@@ -267,6 +360,7 @@ export interface SystemMetricsResponse {
     cache_hit_rate: number;
   };
   recent_batches?: BatchAnalyticsPoint[];
+  quota?: UserQuota;
   queue: {
     stream_length: number;
     dlq_length: number;
@@ -282,6 +376,53 @@ export interface CustomWeights {
   originality: number;
 }
 
+export const AUTH_TOKEN_STORAGE_KEY = "hirepilot_auth_token";
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  options?: { skipAuth?: boolean; emitUnauthorized?: boolean }
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!options?.skipAuth) {
+    const token = getStoredAuthToken();
+    if (token && !headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    cache: init.cache ?? "no-store",
+  });
+  if (res.status === 401 && options?.emitUnauthorized !== false && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("hirepilot:unauthorized"));
+  }
+  return res;
+}
+
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const text = await res.text();
@@ -293,8 +434,175 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
   }
 }
 
+export async function authRegister(
+  email: string,
+  password: string,
+  name: string
+): Promise<AuthTokenResponse> {
+  const res = await apiFetch(
+    "/api/v1/auth/register",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, name }),
+    },
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Registration failed"));
+  return res.json();
+}
+
+export async function authLogin(email: string, password: string): Promise<AuthTokenResponse> {
+  const res = await apiFetch(
+    "/api/v1/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    },
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Sign in failed"));
+  return res.json();
+}
+
+export async function authStartGuest(locale: "en" | "zh"): Promise<AuthTokenResponse> {
+  const res = await apiFetch(
+    "/api/v1/auth/guest",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locale }),
+    },
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to start guest sandbox"));
+  return res.json();
+}
+
+export async function authUpgradeGuest(
+  email: string,
+  password: string,
+  name?: string
+): Promise<AuthTokenResponse> {
+  const res = await apiFetch("/api/v1/auth/upgrade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, name: name?.trim() || undefined }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Account upgrade failed"));
+  return res.json();
+}
+
+export async function authGetMe(): Promise<AuthUser> {
+  const res = await apiFetch("/api/v1/auth/me", {}, { emitUnauthorized: false });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Session invalid"));
+  return res.json();
+}
+
+export async function authUpdateMe(payload: {
+  name?: string;
+  current_password?: string;
+  new_password?: string;
+  preferences?: {
+    default_weights?: CustomWeights | null;
+    clear_default_weights?: boolean;
+    byok_enabled?: boolean;
+    byok_base_url?: string;
+    byok_model?: string;
+    byok_api_key?: string;
+    clear_byok_key?: boolean;
+  };
+}): Promise<AuthUser> {
+  const res = await apiFetch("/api/v1/auth/me", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to update account"));
+  return res.json();
+}
+
+export async function getResourceToken(
+  resourceType: "batch" | "task",
+  resourceId: string
+): Promise<string> {
+  const res = await apiFetch("/api/v1/auth/resource-token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ resource_type: resourceType, resource_id: resourceId }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to authorize resource"));
+  const data = (await res.json()) as { token: string };
+  return data.token;
+}
+
+export async function listJobTemplates(): Promise<JobTemplateItem[]> {
+  const res = await apiFetch("/api/v1/templates");
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load templates"));
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function createJobTemplate(payload: {
+  name: string;
+  job_title: string;
+  jd_text: string;
+  weights_json?: CustomWeights | null;
+}): Promise<JobTemplateItem> {
+  const res = await apiFetch("/api/v1/templates", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to save template"));
+  return res.json();
+}
+
+export async function deleteJobTemplate(templateId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/templates/${templateId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete template"));
+}
+
+export async function createShareLink(payload: {
+  batch_id: string;
+  task_id?: string | null;
+  expires_in_hours?: number | null;
+}): Promise<ShareLinkItem> {
+  const res = await apiFetch("/api/v1/shares", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to create share link"));
+  return res.json();
+}
+
+export async function listShareLinks(batchId?: string): Promise<ShareLinkItem[]> {
+  const q = batchId ? `?batch_id=${encodeURIComponent(batchId)}` : "";
+  const res = await apiFetch(`/api/v1/shares${q}`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load share links"));
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function deleteShareLink(shareId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/shares/${shareId}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to revoke share link"));
+}
+
+export async function getPublicShare(token: string): Promise<PublicShareResponse> {
+  const res = await apiFetch(
+    `/api/v1/public/shares/${encodeURIComponent(token)}`,
+    {},
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Share link unavailable or expired"));
+  return res.json();
+}
+
 export async function listBatches(): Promise<BatchListItem[]> {
-  const res = await fetch(`${API_BASE}/api/v1/batches`, { cache: "no-store" });
+  const res = await apiFetch("/api/v1/batches");
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to list batches"));
   const data = await res.json();
   return data.items || [];
@@ -315,7 +623,7 @@ export async function createBatch(
   for (const file of files) {
     form.append("files", file);
   }
-  const res = await fetch(`${API_BASE}/api/v1/batches`, {
+  const res = await apiFetch("/api/v1/batches", {
     method: "POST",
     body: form,
   });
@@ -324,7 +632,7 @@ export async function createBatch(
 }
 
 export async function createDemoBatch(lang: "en" | "zh"): Promise<BatchCreateResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/demo?lang=${lang}`, {
+  const res = await apiFetch(`/api/v1/batches/demo?lang=${lang}`, {
     method: "POST",
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to start demo batch"));
@@ -332,18 +640,18 @@ export async function createDemoBatch(lang: "en" | "zh"): Promise<BatchCreateRes
 }
 
 export async function getBatch(batchId: string): Promise<BatchDetail> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/batches/${batchId}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch batch"));
   return res.json();
 }
 
 export async function deleteBatch(batchId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/v1/batches/${batchId}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete batch"));
 }
 
 export async function retryFailedBatch(batchId: string): Promise<{ requeued_count: number }> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/retry-failed`, {
+  const res = await apiFetch(`/api/v1/batches/${batchId}/retry-failed`, {
     method: "POST",
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Retry failed"));
@@ -355,7 +663,7 @@ export async function bulkUpdateBatchStage(
   taskIds: string[],
   pipelineStage: PipelineStage
 ): Promise<{ updated_count: number }> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/bulk-stage`, {
+  const res = await apiFetch(`/api/v1/batches/${batchId}/bulk-stage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ task_ids: taskIds, pipeline_stage: pipelineStage }),
@@ -379,7 +687,7 @@ export async function listTalentPool(params?: {
   if (params?.flaggedOnly) qs.set("flagged_only", "true");
   qs.set("limit", "100");
 
-  const res = await fetch(`${API_BASE}/api/v1/tasks?${qs.toString()}`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/tasks?${qs.toString()}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load talent pool"));
   const data = await res.json();
   return Array.isArray(data?.items) ? data.items : [];
@@ -389,7 +697,7 @@ export async function updateTaskStage(
   taskId: string,
   payload: { pipeline_stage?: PipelineStage; reviewer_notes?: string }
 ): Promise<{ task_id: string; pipeline_stage: string; reviewer_notes: string | null }> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/stage`, {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/stage`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -399,7 +707,7 @@ export async function updateTaskStage(
 }
 
 export async function getTaskDetail(taskId: string): Promise<TaskDetail> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/tasks/${taskId}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch task"));
   return res.json();
 }
@@ -409,7 +717,7 @@ export async function submitTaskFeedback(
   adjustedScore: number,
   reason: string
 ): Promise<{ id: string; adjusted_score: number; reason: string }> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/feedback`, {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ adjusted_score: adjustedScore, reason }),
@@ -419,7 +727,7 @@ export async function submitTaskFeedback(
 }
 
 export async function getTaskFeedback(taskId: string): Promise<TaskFeedbackItem[]> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/feedback`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/feedback`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch feedback"));
   const data = await res.json();
   return Array.isArray(data?.items) ? data.items : [];
@@ -430,7 +738,7 @@ export async function askTaskCopilot(
   focus: string,
   locale: "en" | "zh"
 ): Promise<CopilotResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/copilot`, {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/copilot`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ focus, locale }),
@@ -441,7 +749,7 @@ export async function askTaskCopilot(
 
 export async function listBenchmarks(roleCategory?: string): Promise<BenchmarkItem[]> {
   const q = roleCategory ? `?role_category=${encodeURIComponent(roleCategory)}&limit=100` : "?limit=100";
-  const res = await fetch(`${API_BASE}/api/v1/benchmarks${q}`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/benchmarks${q}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load benchmarks"));
   const data = await res.json();
   return Array.isArray(data?.items) ? data.items : [];
@@ -450,7 +758,7 @@ export async function listBenchmarks(roleCategory?: string): Promise<BenchmarkIt
 export async function importBenchmarks(
   items: BenchmarkCreateItem[]
 ): Promise<{ imported_count: number; skipped_duplicates: number }> {
-  const res = await fetch(`${API_BASE}/api/v1/benchmarks/import`, {
+  const res = await apiFetch("/api/v1/benchmarks/import", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ items }),
@@ -460,7 +768,7 @@ export async function importBenchmarks(
 }
 
 export async function deleteBenchmark(chunkId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/benchmarks/${chunkId}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/v1/benchmarks/${chunkId}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete benchmark"));
 }
 
@@ -495,36 +803,37 @@ export async function seedDemoBenchmarks(): Promise<{
 
 export async function listMemoryRules(roleCategory?: string): Promise<MemoryRuleItem[]> {
   const q = roleCategory ? `?role_category=${encodeURIComponent(roleCategory)}&limit=100` : "?limit=100";
-  const res = await fetch(`${API_BASE}/api/v1/memory${q}`, { cache: "no-store" });
+  const res = await apiFetch(`/api/v1/memory${q}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load calibration memory"));
   const data = await res.json();
   return Array.isArray(data?.items) ? data.items : [];
 }
 
 export async function deleteMemoryRule(memoryId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/v1/memory/${memoryId}`, { method: "DELETE" });
+  const res = await apiFetch(`/api/v1/memory/${memoryId}`, { method: "DELETE" });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to delete memory rule"));
 }
 
 export async function getSystemHealth(): Promise<SystemHealthResponse> {
-  const res = await fetch(`${API_BASE}/health`, { cache: "no-store" });
+  const res = await apiFetch("/health", {}, { skipAuth: true, emitUnauthorized: false });
   return res.json();
 }
 
 export async function getSystemMetrics(): Promise<SystemMetricsResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/system/metrics`, { cache: "no-store" });
+  const res = await apiFetch("/api/v1/system/metrics");
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to fetch system metrics"));
   return res.json();
 }
 
-export function taskFileUrl(taskId: string): string {
-  return `${API_BASE}/api/v1/tasks/${taskId}/file`;
+export function taskFileUrl(taskId: string, resourceToken?: string | null): string {
+  const base = `${API_BASE}/api/v1/tasks/${taskId}/file`;
+  return resourceToken ? `${base}?token=${encodeURIComponent(resourceToken)}` : base;
 }
 
 export async function rerunTask(
   taskId: string
 ): Promise<{ task_id: string; batch_id: string; status: string }> {
-  const res = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/rerun`, {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/rerun`, {
     method: "POST",
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to re-evaluate candidate"));
@@ -536,7 +845,7 @@ export async function compareBatchCandidates(
   taskIds: string[],
   locale: "en" | "zh"
 ): Promise<BatchCompareResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/batches/${batchId}/compare`, {
+  const res = await apiFetch(`/api/v1/batches/${batchId}/compare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ task_ids: taskIds, locale }),
@@ -545,6 +854,7 @@ export async function compareBatchCandidates(
   return res.json();
 }
 
-export function batchEventsUrl(batchId: string): string {
-  return `${API_BASE}/api/v1/batches/${batchId}/events`;
+export function batchEventsUrl(batchId: string, resourceToken?: string | null): string {
+  const base = `${API_BASE}/api/v1/batches/${batchId}/events`;
+  return resourceToken ? `${base}?token=${encodeURIComponent(resourceToken)}` : base;
 }

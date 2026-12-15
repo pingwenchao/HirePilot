@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.auth.deps import get_current_user
 from app.config import Settings
 from app.db.session import get_db
 from app.main import create_app
@@ -92,7 +93,11 @@ async def test_upload_accepts_valid_docx_and_rejects_bad_docx(
     monkeypatch.setattr("app.api.batches.enqueue_task", AsyncMock())
 
     app = create_app()
+    fake_user = SimpleNamespace(id=uuid4(), role="user", preferences_json=None)
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
     fake_db = MagicMock()
+    fake_db.execute = AsyncMock(return_value=cnt_res)
     fake_db.add = MagicMock()
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
@@ -101,6 +106,7 @@ async def test_upload_accepts_valid_docx_and_rejects_bad_docx(
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     valid_docx = _build_minimal_docx_bytes(["Python FastAPI LangGraph"])
     invalid_docx_zip = io.BytesIO()
@@ -163,7 +169,11 @@ async def test_create_demo_batch_en_and_zh(
     monkeypatch.setattr("app.api.batches.enqueue_task", enqueue_mock)
 
     app = create_app()
+    fake_user = SimpleNamespace(id=uuid4(), role="user", preferences_json=None)
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
     fake_db = MagicMock()
+    fake_db.execute = AsyncMock(return_value=cnt_res)
     fake_db.add = MagicMock()
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
@@ -172,6 +182,7 @@ async def test_create_demo_batch_en_and_zh(
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(f"/api/v1/batches/demo?lang={lang}")
@@ -197,7 +208,9 @@ async def test_delete_batch_removes_db_row_and_upload_dir(
     monkeypatch.setattr("app.api.batches.get_settings", lambda: test_settings)
 
     app = create_app()
-    fake_batch = SimpleNamespace(id=batch_id)
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id)
     fake_db = MagicMock()
     fake_db.get = AsyncMock(side_effect=[fake_batch, None])
     fake_db.delete = AsyncMock()
@@ -207,6 +220,7 @@ async def test_delete_batch_removes_db_row_and_upload_dir(
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.delete(f"/api/v1/batches/{batch_id}")
@@ -223,10 +237,13 @@ async def test_delete_benchmark_and_memory_endpoints() -> None:
     app = create_app()
     chunk_id = uuid4()
     mem_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     now = datetime.now(UTC)
 
     fake_mem_row = SimpleNamespace(
         id=mem_id,
+        owner_id=owner_id,
         resume_task_id=uuid4(),
         role_category="agent",
         original_score=78.0,
@@ -242,7 +259,7 @@ async def test_delete_benchmark_and_memory_endpoints() -> None:
     fake_db = MagicMock()
     fake_db.execute = AsyncMock(return_value=fake_exec_res)
     fake_db.get = AsyncMock(
-        side_effect=[SimpleNamespace(id=chunk_id), None, fake_mem_row, None]
+        side_effect=[SimpleNamespace(id=chunk_id, owner_id=owner_id), None, fake_mem_row, None]
     )
     fake_db.delete = AsyncMock()
     fake_db.commit = AsyncMock()
@@ -251,6 +268,7 @@ async def test_delete_benchmark_and_memory_endpoints() -> None:
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         del_chunk = await client.delete(f"/api/v1/benchmarks/{chunk_id}")
@@ -282,6 +300,8 @@ async def test_task_copilot_endpoint_mock_mode(
 
     task_id = uuid4()
     batch_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     fake_task = SimpleNamespace(
         id=task_id,
         batch_id=batch_id,
@@ -290,10 +310,12 @@ async def test_task_copilot_endpoint_mock_mode(
         final_score=84.5,
         inflation_flags=[],
     )
-    fake_batch = SimpleNamespace(id=batch_id, job_title="AI Full-Stack Engineer")
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id, job_title="AI Full-Stack Engineer")
 
+    pair_res = MagicMock()
+    pair_res.one_or_none.return_value = (fake_task, fake_batch)
     fake_db = MagicMock()
-    fake_db.get = AsyncMock(side_effect=[fake_task, fake_batch])
+    fake_db.execute = AsyncMock(return_value=pair_res)
 
     app = create_app()
 
@@ -301,6 +323,7 @@ async def test_task_copilot_endpoint_mock_mode(
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -379,11 +402,13 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db.execute = fake_execute
 
     app = create_app()
+    fake_user = SimpleNamespace(id=uuid4(), role="user", preferences_json=None)
 
-    async def override_db():
+    async def override_metrics_db():
         yield fake_db
 
-    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_db] = override_metrics_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get("/api/v1/system/metrics")
@@ -418,6 +443,8 @@ async def test_talent_pool_and_stage_update_endpoints() -> None:
     app = create_app()
     task_id = uuid4()
     batch_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     now = datetime.now(UTC)
 
     fake_task = SimpleNamespace(
@@ -436,19 +463,22 @@ async def test_talent_pool_and_stage_update_endpoints() -> None:
         latency_ms=820,
         created_at=now,
     )
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id)
 
-    fake_res = MagicMock()
-    fake_res.all.return_value = [(fake_task, "AI Full-Stack Engineer")]
+    pool_res = MagicMock()
+    pool_res.all.return_value = [(fake_task, "AI Full-Stack Engineer")]
+    pair_res = MagicMock()
+    pair_res.one_or_none.return_value = (fake_task, fake_batch)
 
     fake_db = MagicMock()
-    fake_db.execute = AsyncMock(return_value=fake_res)
-    fake_db.get = AsyncMock(return_value=fake_task)
+    fake_db.execute = AsyncMock(side_effect=[pool_res, pair_res, pair_res])
     fake_db.commit = AsyncMock()
 
     async def override_db():
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         pool_resp = await client.get("/api/v1/tasks?q=alice&min_score=80")
@@ -494,9 +524,13 @@ async def test_bulk_stage_and_custom_weights_normalization(
         added_objects.append(obj)
 
     batch_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     t1 = SimpleNamespace(id=uuid4(), batch_id=batch_id, pipeline_stage="NEW")
     t2 = SimpleNamespace(id=uuid4(), batch_id=batch_id, pipeline_stage="NEW")
 
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
     scalars_res = MagicMock()
     scalars_res.all.return_value = [t1, t2]
     exec_res = MagicMock()
@@ -506,13 +540,14 @@ async def test_bulk_stage_and_custom_weights_normalization(
     fake_db.add = track_add
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
-    fake_db.get = AsyncMock(return_value=SimpleNamespace(id=batch_id))
-    fake_db.execute = AsyncMock(return_value=exec_res)
+    fake_db.get = AsyncMock(return_value=SimpleNamespace(id=batch_id, owner_id=owner_id))
+    fake_db.execute = AsyncMock(side_effect=[cnt_res, exec_res])
 
     async def override_db():
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         create_resp = await client.post(
@@ -557,29 +592,48 @@ async def test_task_file_preview_inline_and_404(
     test_settings = Settings(upload_dir=str(upload_root))
     monkeypatch.setattr("app.api.tasks.get_settings", lambda: test_settings)
 
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     fake_task = SimpleNamespace(
         id=task_id,
         batch_id=batch_id,
         filename="alice_resume.pdf",
     )
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id)
+    found_res = MagicMock()
+    found_res.one_or_none.return_value = (fake_task, fake_batch)
+    missing_res = MagicMock()
+    missing_res.one_or_none.return_value = None
+
     fake_db = MagicMock()
-    fake_db.get = AsyncMock(side_effect=[fake_task, None])
+    fake_db.get = AsyncMock(return_value=fake_user)
+    fake_db.execute = AsyncMock(side_effect=[found_res, missing_res])
 
     app = create_app()
 
-    async def override_db():
+    async def override_file_db():
         yield fake_db
 
-    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_db] = override_file_db
+
+    from app.auth.security import create_access_token
+
+    token = create_access_token(owner_id, "user")
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        resp = await client.get(f"/api/v1/tasks/{task_id}/file")
+        resp = await client.get(
+            f"/api/v1/tasks/{task_id}/file",
+            headers={"Authorization": f"Bearer {token}"},
+        )
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("application/pdf")
         assert "inline" in resp.headers.get("content-disposition", "")
         assert resp.content.startswith(b"%PDF-1.4")
 
-        missing_resp = await client.get(f"/api/v1/tasks/{missing_task_id}/file")
+        missing_resp = await client.get(
+            f"/api/v1/tasks/{missing_task_id}/file",
+            headers={"Authorization": f"Bearer {token}"},
+        )
         assert missing_resp.status_code == 404
 
 
@@ -599,6 +653,8 @@ async def test_task_rerun_resets_checkpoint_and_enqueues(
 
     batch_id = uuid4()
     task_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     fake_task = SimpleNamespace(
         id=task_id,
         batch_id=batch_id,
@@ -617,6 +673,7 @@ async def test_task_rerun_resets_checkpoint_and_enqueues(
     )
     fake_batch = SimpleNamespace(
         id=batch_id,
+        owner_id=owner_id,
         completed_files=1,
         failed_files=0,
         status="COMPLETED",
@@ -645,10 +702,11 @@ async def test_task_rerun_resets_checkpoint_and_enqueues(
 
     app = create_app()
 
-    async def override_db():
+    async def override_rerun_db():
         yield fake_db
 
-    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_db] = override_rerun_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(f"/api/v1/tasks/{task_id}/rerun")
@@ -681,7 +739,9 @@ async def test_batch_compare_candidates_en_and_zh(
     batch_id = uuid4()
     t1_id = uuid4()
     t2_id = uuid4()
-    fake_batch = SimpleNamespace(id=batch_id, job_title="AI Full-Stack Engineer")
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
+    fake_batch = SimpleNamespace(id=batch_id, owner_id=owner_id, job_title="AI Full-Stack Engineer")
     t1 = SimpleNamespace(
         id=t1_id,
         batch_id=batch_id,
@@ -716,10 +776,11 @@ async def test_batch_compare_candidates_en_and_zh(
 
     app = create_app()
 
-    async def override_db():
+    async def override_compare_db():
         yield fake_db
 
-    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_db] = override_compare_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

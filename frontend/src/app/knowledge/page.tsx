@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Brain, Database, Loader2, Plus, Trash2 } from "lucide-react";
+import { Brain, Database, Loader2, Lock, Plus, Trash2 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CardGridSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
@@ -20,6 +21,14 @@ import { useI18n } from "@/lib/i18n";
 const ROLE_OPTIONS = ["agent", "backend", "rag", "frontend"];
 
 export default function KnowledgePage() {
+  return (
+    <AuthGate>
+      <KnowledgeWorkspace />
+    </AuthGate>
+  );
+}
+
+function KnowledgeWorkspace() {
   const { locale, t } = useI18n();
   const { toast } = useToast();
 
@@ -307,25 +316,43 @@ export default function KnowledgePage() {
                         {item.role_category}
                       </span>
                       <span className="text-[#6E6E73]">{item.section_type}</span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-medium ${
+                          item.is_system
+                            ? "bg-black/[0.05] text-[#6E6E73] dark:bg-white/[0.08] dark:text-[#A1A1A6]"
+                            : "bg-[#0071E3]/10 text-[#0071E3] dark:text-[#2997FF]"
+                        }`}
+                      >
+                        {item.is_system ? t.systemBenchmarkTag : t.privateBenchmarkTag}
+                      </span>
                     </div>
                     <p className="text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
                       {item.content}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setConfirmTarget({ kind: "benchmark", id: item.id })}
-                    disabled={deletingId === item.id}
-                    aria-label={t.deleteBtn}
-                    className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
-                  >
-                    {deletingId === item.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
-                    )}
-                  </button>
+                  {item.is_system ? (
+                    <span
+                      title={t.systemDeleteTooltip}
+                      className="shrink-0 rounded-full p-2 text-[#6E6E73]/50"
+                    >
+                      <Lock className="h-4 w-4" />
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTarget({ kind: "benchmark", id: item.id })}
+                      disabled={deletingId === item.id}
+                      aria-label={t.deleteBtn}
+                      className="shrink-0 rounded-full p-2 text-[#6E6E73] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                    >
+                      {deletingId === item.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

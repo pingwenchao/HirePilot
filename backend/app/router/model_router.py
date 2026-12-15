@@ -153,10 +153,15 @@ class TieredModelRouter:
         *,
         mock_mode: bool | None = None,
         circuit_breaker: SlidingWindowCircuitBreaker | None = None,
+        byok_override: dict[str, str] | None = None,
     ) -> None:
         settings = get_settings()
         self.settings = settings
-        self.mock_mode = settings.llm_mock_mode if mock_mode is None else mock_mode
+        self.byok_override = byok_override
+        if byok_override and byok_override.get("api_key"):
+            self.mock_mode = False
+        else:
+            self.mock_mode = settings.llm_mock_mode if mock_mode is None else mock_mode
         self._shared_breaker = circuit_breaker
         self.circuit_breaker = circuit_breaker or SlidingWindowCircuitBreaker()
         self._breakers: dict[tuple[str, str], SlidingWindowCircuitBreaker] = {}
@@ -251,7 +256,16 @@ class TieredModelRouter:
                 used_fallback=False,
             )
 
-        if tier == "frontier":
+        if self.byok_override and self._has_real_key(self.byok_override.get("api_key", "")):
+            primary_url = (
+                self.byok_override.get("base_url") or self.settings.tier1_base_url
+            ).strip()
+            primary_key = self.byok_override["api_key"].strip()
+            primary_model = (
+                self.byok_override.get("model")
+                or (self.settings.tier2_model if tier == "frontier" else self.settings.tier1_model)
+            ).strip()
+        elif tier == "frontier":
             primary_url = self.settings.tier2_base_url
             primary_key = self.settings.tier2_api_key
             primary_model = self.settings.tier2_model

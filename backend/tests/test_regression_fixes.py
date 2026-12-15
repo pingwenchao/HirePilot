@@ -5,11 +5,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.agent.graph import build_screening_graph
+from app.auth.deps import get_current_user
 from app.config import Settings
 from app.db.session import check_postgres_health, get_db
 from app.main import create_app
@@ -44,11 +46,21 @@ async def test_upload_rejects_empty_file_bad_pdf_oversized_and_too_many_files(
     monkeypatch.setattr("app.api.batches.get_settings", lambda: test_settings)
 
     app = create_app()
+    fake_user = SimpleNamespace(
+        id=uuid4(),
+        role="user",
+        preferences_json=None,
+    )
 
     async def fake_db():
-        yield AsyncMock()
+        mock_sess = AsyncMock()
+        cnt_res = MagicMock()
+        cnt_res.scalar_one.return_value = 0
+        mock_sess.execute = AsyncMock(return_value=cnt_res)
+        yield mock_sess
 
     app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Empty file -> 400
@@ -123,15 +135,24 @@ async def test_upload_cleans_up_files_when_db_commit_fails(
     monkeypatch.setattr("app.api.batches.get_parse_cache", AsyncMock(return_value=None))
 
     fake_session = AsyncMock()
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
+    fake_session.execute = AsyncMock(return_value=cnt_res)
     fake_session.add = MagicMock()
     fake_session.commit = AsyncMock(side_effect=RuntimeError("DB commit exploded"))
 
     app = create_app()
+    fake_user = SimpleNamespace(
+        id=uuid4(),
+        role="user",
+        preferences_json=None,
+    )
 
     async def override_db():
         yield fake_session
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     valid_pdf = make_minimal_pdf_bytes("Cleanup Resume Content")
     async with AsyncClient(
@@ -621,11 +642,15 @@ async def test_benchmarks_and_feedback_api_return_503_on_embedding_error(
     fake_db = AsyncMock()
     task_id = uuid4()
     batch_id = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     fake_task = SimpleNamespace(id=task_id, batch_id=batch_id, final_score=Decimal("70.00"))
     fake_batch = SimpleNamespace(
-        id=batch_id, job_title="Backend Engineer", jd_text="FastAPI", rubric_json=None
+        id=batch_id, owner_id=owner_id, job_title="Backend Engineer", jd_text="FastAPI", rubric_json=None
     )
-    fake_db.get = AsyncMock(side_effect=[fake_task, fake_batch])
+    pair_res = MagicMock()
+    pair_res.one_or_none.return_value = (fake_task, fake_batch)
+    fake_db.execute = AsyncMock(return_value=pair_res)
 
     app = create_app()
 
@@ -633,6 +658,7 @@ async def test_benchmarks_and_feedback_api_return_503_on_embedding_error(
         yield fake_db
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r1 = await client.post(
@@ -725,14 +751,23 @@ async def test_create_batch_tolerates_partial_enqueue_failure_leaving_pending(
     monkeypatch.setattr("app.api.batches.enqueue_task", enqueue_mock)
 
     fake_session = AsyncMock()
+    cnt_res = MagicMock()
+    cnt_res.scalar_one.return_value = 0
+    fake_session.execute = AsyncMock(return_value=cnt_res)
     fake_session.add = MagicMock()
 
     app = create_app()
+    fake_user = SimpleNamespace(
+        id=uuid4(),
+        role="user",
+        preferences_json=None,
+    )
 
     async def override_db():
         yield fake_session
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     pdf = make_minimal_pdf_bytes("Partial enqueue test")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -1135,8 +1170,10 @@ async def test_retry_failed_tasks_locks_with_for_update_and_recomputes_counts(
 
     bid = uuid4()
     tid = uuid4()
+    owner_id = uuid4()
+    fake_user = SimpleNamespace(id=owner_id, role="user", preferences_json=None)
     batch = SimpleNamespace(
-        id=bid, status="PARTIAL_FAILED", completed_files=1, failed_files=1
+        id=bid, owner_id=owner_id, status="PARTIAL_FAILED", completed_files=1, failed_files=1
     )
     failed_task = SimpleNamespace(
         id=tid, batch_id=bid, filename="retry.pdf", status="FAILED", retry_count=3, error_message="err"
@@ -1167,6 +1204,7 @@ async def test_retry_failed_tasks_locks_with_for_update_and_recomputes_counts(
         yield fake_session
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(f"/api/v1/batches/{bid}/retry-failed")
@@ -1296,11 +1334,13 @@ async def test_benchmarks_max_200_and_idempotent_dedup_before_embedding() -> Non
     from app.rag.retriever import compute_content_sha256, import_benchmark_chunks
 
     app = create_app()
+    fake_user = SimpleNamespace(id=uuid4(), role="user", preferences_json=None)
 
     async def fake_db():
         yield AsyncMock()
 
     app.dependency_overrides[get_db] = fake_db
+    app.dependency_overrides[get_current_user] = lambda: fake_user
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         too_many = [

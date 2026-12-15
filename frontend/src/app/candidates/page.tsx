@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Search, ShieldCheck } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
@@ -15,6 +16,14 @@ import {
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 
 export default function TalentPoolPage() {
+  return (
+    <AuthGate>
+      <TalentPoolWorkspace />
+    </AuthGate>
+  );
+}
+
+function TalentPoolWorkspace() {
   const { t, formatPipelineStage } = useI18n();
   const { toast } = useToast();
 

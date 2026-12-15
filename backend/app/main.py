@@ -10,16 +10,21 @@ from fastapi import Depends, FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.auth import router as auth_router
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
 from app.api.memory import router as memory_router
+from app.api.shares import public_router as public_shares_router
+from app.api.shares import router as shares_router
 from app.api.tasks import router as tasks_router
+from app.api.templates import router as templates_router
+from app.auth.deps import get_current_user, get_user_quota
 from app.config import get_settings
-from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch
+from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch, User
 from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
 from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
@@ -91,51 +96,88 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(RequestIDMiddleware)
 
+    app.include_router(auth_router)
     app.include_router(batches_router)
     app.include_router(benchmarks_router)
     app.include_router(memory_router)
     app.include_router(tasks_router)
+    app.include_router(templates_router)
+    app.include_router(shares_router)
+    app.include_router(public_shares_router)
 
     @app.get("/api/v1/system/metrics", response_model=SystemMetricsResponse, tags=["system"])
     async def system_metrics(
+        current_user: Annotated[User, Depends(get_current_user)],
         db: Annotated[AsyncSession, Depends(get_db)],
     ) -> SystemMetricsResponse:
-        batch_count = int((await db.execute(select(func.count(ScreeningBatch.id)))).scalar_one())
-        task_count = int((await db.execute(select(func.count(ResumeTask.id)))).scalar_one())
+        uid = current_user.id
+        batch_count = int(
+            (
+                await db.execute(
+                    select(func.count(ScreeningBatch.id)).where(ScreeningBatch.owner_id == uid)
+                )
+            ).scalar_one()
+        )
+        task_count = int(
+            (
+                await db.execute(
+                    select(func.count(ResumeTask.id))
+                    .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                    .where(ScreeningBatch.owner_id == uid)
+                )
+            ).scalar_one()
+        )
         succeeded_count = int(
             (
                 await db.execute(
-                    select(func.count(ResumeTask.id)).where(ResumeTask.status == "SUCCEEDED")
+                    select(func.count(ResumeTask.id))
+                    .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                    .where(ScreeningBatch.owner_id == uid, ResumeTask.status == "SUCCEEDED")
                 )
             ).scalar_one()
         )
         failed_count = int(
             (
                 await db.execute(
-                    select(func.count(ResumeTask.id)).where(ResumeTask.status == "FAILED")
+                    select(func.count(ResumeTask.id))
+                    .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                    .where(ScreeningBatch.owner_id == uid, ResumeTask.status == "FAILED")
                 )
             ).scalar_one()
         )
         benchmark_count = int(
-            (await db.execute(select(func.count(BenchmarkChunk.id)))).scalar_one()
+            (
+                await db.execute(
+                    select(func.count(BenchmarkChunk.id)).where(
+                        or_(BenchmarkChunk.owner_id.is_(None), BenchmarkChunk.owner_id == uid)
+                    )
+                )
+            ).scalar_one()
         )
         memory_count = int(
-            (await db.execute(select(func.count(CalibrationMemory.id)))).scalar_one()
+            (
+                await db.execute(
+                    select(func.count(CalibrationMemory.id)).where(
+                        CalibrationMemory.owner_id == uid
+                    )
+                )
+            ).scalar_one()
         )
         totals_row = (
             await db.execute(
                 select(
                     func.coalesce(func.sum(ScreeningBatch.total_tokens), 0),
                     func.coalesce(func.sum(ScreeningBatch.estimated_cost), 0),
-                )
+                ).where(ScreeningBatch.owner_id == uid)
             )
         ).one()
 
         tier_rows = (
             await db.execute(
-                select(ResumeTask.model_tier_used, func.count(ResumeTask.id)).group_by(
-                    ResumeTask.model_tier_used
-                )
+                select(ResumeTask.model_tier_used, func.count(ResumeTask.id))
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(ScreeningBatch.owner_id == uid)
+                .group_by(ResumeTask.model_tier_used)
             )
         ).all()
         tier_dist = {"light_only": 0, "light_plus_frontier": 0, "fallback": 0, "other": 0}
@@ -147,9 +189,10 @@ def create_app() -> FastAPI:
 
         pipeline_rows = (
             await db.execute(
-                select(ResumeTask.pipeline_stage, func.count(ResumeTask.id)).group_by(
-                    ResumeTask.pipeline_stage
-                )
+                select(ResumeTask.pipeline_stage, func.count(ResumeTask.id))
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(ScreeningBatch.owner_id == uid)
+                .group_by(ResumeTask.pipeline_stage)
             )
         ).all()
         pipeline_counts = {
@@ -165,7 +208,9 @@ def create_app() -> FastAPI:
 
         score_rows = (
             await db.execute(
-                select(ResumeTask.final_score).where(ResumeTask.final_score.is_not(None))
+                select(ResumeTask.final_score)
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(ScreeningBatch.owner_id == uid, ResumeTask.final_score.is_not(None))
             )
         ).all()
         score_buckets = {"85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0}
@@ -197,6 +242,8 @@ def create_app() -> FastAPI:
                     ResumeTask.checkpoint_state,
                     ResumeTask.pipeline_stage,
                 )
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(ScreeningBatch.owner_id == uid)
             )
         ).all()
         flagged_total = 0
@@ -229,6 +276,7 @@ def create_app() -> FastAPI:
                     ScreeningBatch.completed_files,
                     ScreeningBatch.created_at,
                 )
+                .where(ScreeningBatch.owner_id == uid)
                 .order_by(desc(ScreeningBatch.created_at))
                 .limit(8)
             )
@@ -259,6 +307,13 @@ def create_app() -> FastAPI:
             "top_pick_rate": top_pick_rate,
             "inflation_rate": inflation_rate,
             "cache_hit_rate": cache_hit_rate,
+        }
+        quota_cfg = get_user_quota(current_user)
+        quota_info = {
+            "role": current_user.role,
+            "batches_used": batch_count,
+            "max_batches": quota_cfg["max_batches"],
+            "max_files_per_batch": quota_cfg["max_files_per_batch"],
         }
 
         stream_length = 0
@@ -302,6 +357,7 @@ def create_app() -> FastAPI:
             pipeline_counts=pipeline_counts,
             insights=insights,
             recent_batches=recent_batches,
+            quota=quota_info,
             queue={
                 "stream_length": stream_length,
                 "dlq_length": dlq_length,
@@ -317,6 +373,7 @@ def create_app() -> FastAPI:
         overall_ok = pg_status.get("status") == "ok" and redis_status.get("status") == "ok"
         payload: dict[str, Any] = {
             "status": "ok" if overall_ok else "degraded",
+            "llm_mock_mode": settings.llm_mock_mode,
             "services": {
                 "postgres": pg_status,
                 "redis": redis_status,

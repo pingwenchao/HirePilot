@@ -18,6 +18,7 @@ MEMORY_SEARCH_SQL = text(
            (1.0 - (embedding <=> CAST(:query_vec AS vector))) AS similarity
     FROM calibration_memory
     WHERE role_category = :role_category
+      AND (CAST(:owner_id AS uuid) IS NULL OR owner_id = CAST(:owner_id AS uuid))
       AND embedding IS NOT NULL
       AND (1.0 - (embedding <=> CAST(:query_vec AS vector))) >= :min_similarity
     ORDER BY embedding <=> CAST(:query_vec AS vector) ASC
@@ -33,6 +34,7 @@ async def store_calibration_feedback(
     role_category: str,
     adjusted_score: Decimal,
     reason: str,
+    owner_id: UUID | None = None,
     embedding_client: EmbeddingClient | None = None,
 ) -> CalibrationMemory:
     embedder = embedding_client or EmbeddingClient()
@@ -47,6 +49,7 @@ async def store_calibration_feedback(
     original = task.ai_original_score
 
     memory = CalibrationMemory(
+        owner_id=owner_id,
         role_category=role_category,
         resume_task_id=task.id,
         original_score=original,
@@ -66,6 +69,7 @@ async def retrieve_calibration_hints(
     *,
     query_text: str,
     role_category: str,
+    owner_id: UUID | None = None,
     top_k: int = 3,
     min_similarity: float = 0.30,
     embedding_client: EmbeddingClient | None = None,
@@ -85,6 +89,7 @@ async def retrieve_calibration_hints(
         {
             "query_vec": format_pgvector(query_vec),
             "role_category": role_category,
+            "owner_id": str(owner_id) if owner_id is not None else None,
             "min_similarity": min_similarity,
             "top_k": top_k,
         },

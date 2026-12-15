@@ -6,6 +6,7 @@ from uuid import UUID
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CHAR,
+    Boolean,
     Computed,
     DateTime,
     ForeignKey,
@@ -27,13 +28,107 @@ class Base(DeclarativeBase):
     """Base class for all SQLAlchemy ORM models."""
 
 
-class ScreeningBatch(Base):
-    __tablename__ = "screening_batches"
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (Index("idx_users_email", "email"),)
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         primary_key=True,
         server_default=text("gen_random_uuid()"),
+    )
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    role: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="user", server_default=text("'user'")
+    )
+    preferences_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class JobTemplate(Base):
+    __tablename__ = "job_templates"
+    __table_args__ = (Index("idx_job_templates_owner", "owner_id"),)
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    job_title: Mapped[str] = mapped_column(String(128), nullable=False)
+    jd_text: Mapped[str] = mapped_column(Text, nullable=False)
+    weights_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ShareLink(Base):
+    __tablename__ = "share_links"
+    __table_args__ = (
+        Index("idx_share_links_token", "token"),
+        Index("idx_share_links_owner", "owner_id"),
+        Index("idx_share_links_batch", "batch_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    batch_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("screening_batches.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    task_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("resume_tasks.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ScreeningBatch(Base):
+    __tablename__ = "screening_batches"
+    __table_args__ = (Index("idx_screening_batches_owner", "owner_id"),)
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
@@ -141,6 +236,7 @@ class ResumeTask(Base):
 class BenchmarkChunk(Base):
     __tablename__ = "benchmark_chunks"
     __table_args__ = (
+        Index("idx_benchmark_owner_id", "owner_id"),
         Index("idx_benchmark_role_category", "role_category"),
         Index("idx_benchmark_tsv", "tsv", postgresql_using="gin"),
         Index(
@@ -151,6 +247,7 @@ class BenchmarkChunk(Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         UniqueConstraint(
+            "owner_id",
             "role_category",
             "section_type",
             "content_sha256",
@@ -162,6 +259,11 @@ class BenchmarkChunk(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
     )
     role_category: Mapped[str] = mapped_column(String(64), nullable=False)
     section_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -185,6 +287,7 @@ class BenchmarkChunk(Base):
 class CalibrationMemory(Base):
     __tablename__ = "calibration_memory"
     __table_args__ = (
+        Index("idx_memory_owner_id", "owner_id"),
         Index("idx_memory_role_category", "role_category"),
         Index("idx_memory_resume_task_id", "resume_task_id"),
         Index(
@@ -199,6 +302,11 @@ class CalibrationMemory(Base):
         PG_UUID(as_uuid=True),
         primary_key=True,
         server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
     )
     role_category: Mapped[str] = mapped_column(String(64), nullable=False)
     resume_task_id: Mapped[UUID | None] = mapped_column(

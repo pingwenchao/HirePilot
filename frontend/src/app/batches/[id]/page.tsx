@@ -15,12 +15,15 @@ import {
   Radar,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Table2,
 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { RadarComparePanel } from "@/components/RadarComparePanel";
+import { ShareModal } from "@/components/ShareModal";
 import { KpiRowSkeleton, TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
@@ -32,6 +35,7 @@ import {
   batchEventsUrl,
   bulkUpdateBatchStage,
   getBatch,
+  getResourceToken,
   retryFailedBatch,
   updateTaskStage,
 } from "@/lib/api";
@@ -91,6 +95,14 @@ function computeWhatIfScore(
 }
 
 export default function BatchDetailPage() {
+  return (
+    <AuthGate>
+      <BatchDetailWorkspace />
+    </AuthGate>
+  );
+}
+
+function BatchDetailWorkspace() {
   const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
     useI18n();
   const { toast } = useToast();
@@ -121,6 +133,7 @@ export default function BatchDetailPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showRadar, setShowRadar] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
 
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -172,8 +185,10 @@ export default function BatchDetailPage() {
       return;
     }
 
-    const es = new EventSource(batchEventsUrl(batchId));
+    let cancelled = false;
+    let es: EventSource | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
     const scheduleRefresh = () => {
       if (refreshTimer) return;
       refreshTimer = setTimeout(() => {
@@ -182,28 +197,36 @@ export default function BatchDetailPage() {
       }, 250);
     };
 
-    es.addEventListener("progress", (ev) => {
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
-        if (data.filename || data.stage) {
-          const stg = formatStage(data.stage || data.status);
-          setLiveEventText(data.filename ? `${data.filename} · ${stg}` : stg);
-        }
-      } catch {
-        // Ignore parse error on keepalive frames
-      }
-      scheduleRefresh();
-    });
-
-    es.addEventListener("done", () => {
-      es.close();
-      setLiveEventText(null);
-      loadBatch();
-    });
+    getResourceToken("batch", batchId)
+      .then((resToken) => {
+        if (cancelled) return;
+        es = new EventSource(batchEventsUrl(batchId, resToken));
+        es.addEventListener("progress", (ev) => {
+          try {
+            const data = JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
+            if (data.filename || data.stage) {
+              const stg = formatStage(data.stage || data.status);
+              setLiveEventText(data.filename ? `${data.filename} · ${stg}` : stg);
+            }
+          } catch {
+            // Ignore parse error on keepalive frames
+          }
+          scheduleRefresh();
+        });
+        es.addEventListener("done", () => {
+          es?.close();
+          setLiveEventText(null);
+          loadBatch();
+        });
+      })
+      .catch(() => {
+        // Fallback polling continues cleanly if resource token fails
+      });
 
     const pollInterval = setInterval(() => loadBatch(), 5000);
     return () => {
-      es.close();
+      cancelled = true;
+      es?.close();
       clearInterval(pollInterval);
       if (refreshTimer) clearTimeout(refreshTimer);
     };
@@ -456,6 +479,15 @@ export default function BatchDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowShareModal(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-black/[0.03] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span>{t.shareBtn}</span>
+          </button>
+
           <button
             type="button"
             onClick={handleExportCsv}
@@ -1094,6 +1126,12 @@ export default function BatchDetailPage() {
           totalCount={visibleTasks.length}
         />
       )}
+
+      <ShareModal
+        open={showShareModal}
+        batchId={batch.id}
+        onClose={() => setShowShareModal(false)}
+      />
     </div>
   );
 }

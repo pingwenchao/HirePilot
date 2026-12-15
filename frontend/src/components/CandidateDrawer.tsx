@@ -24,9 +24,11 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   Sparkles,
   X,
 } from "lucide-react";
+import { ShareModal } from "@/components/ShareModal";
 import { useToast } from "@/components/ToastProvider";
 import {
   AgentTrace,
@@ -35,6 +37,7 @@ import {
   TaskDetail,
   TaskFeedbackItem,
   askTaskCopilot,
+  getResourceToken,
   getTaskDetail,
   getTaskFeedback,
   rerunTask,
@@ -241,6 +244,8 @@ export function CandidateDrawer({
   const [showRawGithub, setShowRawGithub] = useState(false);
 
   const [rerunning, setRerunning] = useState(false);
+  const [pdfResourceToken, setPdfResourceToken] = useState<string | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
@@ -275,7 +280,15 @@ export function CandidateDrawer({
       const defaultMode = stage === "REJECTED" ? "reject" : "invite";
       setOutreachMode(defaultMode);
       setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, locale));
-      setResumeTab(detail.filename.toLowerCase().endsWith(".pdf") ? "pdf" : "full");
+      const isPdf = detail.filename.toLowerCase().endsWith(".pdf");
+      setResumeTab(isPdf ? "pdf" : "full");
+      if (isPdf) {
+        getResourceToken("task", detail.id)
+          .then(setPdfResourceToken)
+          .catch(() => setPdfResourceToken(null));
+      } else {
+        setPdfResourceToken(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t.loadBatchDefaultError);
     } finally {
@@ -580,6 +593,14 @@ export function CandidateDrawer({
               <>
                 <button
                   type="button"
+                  onClick={() => setShowShareModal(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{t.shareBtn}</span>
+                </button>
+                <button
+                  type="button"
                   disabled={rerunning}
                   onClick={handleRerun}
                   className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#0071E3]/30 bg-[#0071E3]/10 px-3 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:bg-[#0071E3]/15 disabled:opacity-50 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/15 dark:text-[#2997FF]"
@@ -692,9 +713,9 @@ export function CandidateDrawer({
                   </button>
                 )}
 
-                {resumeTab === "pdf" && isPdfFile && (
+                {resumeTab === "pdf" && isPdfFile && pdfResourceToken && (
                   <a
-                    href={taskFileUrl(task.id)}
+                    href={taskFileUrl(task.id, pdfResourceToken)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#0071E3] hover:underline dark:text-[#2997FF]"
@@ -708,11 +729,17 @@ export function CandidateDrawer({
               <div className="flex-1 overflow-y-auto p-4">
                 {resumeTab === "pdf" && isPdfFile ? (
                   <div className="space-y-2.5">
-                    <iframe
-                      title={task.filename}
-                      src={taskFileUrl(task.id)}
-                      className="h-[68vh] w-full rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
-                    />
+                    {pdfResourceToken ? (
+                      <iframe
+                        title={task.filename}
+                        src={taskFileUrl(task.id, pdfResourceToken)}
+                        className="h-[68vh] w-full rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
+                      />
+                    ) : (
+                      <div className="flex h-40 items-center justify-center rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
+                        <Loader2 className="h-5 w-5 animate-spin text-[#6E6E73]" />
+                      </div>
+                    )}
                     <p className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
                       {t.pdfFallbackHint}
                     </p>
@@ -1420,6 +1447,15 @@ export function CandidateDrawer({
           </div>
         )}
       </div>
+
+      {task && (
+        <ShareModal
+          open={showShareModal}
+          batchId={task.batch_id}
+          taskId={task.id}
+          onClose={() => setShowShareModal(false)}
+        />
+      )}
     </div>
   );
 }

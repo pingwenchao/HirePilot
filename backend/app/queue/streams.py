@@ -13,7 +13,9 @@ TASK_LOCK_PREFIX = "hirepilot:lock:task:"
 WORKER_HEARTBEAT_REDIS_KEY = "hirepilot:worker:heartbeat"
 
 
-def parse_cache_key(file_sha256: str) -> str:
+def parse_cache_key(file_sha256: str, owner_id: str | None = None) -> str:
+    if owner_id:
+        return f"parse:v2:{owner_id}:{file_sha256}"
     return f"{PARSE_CACHE_PREFIX}{file_sha256}"
 
 
@@ -45,8 +47,9 @@ async def ensure_consumer_group(
 async def get_parse_cache(
     redis: aioredis.Redis,
     file_sha256: str,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    raw = await redis.get(parse_cache_key(file_sha256))
+    raw = await redis.get(parse_cache_key(file_sha256, owner_id=owner_id))
     if not raw:
         return None
     return json.loads(raw)
@@ -57,9 +60,10 @@ async def set_parse_cache(
     file_sha256: str,
     payload: dict[str, Any],
     ttl_seconds: int = PARSE_CACHE_TTL_SECONDS,
+    owner_id: str | None = None,
 ) -> None:
     await redis.set(
-        parse_cache_key(file_sha256),
+        parse_cache_key(file_sha256, owner_id=owner_id),
         json.dumps(payload, ensure_ascii=False),
         ex=ttl_seconds,
     )

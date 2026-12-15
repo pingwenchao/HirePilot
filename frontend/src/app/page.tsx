@@ -13,6 +13,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { AuthGate } from "@/components/AuthGate";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { NewBatchDrawer } from "@/components/NewBatchDrawer";
 import { TableSkeleton } from "@/components/Skeletons";
@@ -26,10 +27,20 @@ import {
   listBatches,
   seedDemoBenchmarks,
 } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 
 export default function HomePage() {
+  return (
+    <AuthGate>
+      <HomeWorkspace />
+    </AuthGate>
+  );
+}
+
+function HomeWorkspace() {
   const router = useRouter();
+  const { user, refreshUser } = useAuth();
   const { locale, t, formatBatchStatus } = useI18n();
   const { toast } = useToast();
 
@@ -67,6 +78,7 @@ export default function HomePage() {
     setRunningDemo(true);
     try {
       const created = await createDemoBatch(locale);
+      refreshUser().catch(() => {});
       router.push(`/batches/${created.batch_id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to start demo batch.");
@@ -96,6 +108,7 @@ export default function HomePage() {
       setRecentBatches((prev) => prev.filter((item) => item.id !== deleteTarget.id));
       setDeleteTarget(null);
       refreshDashboard();
+      refreshUser().catch(() => {});
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete batch.");
     } finally {
@@ -118,6 +131,11 @@ export default function HomePage() {
       {/* Calm Apple-HIG Hero Header */}
       <section className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl space-y-2">
+          {user && (
+            <div className="text-[12px] leading-[1.4] font-medium text-[#0071E3] dark:text-[#2997FF]">
+              {t.welcomeGreeting(user.name)}
+            </div>
+          )}
           <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#1D1D1F] dark:text-[#F5F5F7]">
             {t.heroTitle}
           </h1>

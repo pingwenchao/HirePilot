@@ -111,6 +111,7 @@ class BenchmarkItemOut(BaseModel):
     section_type: str
     tier_label: str
     content: str
+    is_system: bool = True
     metadata: dict[str, Any] | None = None
 
 
@@ -182,6 +183,7 @@ class SystemMetricsResponse(BaseModel):
     pipeline_counts: dict[str, int] = {}
     insights: dict[str, Any] = {}
     recent_batches: list[BatchAnalyticsPoint] = []
+    quota: dict[str, Any] = {}
     queue: dict[str, Any]
 
 
@@ -241,3 +243,111 @@ class BulkStageResponse(BaseModel):
     batch_id: UUID
     pipeline_stage: str
     updated_count: int
+
+
+class UserQuotaOut(BaseModel):
+    role: str
+    batches_used: int = 0
+    max_batches: int
+    max_files_per_batch: int
+
+
+class UserPreferencesOut(BaseModel):
+    default_weights: dict[str, int] | None = None
+    byok_enabled: bool = False
+    byok_base_url: str = ""
+    byok_model: str = ""
+    byok_has_key: bool = False
+    byok_key_hint: str = ""
+
+
+class UserProfileOut(BaseModel):
+    id: UUID
+    email: str | None = None
+    name: str
+    role: str
+    preferences: UserPreferencesOut
+    quota: UserQuotaOut
+    created_at: datetime
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserProfileOut
+
+
+class ResourceTokenResponse(BaseModel):
+    token: str
+    expires_in_seconds: int
+
+
+class JobTemplateOut(BaseModel):
+    id: UUID
+    name: str
+    job_title: str
+    jd_text: str
+    weights_json: dict[str, Any] | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class JobTemplateListResponse(BaseModel):
+    count: int
+    items: list[JobTemplateOut]
+
+
+class ShareLinkOut(BaseModel):
+    id: UUID
+    token: str
+    batch_id: UUID
+    task_id: UUID | None = None
+    batch_job_title: str = ""
+    task_filename: str | None = None
+    expires_at: datetime | None = None
+    revoked: bool = False
+    created_at: datetime
+
+
+class ShareLinkListResponse(BaseModel):
+    count: int
+    items: list[ShareLinkOut]
+
+
+class PublicShareTaskOut(BaseModel):
+    id: UUID
+    filename: str
+    status: str
+    final_score: float | None = None
+    sub_scores: dict[str, Any] | None = None
+    evidence_quotes: list[Any] | dict[str, Any] | None = None
+    inflation_flags: list[Any] | dict[str, Any] | None = None
+    interview_questions: list[Any] | dict[str, Any] | None = None
+    github_verification: dict[str, Any] | None = None
+    parsed_sections: dict[str, Any] | None = None
+    checkpoint_state: dict[str, Any] | None = None
+    model_tier_used: str | None = None
+    pipeline_stage: str = "NEW"
+    token_usage: int = 0
+    latency_ms: int = 0
+
+
+class PublicShareBatchOut(BaseModel):
+    id: UUID
+    job_title: str
+    jd_text: str
+    rubric_json: dict[str, Any] | None = None
+    status: str
+    total_files: int
+    completed_files: int
+    failed_files: int
+    created_at: datetime
+    tasks: list[PublicShareTaskOut] = []
+
+
+class PublicShareResponse(BaseModel):
+    kind: str  # "batch" | "task"
+    created_at: datetime
+    expires_at: datetime | None = None
+    batch: PublicShareBatchOut
+    task: PublicShareTaskOut | None = None
