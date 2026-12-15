@@ -103,6 +103,8 @@ export function WorkspaceModal({
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [confirmDissolve, setConfirmDissolve] = useState(false);
+  const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
+  const [confirmClearByok, setConfirmClearByok] = useState(false);
 
   const loadSettingsData = useCallback(async () => {
     if (!activeWorkspaceId) return;
@@ -228,7 +230,7 @@ export function WorkspaceModal({
   const handleCopyInvite = async (code: string) => {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/join/${code}`);
-      toast.success(t.shareCopiedMsg);
+      toast.success(t.wsInviteCopiedMsg);
     } catch {
       toast.error("Clipboard access denied.");
     }
@@ -592,7 +594,7 @@ export function WorkspaceModal({
                                   {m.name}
                                   {m.user_id === user.id && (
                                     <span className="ml-1.5 text-[12px] text-[#0071E3] dark:text-[#2997FF]">
-                                      (You)
+                                      {t.youBadge}
                                     </span>
                                   )}
                                 </div>
@@ -624,13 +626,35 @@ export function WorkspaceModal({
                                 )}
 
                                 {(isOwner || m.user_id === user.id) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveMember(m.user_id)}
-                                    className="rounded-full border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
-                                  >
-                                    {m.user_id === user.id ? t.wsLeaveTeamBtn : t.wsRemoveMemberBtn}
-                                  </button>
+                                  confirmRemoveUserId === m.user_id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setConfirmRemoveUserId(null);
+                                          handleRemoveMember(m.user_id);
+                                        }}
+                                        className="rounded-full bg-rose-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-rose-700"
+                                      >
+                                        {m.user_id === user.id ? t.wsConfirmLeaveBtn : t.wsConfirmRemoveBtn}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveUserId(null)}
+                                        className="rounded-full border border-black/[0.08] px-2 py-1 text-[12px] text-[#6E6E73] dark:border-white/[0.12] dark:text-[#A1A1A6]"
+                                      >
+                                        {t.confirmCancelBtn}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRemoveUserId(m.user_id)}
+                                      className="rounded-full border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                    >
+                                      {m.user_id === user.id ? t.wsLeaveTeamBtn : t.wsRemoveMemberBtn}
+                                    </button>
+                                  )
                                 )}
                               </div>
                             </div>
@@ -817,13 +841,35 @@ export function WorkspaceModal({
                                 {t.settingsByokKeyLabel}
                               </span>
                               {detail.byok.byok_has_key && (
-                                <button
-                                  type="button"
-                                  onClick={handleClearByok}
-                                  className="font-medium text-rose-600 hover:underline dark:text-rose-400"
-                                >
-                                  {t.settingsByokClearBtn}
-                                </button>
+                                confirmClearByok ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmClearByok(false);
+                                        handleClearByok();
+                                      }}
+                                      className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                                    >
+                                      {t.byokConfirmClearBtn}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmClearByok(false)}
+                                      className="text-[12px] text-[#6E6E73] hover:underline"
+                                    >
+                                      {t.confirmCancelBtn}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmClearByok(true)}
+                                    className="font-medium text-rose-600 hover:underline dark:text-rose-400"
+                                  >
+                                    {t.settingsByokClearBtn}
+                                  </button>
+                                )
                               )}
                             </div>
                             <div className="flex flex-wrap gap-2">

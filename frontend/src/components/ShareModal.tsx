@@ -159,10 +159,15 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
             </span>
             <button
               type="button"
-              onClick={() => navigator.clipboard.writeText(latestUrl).then(() => toast.success(t.shareCopiedMsg))}
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(latestUrl)
+                  .then(() => toast.success(t.shareCopiedMsg))
+                  .catch(() => {})
+              }
               className="shrink-0 font-semibold text-[#0071E3] hover:underline dark:text-[#2997FF]"
             >
-              Copy
+              {t.copyBtn}
             </button>
           </div>
         )}

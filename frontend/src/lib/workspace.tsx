@@ -29,6 +29,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [activeWorkspaceId, setActiveIdState] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
 
   const refreshWorkspaces = useCallback(async (): Promise<WorkspaceSummary[]> => {
@@ -36,6 +37,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setWorkspaces([]);
       setActiveIdState(null);
       setActiveWorkspaceId(null);
+      setReady(true);
       return [];
     }
     setLoading(true);
@@ -45,25 +47,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const stored = getActiveWorkspaceId();
       if (stored && list.some((w) => w.id === stored)) {
         setActiveIdState(stored);
-      } else {
+      } else if (stored) {
+        // Stale or revoked workspace ID in localStorage: clear and trigger active pages to re-fetch
         setActiveIdState(null);
         setActiveWorkspaceId(null);
+        setWorkspaceVersion((v) => v + 1);
+      } else {
+        setActiveIdState(null);
       }
       return list;
     } catch {
       return [];
     } finally {
       setLoading(false);
+      setReady(true);
     }
   }, [isAuthenticated]);
 
   useEffect(() => {
     if (isAuthenticated && user?.id) {
+      setReady(false);
       refreshWorkspaces();
     } else {
       setWorkspaces([]);
       setActiveIdState(null);
       setActiveWorkspaceId(null);
+      setReady(true);
     }
   }, [isAuthenticated, user?.id, refreshWorkspaces]);
 
@@ -91,7 +100,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeRole = activeWorkspace ? activeWorkspace.role : "owner";
-  const canWrite = !activeWorkspace || activeRole === "owner" || activeRole === "member";
+  const pendingWorkspaceResolution = !ready && Boolean(getActiveWorkspaceId());
+  const canWrite =
+    !pendingWorkspaceResolution &&
+    (!activeWorkspace || activeRole === "owner" || activeRole === "member");
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({

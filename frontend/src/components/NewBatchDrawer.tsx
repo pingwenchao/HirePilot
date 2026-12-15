@@ -71,7 +71,7 @@ interface Props {
 
 export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   const { user, refreshUser } = useAuth();
-  const { activeWorkspace } = useWorkspace();
+  const { activeWorkspace, canWrite } = useWorkspace();
   const { locale, t, formatDimension } = useI18n();
   const { toast } = useToast();
 
@@ -91,6 +91,7 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
 
   const [inputMode, setInputMode] = useState<"files" | "paste">("files");
   const [files, setFiles] = useState<File[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const [pasteFilename, setPasteFilename] = useState("candidate_resume.txt");
   const [pasteContent, setPasteContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -98,6 +99,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   const [quotaBlocked, setQuotaBlocked] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef(submitting);
+  const onCloseRef = useRef(onClose);
+  submittingRef.current = submitting;
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const other: Locale = locale === "en" ? "zh" : "en";
@@ -115,13 +120,13 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
       setWeightsModified(true);
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key === "Escape" && !submittingRef.current) onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, submitting, onClose, user?.preferences.default_weights]);
+  }, [open, user?.preferences.default_weights]);
 
-  if (!open) return null;
+  if (!open || !canWrite) return null;
 
   const handleSelectPreset = (key: JdPresetKey) => {
     setSelectedPreset(key);
@@ -179,23 +184,43 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
   };
 
   const mergeSelectedFiles = (incoming: FileList | null) => {
-    if (!incoming) return;
-    const next = Array.from(incoming).filter((file) => {
+    if (!incoming || incoming.length === 0) return;
+    const maxBytes = 10 * 1024 * 1024;
+    const validFiles: File[] = [];
+    for (const file of Array.from(incoming)) {
       const lower = file.name.toLowerCase();
-      return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
-    });
+      if (!ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+        toast.info(t.fileUnsupportedSkipped(file.name));
+        continue;
+      }
+      if (file.size <= 0) {
+        toast.info(t.fileEmptySkipped(file.name));
+        continue;
+      }
+      if (file.size > maxBytes) {
+        toast.info(t.fileTooLargeSkipped(file.name));
+        continue;
+      }
+      validFiles.push(file);
+    }
     const maxBatchFiles = activeWorkspace?.byok_enabled
       ? 50
       : (user?.quota?.max_files_per_batch ?? 50);
+
     setFiles((prev) => {
       const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
       const combined = [...prev];
-      for (const f of next) {
+      for (const f of validFiles) {
         const key = `${f.name}:${f.size}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          combined.push(f);
+        if (seen.has(key)) {
+          toast.info(t.fileDuplicateSkipped(f.name));
+          continue;
         }
+        seen.add(key);
+        combined.push(f);
+      }
+      if (combined.length > maxBatchFiles) {
+        toast.info(t.filesTruncatedWarning(maxBatchFiles));
       }
       return combined.slice(0, maxBatchFiles);
     });
@@ -223,6 +248,18 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
     } else if (uploadFiles.length === 0) {
       setError(t.submitMissingFiles);
       return;
+    }
+
+    // Pre-flight quota check before sending multi-MB multipart body
+    const hasUnlimitedByok = Boolean(activeWorkspace?.byok_enabled) || Boolean(user?.quota?.byok_unlocked);
+    const freeLimit = user?.quota?.free_resumes_limit;
+    if (!hasUnlimitedByok && freeLimit !== null && freeLimit !== undefined) {
+      const left = Math.max(0, freeLimit - (user?.quota?.free_resumes_used ?? 0));
+      if (uploadFiles.length > left) {
+        setError(t.quotaExceedsUpload(left, uploadFiles.length));
+        setQuotaBlocked(true);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -355,6 +392,20 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                 </div>
               </div>
             )}
+
+            <div>
+              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#6E6E73] dark:text-[#A1A1A6]">
+                {t.labelJobTitle}
+              </label>
+              <input
+                type="text"
+                value={jobTitle}
+                onChange={(e) => setJobTitle(e.target.value)}
+                placeholder={t.placeholderJobTitle}
+                maxLength={128}
+                className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/60 px-3.5 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none focus:border-[#0071E3] focus:bg-white dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7] dark:focus:bg-[#1C1C1E]"
+              />
+            </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
@@ -532,12 +583,21 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
               <div className="space-y-3">
                 <div
                   onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOver(true);
+                  }}
+                  onDragLeave={() => setDragOver(false)}
                   onDrop={(e) => {
                     e.preventDefault();
+                    setDragOver(false);
                     mergeSelectedFiles(e.dataTransfer.files);
                   }}
-                  className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-black/15 bg-[#F5F5F7]/60 px-6 py-7 text-center transition hover:border-[#0071E3] dark:border-white/15 dark:bg-[#161617]"
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-7 text-center transition ${
+                    dragOver
+                      ? "border-[#0071E3] bg-[#0071E3]/[0.06] dark:border-[#2997FF] dark:bg-[#2997FF]/10"
+                      : "border-black/15 bg-[#F5F5F7]/60 hover:border-[#0071E3] dark:border-white/15 dark:bg-[#161617]"
+                  }`}
                 >
                   <UploadCloud className="mb-2 h-7 w-7 text-[#0071E3] dark:text-[#2997FF]" />
                   <p className="text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -552,7 +612,10 @@ export function NewBatchDrawer({ open, onClose, onBatchCreated }: Props) {
                     multiple
                     accept=".pdf,.docx,.txt,.md"
                     className="hidden"
-                    onChange={(e) => mergeSelectedFiles(e.target.files)}
+                    onChange={(e) => {
+                      mergeSelectedFiles(e.target.files);
+                      e.target.value = "";
+                    }}
                   />
                 </div>
 

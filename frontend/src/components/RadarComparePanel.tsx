@@ -23,6 +23,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
+import { useWorkspace } from "@/lib/workspace";
 
 const COLORS = ["#1d1d1f", "#0071e3", "#10b981"];
 const DARK_COLORS = ["#f5f5f7", "#2997ff", "#34d399"];
@@ -46,6 +47,7 @@ function resolveWeight(
 export function RadarComparePanel({ batchId, candidates, weights, onClose }: Props) {
   const { locale, t, formatDimension, formatPipelineStage, formatTier } = useI18n();
   const { refreshUser } = useAuth();
+  const { canWrite } = useWorkspace();
   const { theme } = useTheme();
   const { toast } = useToast();
   const isDark = theme === "dark";
@@ -117,19 +119,21 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={handleGenerateVerdict}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-          >
-            {generating ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            <span>{generating ? t.aiVerdictGenerating : t.aiVerdictBtn}</span>
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              disabled={generating}
+              onClick={handleGenerateVerdict}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3.5 text-[12px] leading-[1.4] font-medium text-white transition hover:bg-black/85 disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            >
+              {generating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{generating ? t.aiVerdictGenerating : t.aiVerdictBtn}</span>
+            </button>
+          )}
 
           <button
             type="button"

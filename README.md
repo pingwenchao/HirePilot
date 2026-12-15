@@ -50,6 +50,7 @@ flowchart LR
 - **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama) with per-`(tier, base_url)` isolated circuit breakers, 60s cooldown at `>= 40%` error rate, and single-probe `HALF_OPEN` gating to prevent thundering-herd retries.
 - **Multi-Tenant Isolation, Team Workspaces (3-Tier RBAC), Free Quota & BYOK Unlock**: Zero-dependency `scrypt` password auth + HS256 JWT + short-lived resource-scoped tokens (`SSE` & inline PDF `<iframe>` previews), 1-click **Guest Sandbox** (`role="guest"`) with seamless in-place email upgrade preserving all data, strict DB/API/Worker/RAG `owner_id` & `X-Workspace-ID` isolation, scoped Redis L1 cache (`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`), cumulative tamper-proof **Free Tier Quotas** (`guest`: 8 resumes / 5 AI calls / 3 batches; `user`: 20 resumes / 15 AI calls / 10 batches), **Team Workspaces** (`owner` / `member` / `viewer`, shareable `/join/[code]` invite links, collaborative review comments on `CandidateDrawer`, shared **Team BYOK** prioritizing `Workspace BYOK > Personal BYOK > Free Quota`, free registered users up to `3` owned workspaces & BYOK-unlocked up to `20`, guests prompt-gated to upgrade), **JD Templates**, expiring/revocable **Read-Only Share Links** (`/share/[token]`), and encrypted **BYOK** (OpenAI / Gemini / SiliconFlow / DeepSeek / OpenRouter presets, SSRF-hardened Base URL check, live `/byok/test` probe) that unlocks unlimited resumes, unlimited AI Copilot/Compare calls, and up to 200 batches / 50 resumes per batch.
 - **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) preserve `ai_original_score`, embed into `calibration_memory` scoped by `owner_id`, and retrieve semantically matched hints (`similarity >= 0.30`) into future evaluations.
+- **Pre-Commercial Security & Reliability Hardening**: Production fail-fast `AUTH_SECRET_KEY` (>= 32 chars) & dedicated `BYOK_ENCRYPTION_KEY` (`enc2$` with `enc1$` fallback), `token_version` global session revocation (`POST /api/v1/auth/logout-all`), `TRUSTED_PROXY_CIDRS`-gated rate limiting, runtime IP-pinned BYOK SSRF defense with zero platform-key leakage, CJK `pg_trgm` + `tsvector` hybrid recall, pure-SQL `/system/metrics`, PII-stripped public share responses, SSE exponential-backoff reconnect, anti-FOUC theme bootstrap, and Next.js/FastAPI HTTP security headers.
 
 ---
 
@@ -135,7 +136,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (103 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (111 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -170,7 +171,7 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
-│   ├── alembic/                  # Async Alembic migrations (0001..0006: users, templates, share_links, isolation, free quota tracking & team workspaces)
+│   ├── alembic/                  # Async Alembic migrations (0001..0007: users/token_version, templates, share_links, isolation, quota/billing_mode, workspaces, pg_trgm & composite indexes)
 │   ├── app/
 │   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK AES/CTR+HMAC encryption, workspace RBAC & Redis rate limiter
 │   │   ├── api/                  # auth, workspaces (+ invites/join/Team BYOK), batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot/comments), templates, shares, benchmarks & memory
@@ -180,7 +181,7 @@ HirePilot/
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router (+ BYOK override) & sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 114 PyTest unit, auth/IDOR security, workspace RBAC & live container integration tests
+│   └── tests/                    # 122 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token], /join/[code])
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

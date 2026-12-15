@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -12,6 +13,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import get_settings
 
+logger = logging.getLogger("hirepilot.db.session")
+
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
@@ -23,8 +26,10 @@ def get_engine() -> AsyncEngine:
         _engine = create_async_engine(
             settings.database_url,
             pool_pre_ping=True,
-            pool_size=10,
-            max_overflow=20,
+            pool_size=max(1, settings.db_pool_size),
+            max_overflow=max(0, settings.db_max_overflow),
+            pool_recycle=max(60, settings.db_pool_recycle),
+            pool_timeout=max(5, settings.db_pool_timeout),
         )
     return _engine
 
@@ -74,8 +79,9 @@ async def check_postgres_health() -> dict[str, Any]:
             "status": "ok",
             "extensions": extensions,
         }
-    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+    except (SQLAlchemyError, OSError, TimeoutError):
+        logger.warning("PostgreSQL health probe failed", exc_info=True)
         return {
             "status": "error",
-            "error": str(exc),
+            "error": "database unavailable",
         }

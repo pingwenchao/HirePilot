@@ -69,6 +69,12 @@ async def get_current_user(
             detail="User account not found.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if int(payload.get("tv", 1)) != int(getattr(user, "token_version", None) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been invalidated. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return user
 
 
@@ -110,6 +116,11 @@ async def get_user_from_header_or_resource_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found.",
+        )
+    if "tv" in payload and int(payload.get("tv", 1)) != int(getattr(user, "token_version", None) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Resource session invalidated.",
         )
     return user
 

@@ -102,6 +102,7 @@ class BatchListItem(BaseModel):
 
 class BatchListResponse(BaseModel):
     count: int
+    has_more: bool = False
     items: list[BatchListItem]
 
 
@@ -118,6 +119,7 @@ class BenchmarkItemOut(BaseModel):
 
 class BenchmarkListResponse(BaseModel):
     count: int
+    has_more: bool = False
     items: list[BenchmarkItemOut]
 
 
@@ -231,6 +233,7 @@ class TalentPoolItem(BaseModel):
 
 class TalentPoolListResponse(BaseModel):
     count: int
+    has_more: bool = False
     items: list[TalentPoolItem]
 
 
@@ -284,6 +287,7 @@ class UserProfileOut(BaseModel):
     role: str
     preferences: UserPreferencesOut
     quota: UserQuotaOut
+    access_token: str | None = None
     created_at: datetime
 
 

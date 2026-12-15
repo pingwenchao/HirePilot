@@ -32,19 +32,41 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
+def validate_runtime_security() -> None:
+    """Fail fast in production when signing/encryption secrets are missing or weak."""
+    settings = get_settings()
+    if settings.app_env.strip().lower() == "production":
+        raw_secret = settings.auth_secret_key.strip()
+        if len(raw_secret) < 32:
+            raise RuntimeError(
+                "AUTH_SECRET_KEY must be configured with at least 32 characters in production."
+            )
+
+
 def _get_signing_secret() -> bytes:
     global _WARNED_EPHEMERAL_SECRET
     settings = get_settings()
     raw = settings.auth_secret_key.strip()
     if raw:
         return raw.encode("utf-8")
-    if settings.app_env == "production" and not _WARNED_EPHEMERAL_SECRET:
+    if settings.app_env == "production":
+        raise RuntimeError(
+            "AUTH_SECRET_KEY is required in production and cannot fall back to DATABASE_URL."
+        )
+    if not _WARNED_EPHEMERAL_SECRET:
         _WARNED_EPHEMERAL_SECRET = True
         logger.warning(
-            "AUTH_SECRET_KEY is not set; deriving key from DATABASE_URL. "
-            "Configure AUTH_SECRET_KEY in production!"
+            "AUTH_SECRET_KEY is not set; using ephemeral development key derived from DATABASE_URL."
         )
     return hashlib.sha256(f"hirepilot:{settings.database_url}".encode()).digest()
+
+
+def _get_byok_master_secret(*, legacy_fallback: bool = False) -> bytes:
+    settings = get_settings()
+    dedicated = settings.byok_encryption_key.strip()
+    if dedicated and not legacy_fallback:
+        return dedicated.encode("utf-8")
+    return _get_signing_secret()
 
 
 def hash_password(password: str) -> str:
@@ -77,6 +99,17 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         dklen=len(expected),
     )
     return hmac.compare_digest(candidate, expected)
+
+
+_DUMMY_SCRYPT_HASH = hash_password("hirepilot-timing-normalization-dummy")
+
+
+def verify_password_constant_time(password: str, stored_hash: str | None) -> bool:
+    """Verify password against stored hash (or dummy scrypt hash when user missing) to prevent timing enumeration."""
+    if not stored_hash:
+        verify_password(password or "dummy", _DUMMY_SCRYPT_HASH)
+        return False
+    return verify_password(password, stored_hash)
 
 
 def _encode_jwt(payload: dict[str, Any]) -> str:
@@ -118,6 +151,7 @@ def create_access_token(
     user_id: UUID,
     role: str,
     *,
+    token_version: int = 1,
     ttl_hours: int | None = None,
 ) -> str:
     settings = get_settings()
@@ -127,6 +161,7 @@ def create_access_token(
         "sub": str(user_id),
         "role": role,
         "scope": "access",
+        "tv": int(token_version),
         "iat": now,
         "exp": now + max(60, hours * 3600),
     }
@@ -154,8 +189,8 @@ def create_resource_token(
     return _encode_jwt(payload)
 
 
-def _derive_enc_keys() -> tuple[bytes, bytes]:
-    master = _get_signing_secret()
+def _derive_enc_keys(*, legacy_fallback: bool = False) -> tuple[bytes, bytes]:
+    master = _get_byok_master_secret(legacy_fallback=legacy_fallback)
     enc_key = hashlib.sha256(b"hirepilot-byok-enc:" + master).digest()
     mac_key = hashlib.sha256(b"hirepilot-byok-mac:" + master).digest()
     return enc_key, mac_key
@@ -178,12 +213,13 @@ def encrypt_secret(plaintext: str) -> str:
     stream = _ctr_keystream(enc_key, nonce, len(pt_bytes))
     ct_bytes = bytes(a ^ b for a, b in zip(pt_bytes, stream, strict=True))
     mac = hmac.new(mac_key, nonce + ct_bytes, hashlib.sha256).digest()
-    return f"enc1${_b64url_encode(nonce)}${_b64url_encode(ct_bytes)}${_b64url_encode(mac)}"
+    version = "enc2" if get_settings().byok_encryption_key.strip() else "enc1"
+    return f"{version}${_b64url_encode(nonce)}${_b64url_encode(ct_bytes)}${_b64url_encode(mac)}"
 
 
 def decrypt_secret(ciphertext: str) -> str:
     parts = ciphertext.split("$")
-    if len(parts) != 4 or parts[0] != "enc1":
+    if len(parts) != 4 or parts[0] not in {"enc1", "enc2"}:
         raise SecretDecryptError("Unsupported encrypted secret format")
     try:
         nonce = _b64url_decode(parts[1])
@@ -191,10 +227,18 @@ def decrypt_secret(ciphertext: str) -> str:
         provided_mac = _b64url_decode(parts[3])
     except (ValueError, TypeError) as exc:
         raise SecretDecryptError("Malformed encrypted secret") from exc
+
     enc_key, mac_key = _derive_enc_keys()
     expected_mac = hmac.new(mac_key, nonce + ct_bytes, hashlib.sha256).digest()
     if not hmac.compare_digest(provided_mac, expected_mac):
-        raise SecretDecryptError("Secret integrity check failed")
+        # Allow seamless decryption of legacy enc1 secrets after dedicated BYOK_ENCRYPTION_KEY rollout
+        if parts[0] == "enc1" and get_settings().byok_encryption_key.strip():
+            enc_key, mac_key = _derive_enc_keys(legacy_fallback=True)
+            expected_mac = hmac.new(mac_key, nonce + ct_bytes, hashlib.sha256).digest()
+            if not hmac.compare_digest(provided_mac, expected_mac):
+                raise SecretDecryptError("Secret integrity check failed")
+        else:
+            raise SecretDecryptError("Secret integrity check failed")
     stream = _ctr_keystream(enc_key, nonce, len(ct_bytes))
     pt_bytes = bytes(a ^ b for a, b in zip(ct_bytes, stream, strict=True))
     return pt_bytes.decode("utf-8")

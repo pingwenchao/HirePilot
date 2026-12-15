@@ -51,10 +51,25 @@ async def _async_dns_resolve(host: str, port: int) -> list[str]:
     return ips
 
 
+_NAT64_NETS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
+
+
 def _is_forbidden_ip(ip_str: str) -> bool:
     ip_obj = ipaddress.ip_address(ip_str)
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        ip_obj = ip_obj.ipv4_mapped
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if any(ip_obj in net for net in _NAT64_NETS):
+            return True
+        if ip_obj.sixtofour is not None and _is_forbidden_ip(str(ip_obj.sixtofour)):
+            return True
+        if ip_obj.teredo is not None:
+            server_ip, client_ip = ip_obj.teredo
+            if _is_forbidden_ip(str(server_ip)) or _is_forbidden_ip(str(client_ip)):
+                return True
+        if ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
     # `not is_global` blocks loopback, RFC1918 private, link-local (169.254.0.0/16),
     # RFC6598 CGNAT (100.64.0.0/10, e.g. Alibaba metadata 100.100.100.200), reserved,
     # and unspecified addresses. Also explicitly block multicast.
@@ -123,6 +138,9 @@ def validate_public_api_base_url_syntax(url: str) -> str:
     if parsed.username or parsed.password:
         raise SSRFBlockedError("Blocked API Base URL containing embedded credentials.")
 
+    if parsed.port is not None and parsed.port != 443:
+        raise SSRFBlockedError(f"Blocked non-443 port in API Base URL: {parsed.port}.")
+
     host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         raise SSRFBlockedError("Missing hostname in API Base URL.")
@@ -144,12 +162,12 @@ def validate_public_api_base_url_syntax(url: str) -> str:
     return cleaned
 
 
-async def validate_public_api_base_url_async(
+async def validate_public_api_base_url_target_async(
     url: str,
     *,
     resolver: ResolverFn | None = None,
-) -> str:
-    """Validate BYOK API Base URL syntax and verify DNS resolves exclusively to public IPs."""
+) -> ValidatedTarget:
+    """Validate BYOK API Base URL syntax and return ValidatedTarget with DNS-resolved public IPs."""
     cleaned = validate_public_api_base_url_syntax(url)
     parsed = urlparse(cleaned)
     host = (parsed.hostname or "").lower().rstrip(".")
@@ -164,7 +182,17 @@ async def validate_public_api_base_url_async(
         raise SSRFBlockedError(f"DNS resolution failed for '{host}': {exc}") from exc
 
     _verify_resolved_ips(host, resolved_ips)
-    return cleaned
+    return ValidatedTarget(url=cleaned, host=host, resolved_ips=tuple(resolved_ips))
+
+
+async def validate_public_api_base_url_async(
+    url: str,
+    *,
+    resolver: ResolverFn | None = None,
+) -> str:
+    """Validate BYOK API Base URL syntax and verify DNS resolves exclusively to public IPs."""
+    target = await validate_public_api_base_url_target_async(url, resolver=resolver)
+    return target.url
 
 
 def validate_github_url(
@@ -233,13 +261,28 @@ class PinnedIPAnyIOBackend(AnyIOBackend):
 
 
 def build_pinned_transport(target: ValidatedTarget) -> httpx.AsyncHTTPTransport:
-    """Create an AsyncHTTPTransport pinned to the first DNS-validated public IP (anti-TOCTOU)."""
+    """Create an AsyncHTTPTransport pinned to the first DNS-validated public IP (prefer IPv4)."""
+    ipv4_ips = [ip for ip in target.resolved_ips if ":" not in ip]
+    chosen_ip = ipv4_ips[0] if ipv4_ips else target.resolved_ips[0]
     transport = httpx.AsyncHTTPTransport()
     transport._pool._network_backend = PinnedIPAnyIOBackend(
         pinned_host=target.host,
-        pinned_ip=target.resolved_ips[0],
+        pinned_ip=chosen_ip,
     )
     return transport
+
+
+def build_ssrf_safe_httpx_client(
+    target: ValidatedTarget,
+    *,
+    timeout: float = 30.0,
+) -> httpx.AsyncClient:
+    """Create a redirect-disabled httpx client pinned to pre-validated public IPs."""
+    return httpx.AsyncClient(
+        follow_redirects=False,
+        timeout=timeout,
+        transport=build_pinned_transport(target),
+    )
 
 
 async def safe_github_get_json(

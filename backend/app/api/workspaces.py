@@ -1,25 +1,35 @@
+import asyncio
+import logging
 import secrets
+import shutil
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import build_quota_exceeded_exception, get_current_user, get_user_quota
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import SecretDecryptError, decrypt_secret, encrypt_secret, mask_api_key
-from app.db.models import User, Workspace, WorkspaceInvite, WorkspaceMember
+from app.config import get_settings
+from app.db.models import ScreeningBatch, User, Workspace, WorkspaceInvite, WorkspaceMember
+from app.db.redis_client import get_redis
 from app.db.session import get_db
 from app.mcp_tools.ssrf import (
     SSRFBlockedError,
+    build_ssrf_safe_httpx_client,
     validate_public_api_base_url_async,
-    validate_public_api_base_url_syntax,
+    validate_public_api_base_url_target_async,
 )
+from app.queue.streams import purge_workspace_parse_cache
 from app.schemas import (
     ByokTestResponse,
     PublicInvitePreviewOut,
@@ -32,6 +42,7 @@ from app.schemas import (
     WorkspaceSummaryOut,
 )
 
+logger = logging.getLogger("hirepilot.api.workspaces")
 router = APIRouter(prefix="/api/v1/workspaces", tags=["workspaces"])
 public_router = APIRouter(prefix="/api/v1/public/invites", tags=["public-invites"])
 
@@ -173,6 +184,7 @@ async def list_workspaces(
             .join(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
             .where(WorkspaceMember.user_id == current_user.id)
             .order_by(desc(Workspace.created_at))
+            .limit(100)
         )
     ).all()
 
@@ -219,12 +231,17 @@ async def create_workspace(
             detail="Workspace name cannot be empty.",
         )
 
+    # Lock User row to prevent concurrent workspace creation race
+    await db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
     quota = get_user_quota(current_user)
     max_ws = int(quota["max_workspaces"])
     owned_count = int(
         (
             await db.execute(
-                select(func.count(Workspace.id)).where(Workspace.created_by == current_user.id)
+                select(func.count(WorkspaceMember.id)).where(
+                    WorkspaceMember.user_id == current_user.id,
+                    WorkspaceMember.role == "owner",
+                )
             )
         ).scalar_one()
     )
@@ -298,7 +315,7 @@ async def update_workspace(
             clean_url = b.byok_base_url.strip()
             if clean_url:
                 try:
-                    clean_url = validate_public_api_base_url_syntax(clean_url)
+                    clean_url = await validate_public_api_base_url_async(clean_url)
                 except SSRFBlockedError as exc:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -365,14 +382,21 @@ async def test_workspace_byok(
         )
 
     try:
-        base_url = await validate_public_api_base_url_async(base_url)
+        target = await validate_public_api_base_url_target_async(base_url)
     except SSRFBlockedError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0)
+    http_client = build_ssrf_safe_httpx_client(target, timeout=12.0)
+    client = AsyncOpenAI(
+        base_url=target.url,
+        api_key=api_key,
+        timeout=15.0,
+        max_retries=0,
+        http_client=http_client,
+    )
     started = time.perf_counter()
     try:
         await client.chat.completions.create(
@@ -382,13 +406,16 @@ async def test_workspace_byok(
             temperature=0,
         )
     except Exception as exc:
-        clean_err = str(exc).replace(api_key, "***")[:220]
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Team API connection failed: {clean_err}",
+            detail=(
+                f"Team API connection failed ({exc.__class__.__name__}). "
+                "Verify Base URL, model ID, and API key."
+            ),
         ) from exc
     finally:
         await client.close()
+        await http_client.aclose()
 
     latency_ms = max(1, round((time.perf_counter() - started) * 1000))
     return ByokTestResponse(
@@ -406,8 +433,24 @@ async def delete_workspace(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    batch_ids = list(
+        (
+            await db.execute(
+                select(ScreeningBatch.id).where(ScreeningBatch.workspace_id == workspace_id)
+            )
+        ).scalars().all()
+    )
     await db.delete(ws)
     await db.commit()
+
+    settings = get_settings()
+    for bid in batch_ids:
+        batch_dir = Path(settings.upload_dir) / str(bid)
+        await asyncio.to_thread(shutil.rmtree, batch_dir, True)
+    try:
+        await purge_workspace_parse_cache(get_redis(), str(workspace_id))
+    except (RedisError, OSError):
+        logger.debug("Ignoring error purging Redis cache for dissolved workspace %s", workspace_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -420,6 +463,8 @@ async def update_member_role(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
     ws, actor = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    # Serialize owner demotions to guarantee a workspace can never become ownerless
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     target = (
         await db.execute(
             select(WorkspaceMember).where(
@@ -468,6 +513,7 @@ async def remove_member(
         current_user.id,
         owner_only=not is_self,
     )
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     target = (
         await db.execute(
             select(WorkspaceMember).where(
@@ -587,9 +633,11 @@ def _extract_invite_code(raw: str) -> str:
 @router.post("/join", response_model=WorkspaceSummaryOut)
 async def join_workspace(
     payload: WorkspaceJoinRequest,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceSummaryOut:
+    await enforce_rate_limit(request, bucket="ws_invite_join", max_requests=20, window_seconds=600)
     _require_registered_account(current_user, "join a team workspace")
     code = _extract_invite_code(payload.code)
 
@@ -654,7 +702,21 @@ async def join_workspace(
         role=invite.role,
     )
     db.add(member)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing_after = (
+            await db.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == ws.id,
+                    WorkspaceMember.user_id == current_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_after is None:
+            raise
+        member = existing_after
 
     cnt = int(
         (
@@ -678,8 +740,10 @@ async def join_workspace(
 @public_router.get("/{code}", response_model=PublicInvitePreviewOut)
 async def preview_public_invite(
     code: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PublicInvitePreviewOut:
+    await enforce_rate_limit(request, bucket="ws_invite_preview", max_requests=60, window_seconds=600)
     clean_code = _extract_invite_code(code)
     invite = (
         await db.execute(

@@ -355,21 +355,24 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # Scalar query mocks in exact call order of /api/v1/system/metrics
     scalar_values = [3, 12, 10, 1, 15, 4]
+    one_sequences = [
+        (42000, 0.0321),
+        (72.3, 5, 3, 2, 1, 1, 1, 1, 2),  # avg_score, scored_cnt, top_pick, 85+, 72+, 55+, 0+, flagged, cache_hit
+    ]
     all_sequences = [
         [("light_only", 6), ("light_plus_frontier", 4), ("fallback", 1)],
         [("NEW", 5), ("SHORTLISTED", 4), ("INTERVIEWING", 2), ("REJECTED", 1)],
-        [(91.5,), (86.0,), (78.0,), (64.0,), (42.0,)],
-        [
-            (batch_a, "SUCCEEDED", 91.5, [], {"cache_hit": True}, "SHORTLISTED"),
-            (batch_a, "SUCCEEDED", 86.0, [], {"cache_hit": False}, "INTERVIEWING"),
-            (batch_b, "SUCCEEDED", 64.0, [{"type": "buzzword"}], {"cache_hit": True}, "NEW"),
-        ],
         [
             (batch_a, "AI Full-Stack Engineer", 2, 2, now),
             (batch_b, "Backend Engineer", 1, 1, now),
         ],
+        [
+            (batch_a, 88.8, 0, 2),
+            (batch_b, 64.0, 1, 0),
+        ],
     ]
     call_idx = 0
+    one_idx = 0
     all_idx = 0
 
     class _MockResult:
@@ -381,20 +384,22 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
             return self._val
 
         def one(self):
-            return (42000, 0.0321)
+            return self._val
 
         def all(self):
             return self._val
 
-    async def fake_execute(_stmt):
-        nonlocal call_idx, all_idx
+    async def fake_execute(stmt):
+        nonlocal call_idx, one_idx, all_idx
         if call_idx < len(scalar_values):
             val = scalar_values[call_idx]
             call_idx += 1
             return _MockResult("scalar", val)
-        if call_idx == len(scalar_values):
-            call_idx += 1
-            return _MockResult("one")
+        sql_txt = str(stmt)
+        if "GROUP BY" not in sql_txt.upper() and one_idx < len(one_sequences):
+            val = one_sequences[one_idx]
+            one_idx += 1
+            return _MockResult("one", val)
         rows = all_sequences[all_idx]
         all_idx += 1
         return _MockResult("all", rows)
@@ -542,7 +547,7 @@ async def test_bulk_stage_and_custom_weights_normalization(
     fake_db.commit = AsyncMock()
     fake_db.rollback = AsyncMock()
     fake_db.get = AsyncMock(return_value=SimpleNamespace(id=batch_id, owner_id=owner_id))
-    fake_db.execute = AsyncMock(side_effect=[cnt_res, cnt_res, exec_res])
+    fake_db.execute = AsyncMock(side_effect=[cnt_res, cnt_res, cnt_res, exec_res])
 
     async def override_db():
         yield fake_db

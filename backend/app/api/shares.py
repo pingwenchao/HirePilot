@@ -3,12 +3,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, get_current_user, verify_batch_access
+from app.auth.rate_limit import enforce_rate_limit
 from app.db.models import ResumeTask, ScreeningBatch, ShareLink, User, WorkspaceMember
 from app.db.session import get_db
 from app.schemas import (
@@ -30,7 +31,34 @@ class ShareCreateRequest(BaseModel):
 
 
 def _to_public_task(task: ResumeTask) -> PublicShareTaskOut:
-    # Deliberately omit internal reviewer_notes and raw_text in public read-only view.
+    # Strip reviewer_notes, raw_text, and PII-bearing parsed_sections (header/email/phone/prose).
+    raw_skills = (
+        task.parsed_sections.get("skills")
+        if isinstance(task.parsed_sections, dict)
+        else None
+    )
+    sanitized_parsed = (
+        {"skills": [str(s) for s in raw_skills[:24] if s]}
+        if isinstance(raw_skills, list)
+        else None
+    )
+    safe_checkpoint: dict[str, object] | None = None
+    if isinstance(task.checkpoint_state, dict):
+        cp_out: dict[str, object] = {}
+        if "trace" in task.checkpoint_state:
+            cp_out["trace"] = task.checkpoint_state["trace"]
+        if "cache_hit" in task.checkpoint_state:
+            cp_out["cache_hit"] = bool(task.checkpoint_state["cache_hit"])
+        if "degraded" in task.checkpoint_state:
+            cp_out["degraded"] = bool(task.checkpoint_state["degraded"])
+        if "completed_stages" in task.checkpoint_state and isinstance(
+            task.checkpoint_state["completed_stages"], list
+        ):
+            cp_out["completed_stages"] = [
+                str(s) for s in task.checkpoint_state["completed_stages"]
+            ]
+        safe_checkpoint = cp_out or None
+
     return PublicShareTaskOut(
         id=task.id,
         filename=task.filename,
@@ -41,12 +69,8 @@ def _to_public_task(task: ResumeTask) -> PublicShareTaskOut:
         inflation_flags=task.inflation_flags,
         interview_questions=task.interview_questions,
         github_verification=task.github_verification,
-        parsed_sections=task.parsed_sections,
-        checkpoint_state=(
-            {"trace": task.checkpoint_state["trace"], "cache_hit": task.checkpoint_state.get("cache_hit", False)}
-            if isinstance(task.checkpoint_state, dict) and "trace" in task.checkpoint_state
-            else None
-        ),
+        parsed_sections=sanitized_parsed,
+        checkpoint_state=safe_checkpoint,
         model_tier_used=task.model_tier_used,
         pipeline_stage=getattr(task, "pipeline_stage", "NEW") or "NEW",
         token_usage=task.token_usage,
@@ -178,8 +202,10 @@ async def revoke_share_link(
 @public_router.get("/{token}", response_model=PublicShareResponse)
 async def resolve_public_share(
     token: str,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PublicShareResponse:
+    await enforce_rate_limit(request, bucket="public_share", max_requests=60, window_seconds=600)
     share = (
         await db.execute(
             select(ShareLink).where(

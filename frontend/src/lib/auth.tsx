@@ -1,8 +1,10 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useToast } from "@/components/ToastProvider";
 import {
   AUTH_TOKEN_STORAGE_KEY,
+  ApiError,
   AuthUser,
   authGetMe,
   authLogin,
@@ -12,6 +14,7 @@ import {
   getStoredAuthToken,
   setStoredAuthToken,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -28,8 +31,11 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { toast } = useToast();
+  const { t } = useI18n();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const lastUnauthToastRef = useRef<number>(0);
 
   const refreshUser = useCallback(async (): Promise<AuthUser | null> => {
     const token = getStoredAuthToken();
@@ -42,9 +48,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const profile = await authGetMe();
       setUser(profile);
       return profile;
-    } catch {
-      setStoredAuthToken(null);
-      setUser(null);
+    } catch (err) {
+      // Only clear credentials on confirmed 401; preserve session across transient network/5xx errors
+      if (err instanceof ApiError && err.status === 401) {
+        setStoredAuthToken(null);
+        setUser(null);
+      }
       return null;
     } finally {
       setLoading(false);
@@ -57,8 +66,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onUnauthorized = () => {
+      const hadToken = Boolean(getStoredAuthToken());
       setStoredAuthToken(null);
       setUser(null);
+      const now = Date.now();
+      if (hadToken && now - lastUnauthToastRef.current > 4000) {
+        lastUnauthToastRef.current = now;
+        toast.info(t.sessionExpiredMsg);
+      }
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === AUTH_TOKEN_STORAGE_KEY) {
@@ -71,7 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("hirepilot:unauthorized", onUnauthorized);
       window.removeEventListener("storage", onStorage);
     };
-  }, [refreshUser]);
+  }, [refreshUser, t.sessionExpiredMsg, toast]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authLogin(email, password);

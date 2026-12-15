@@ -67,8 +67,15 @@ export function AppHeader() {
       }
     }
     probe();
+    const timer = window.setInterval(probe, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") probe();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -78,6 +85,12 @@ export function AppHeader() {
         setMenuOpen(false);
       }
       if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
         setWsMenuOpen(false);
       }
     };
@@ -100,10 +113,12 @@ export function AppHeader() {
       setWsMenuOpen(false);
     };
     window.addEventListener("mousedown", onClickOutside);
+    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("hirepilot:open-settings", onOpenSettings);
     window.addEventListener("hirepilot:open-workspace", onOpenWorkspace);
     return () => {
       window.removeEventListener("mousedown", onClickOutside);
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("hirepilot:open-settings", onOpenSettings);
       window.removeEventListener("hirepilot:open-workspace", onOpenWorkspace);
     };
@@ -138,10 +153,10 @@ export function AppHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-14 border-b border-black/[0.07] bg-white/80 backdrop-blur-xl dark:border-white/[0.08] dark:bg-black/80">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-30 min-h-14 border-b border-black/[0.07] bg-white/80 backdrop-blur-xl dark:border-white/[0.08] dark:bg-black/80">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-8">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
+            <Link href="/" className="flex shrink-0 items-center gap-2.5">
               <BrandLogo className="h-7 w-7" />
               <span className="text-[17px] font-semibold leading-[1.35] tracking-[-0.015em] text-[#1D1D1F] dark:text-[#F5F5F7]">
                 {t.brandName}
@@ -149,12 +164,13 @@ export function AppHeader() {
             </Link>
 
             {showNav && (
-              <div ref={wsMenuRef} className="relative">
+              <div ref={wsMenuRef} className="relative min-w-0">
                 <button
                   type="button"
                   aria-label={t.wsSwitchLabel}
+                  aria-expanded={wsMenuOpen}
                   onClick={() => setWsMenuOpen((prev) => !prev)}
-                  className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.06] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
+                  className="inline-flex h-8 max-w-[160px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-2.5 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] transition hover:bg-black/[0.06] sm:max-w-[190px] dark:border-white/[0.12] dark:bg-[#161617] dark:text-[#F5F5F7]"
                 >
                   {activeWorkspace ? (
                     <Users className="h-3.5 w-3.5 shrink-0 text-[#0071E3] dark:text-[#2997FF]" />
@@ -236,7 +252,13 @@ export function AppHeader() {
                         >
                           <Settings className="h-3.5 w-3.5 text-[#6E6E73]" />
                           <span>
-                            {t.wsSettingsBtn} ({activeRole === "owner" ? t.wsRoleOwner : activeRole})
+                            {t.wsSettingsBtn} (
+                            {activeRole === "owner"
+                              ? t.wsRoleOwner
+                              : activeRole === "viewer"
+                                ? t.wsRoleViewer
+                                : t.wsRoleMember}
+                            )
                           </span>
                         </button>
                       )}
@@ -289,9 +311,9 @@ export function AppHeader() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {sysState !== "checking" && (
-              <div className="hidden items-center gap-1.5 rounded-full border border-black/[0.07] bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.1] dark:bg-[#161617] dark:text-[#F5F5F7] sm:inline-flex">
+              <div className="hidden items-center gap-1.5 rounded-full border border-black/[0.07] bg-[#F5F5F7] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.1] dark:bg-[#161617] dark:text-[#F5F5F7] lg:inline-flex">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     sysState === "offline"

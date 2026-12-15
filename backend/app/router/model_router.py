@@ -8,9 +8,14 @@ from decimal import Decimal
 from typing import Any, Literal
 
 import httpx
-from openai import APIError, APITimeoutError, AsyncOpenAI, RateLimitError
+from openai import APIError, APITimeoutError, AsyncOpenAI, BadRequestError, RateLimitError
 
 from app.config import get_settings
+from app.mcp_tools.ssrf import (
+    SSRFBlockedError,
+    build_ssrf_safe_httpx_client,
+    validate_public_api_base_url_target_async,
+)
 
 logger = logging.getLogger("hirepilot.router")
 
@@ -131,14 +136,50 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
         pos = idx + 1
 
 
-def _estimate_cost(tier: str, prompt_tokens: int, completion_tokens: int) -> Decimal:
+def _estimate_tokens(text: str, *, minimum: int = 40) -> int:
+    if not text:
+        return minimum
+    cjk_chars = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    other_chars = len(text) - cjk_chars
+    approx = int(cjk_chars * 1.5 + other_chars * 0.28)
+    return max(minimum, approx)
+
+
+_MODEL_RATE_PREFIXES: tuple[tuple[str, tuple[Decimal, Decimal]], ...] = (
+    ("gpt-4o-mini", (Decimal("0.15"), Decimal("0.60"))),
+    ("gpt-4o", (Decimal("2.50"), Decimal("10.00"))),
+    ("o3", (Decimal("2.00"), Decimal("8.00"))),
+    ("claude-3-5", (Decimal("3.00"), Decimal("15.00"))),
+    ("claude-3-7", (Decimal("3.00"), Decimal("15.00"))),
+    ("deepseek-reasoner", (Decimal("0.55"), Decimal("2.19"))),
+    ("deepseek-chat", (Decimal("0.27"), Decimal("1.10"))),
+    ("gemini-3.5-flash-lite", (Decimal("0.10"), Decimal("0.40"))),
+    ("gemini-3-flash", (Decimal("0.50"), Decimal("2.00"))),
+    ("qwen", (Decimal("0.10"), Decimal("0.30"))),
+)
+
+
+def _estimate_cost(
+    tier: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    model_used: str = "",
+) -> Decimal:
     # Reference blended pricing ($ per 1M tokens) for cost-reduction telemetry & Eval benchmarks
-    rates = {
-        "light": (Decimal("0.15"), Decimal("0.60")),
-        "frontier": (Decimal("1.25"), Decimal("5.00")),
-        "fallback": (Decimal("0.10"), Decimal("0.30")),
-    }
-    in_rate, out_rate = rates.get(tier, rates["light"])
+    lower_model = model_used.lower()
+    in_rate = out_rate = None
+    for prefix, pair in _MODEL_RATE_PREFIXES:
+        if prefix in lower_model:
+            in_rate, out_rate = pair
+            break
+    if in_rate is None or out_rate is None:
+        rates = {
+            "light": (Decimal("0.15"), Decimal("0.60")),
+            "frontier": (Decimal("1.25"), Decimal("5.00")),
+            "fallback": (Decimal("0.10"), Decimal("0.30")),
+        }
+        in_rate, out_rate = rates.get(tier, rates["light"])
     cost = (
         Decimal(prompt_tokens) * in_rate + Decimal(completion_tokens) * out_rate
     ) / Decimal(1_000_000)
@@ -166,6 +207,7 @@ class TieredModelRouter:
         self.circuit_breaker = circuit_breaker or SlidingWindowCircuitBreaker()
         self._breakers: dict[tuple[str, str], SlidingWindowCircuitBreaker] = {}
         self._clients: dict[tuple[str, str], AsyncOpenAI] = {}
+        self._byok_http_clients: list[httpx.AsyncClient] = []
 
     def get_circuit_breaker(self, tier: str, base_url: str) -> SlidingWindowCircuitBreaker:
         """Return an isolated breaker per (tier, base_url), or the caller-supplied override."""
@@ -181,27 +223,43 @@ class TieredModelRouter:
     def _has_real_key(self, api_key: str) -> bool:
         return bool(api_key) and not api_key.startswith("your_")
 
-    def _get_client(self, base_url: str, api_key: str) -> AsyncOpenAI:
+    def _get_client(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> AsyncOpenAI:
         key = (base_url, api_key)
         client = self._clients.get(key)
         if client is None:
-            client = AsyncOpenAI(
-                base_url=base_url,
-                api_key=api_key,
-                timeout=30.0,
-                max_retries=0,
-            )
+            kwargs: dict[str, Any] = {
+                "base_url": base_url,
+                "api_key": api_key,
+                "timeout": 30.0,
+                "max_retries": 0,
+            }
+            if http_client is not None:
+                kwargs["http_client"] = http_client
+            client = AsyncOpenAI(**kwargs)
             self._clients[key] = client
         return client
 
     async def aclose(self) -> None:
         clients = list(self._clients.values())
         self._clients.clear()
+        http_clients = list(self._byok_http_clients)
+        self._byok_http_clients.clear()
         for client in clients:
             try:
                 await client.close()
             except Exception:
                 logger.debug("Ignoring error while closing AsyncOpenAI client", exc_info=True)
+        for hc in http_clients:
+            try:
+                await hc.aclose()
+            except Exception:
+                logger.debug("Ignoring error while closing BYOK httpx client", exc_info=True)
 
     async def _invoke_openai_compatible(
         self,
@@ -212,23 +270,40 @@ class TieredModelRouter:
         system_prompt: str,
         user_prompt: str,
         timeout: float = 30.0,
+        enforce_ssrf: bool = False,
     ) -> tuple[str, int, int]:
-        client = self._get_client(base_url, api_key)
-        response = await client.chat.completions.create(
-            model=model,
-            temperature=0.1,
-            timeout=timeout,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
+        http_client: httpx.AsyncClient | None = None
+        if enforce_ssrf and (base_url, api_key) not in self._clients:
+            target = await validate_public_api_base_url_target_async(base_url)
+            http_client = build_ssrf_safe_httpx_client(target, timeout=timeout)
+            self._byok_http_clients.append(http_client)
+
+        client = self._get_client(base_url, api_key, http_client=http_client)
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        try:
+            response = await client.chat.completions.create(
+                model=model,
+                temperature=0.1,
+                timeout=timeout,
+                response_format={"type": "json_object"},
+                messages=messages,
+            )
+        except BadRequestError:
+            response = await client.chat.completions.create(
+                model=model,
+                temperature=0.1,
+                timeout=timeout,
+                messages=messages,
+            )
         if not response.choices or response.choices[0].message is None:
             raise EmptyLLMResponseError(f"Provider returned empty choices for model '{model}'.")
         content = (response.choices[0].message.content or "").strip()
         usage = response.usage
-        p_tok = int(usage.prompt_tokens) if usage else max(50, len(user_prompt) // 4)
-        c_tok = int(usage.completion_tokens) if usage else max(40, len(content) // 4)
+        p_tok = int(usage.prompt_tokens) if usage else _estimate_tokens(user_prompt, minimum=50)
+        c_tok = int(usage.completion_tokens) if usage else _estimate_tokens(content, minimum=40)
         return content, p_tok, c_tok
 
     async def call_json(
@@ -256,7 +331,9 @@ class TieredModelRouter:
                 used_fallback=False,
             )
 
-        if self.byok_override and self._has_real_key(self.byok_override.get("api_key", "")):
+        is_byok = bool(self.byok_override and self._has_real_key(self.byok_override.get("api_key", "")))
+        if is_byok:
+            assert self.byok_override is not None
             primary_url = (
                 self.byok_override.get("base_url") or self.settings.tier1_base_url
             ).strip()
@@ -283,31 +360,36 @@ class TieredModelRouter:
         # Try primary only if circuit breaker permits (closed or single half-open probe)
         if self._has_real_key(primary_key) and primary_breaker.try_acquire_half_open_probe():
             try:
-                content, p_tok, c_tok = await self._invoke_openai_compatible(
-                    base_url=primary_url,
-                    api_key=primary_key,
-                    model=primary_model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                )
+                invoke_kwargs: dict[str, Any] = {
+                    "base_url": primary_url,
+                    "api_key": primary_key,
+                    "model": primary_model,
+                    "system_prompt": system_prompt,
+                    "user_prompt": user_prompt,
+                }
+                if is_byok:
+                    invoke_kwargs["enforce_ssrf"] = True
+                content, p_tok, c_tok = await self._invoke_openai_compatible(**invoke_kwargs)
                 primary_breaker.record_success()
+                parsed_json = _extract_json_block(content)
                 return LLMCallResult(
                     content=content,
-                    parsed_json=_extract_json_block(content),
+                    parsed_json=parsed_json,
                     model_used=primary_model,
                     tier_used=tier,
                     prompt_tokens=p_tok,
                     completion_tokens=c_tok,
                     total_tokens=p_tok + c_tok,
-                    estimated_cost=_estimate_cost(tier, p_tok, c_tok),
+                    estimated_cost=_estimate_cost(tier, p_tok, c_tok, model_used=primary_model),
                     used_fallback=False,
-                    degraded=False,
+                    degraded=(parsed_json is None),
                 )
             except (
                 APIError,
                 APITimeoutError,
                 RateLimitError,
                 EmptyLLMResponseError,
+                SSRFBlockedError,
                 httpx.HTTPError,
                 TimeoutError,
             ):
@@ -316,71 +398,71 @@ class TieredModelRouter:
                 primary_breaker.release_probe()
                 raise
 
-        # Circuit open or primary failed -> failover to fallback provider
-        fallback_breaker = (
-            None
-            if self._shared_breaker is not None
-            else self.get_circuit_breaker("fallback", fallback_url)
-        )
-        if self._has_real_key(fallback_key) and (
-            fallback_breaker is None or fallback_breaker.try_acquire_half_open_probe()
-        ):
-            try:
-                content, p_tok, c_tok = await self._invoke_openai_compatible(
-                    base_url=fallback_url,
-                    api_key=fallback_key,
-                    model=fallback_model,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                )
-                if fallback_breaker is not None:
-                    fallback_breaker.record_success()
-                return LLMCallResult(
-                    content=content,
-                    parsed_json=_extract_json_block(content),
-                    model_used=fallback_model,
-                    tier_used="fallback",
-                    prompt_tokens=p_tok,
-                    completion_tokens=c_tok,
-                    total_tokens=p_tok + c_tok,
-                    estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
-                    used_fallback=True,
-                    degraded=False,
-                )
-            except (
-                APIError,
-                APITimeoutError,
-                RateLimitError,
-                EmptyLLMResponseError,
-                httpx.HTTPError,
-                TimeoutError,
+        # BYOK requests must NEVER fail over to the platform's paid fallback key!
+        if not is_byok:
+            fallback_breaker = (
+                None
+                if self._shared_breaker is not None
+                else self.get_circuit_breaker("fallback", fallback_url)
+            )
+            if self._has_real_key(fallback_key) and (
+                fallback_breaker is None or fallback_breaker.try_acquire_half_open_probe()
             ):
-                if fallback_breaker is not None:
-                    fallback_breaker.record_failure()
-            except BaseException:
-                if fallback_breaker is not None:
-                    fallback_breaker.release_probe()
-                raise
+                try:
+                    content, p_tok, c_tok = await self._invoke_openai_compatible(
+                        base_url=fallback_url,
+                        api_key=fallback_key,
+                        model=fallback_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                    )
+                    if fallback_breaker is not None:
+                        fallback_breaker.record_success()
+                    parsed_json = _extract_json_block(content)
+                    return LLMCallResult(
+                        content=content,
+                        parsed_json=parsed_json,
+                        model_used=fallback_model,
+                        tier_used="fallback",
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        total_tokens=p_tok + c_tok,
+                        estimated_cost=_estimate_cost(
+                            "fallback", p_tok, c_tok, model_used=fallback_model
+                        ),
+                        used_fallback=True,
+                        degraded=(parsed_json is None),
+                    )
+                except (
+                    APIError,
+                    APITimeoutError,
+                    RateLimitError,
+                    EmptyLLMResponseError,
+                    httpx.HTTPError,
+                    TimeoutError,
+                ):
+                    if fallback_breaker is not None:
+                        fallback_breaker.record_failure()
+                except BaseException:
+                    if fallback_breaker is not None:
+                        fallback_breaker.release_probe()
+                    raise
 
         # Last-resort graceful degradation if primary AND fallback both fail or are unconfigured
         logger.warning(
-            "Both primary (%s) and fallback (%s) LLM providers failed/unavailable; "
-            "returning deterministic degraded output.",
+            "LLM provider (%s) failed/unavailable; returning deterministic degraded output (zero billed spend).",
             primary_model,
-            fallback_model,
         )
         content = json.dumps(mock_payload, ensure_ascii=False)
-        p_tok = max(80, len(user_prompt) // 4)
-        c_tok = max(60, len(content) // 4)
         return LLMCallResult(
             content=content,
             parsed_json=mock_payload,
             model_used="fallback-local-deterministic",
             tier_used="fallback",
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
-            total_tokens=p_tok + c_tok,
-            estimated_cost=_estimate_cost("fallback", p_tok, c_tok),
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            estimated_cost=Decimal("0.000000"),
             used_fallback=True,
             degraded=True,
         )

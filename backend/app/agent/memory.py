@@ -23,7 +23,8 @@ MEMORY_SEARCH_SQL = text(
           OR (
               CAST(:workspace_id AS uuid) IS NULL
               AND workspace_id IS NULL
-              AND (CAST(:owner_id AS uuid) IS NULL OR owner_id = CAST(:owner_id AS uuid))
+              AND CAST(:owner_id AS uuid) IS NOT NULL
+              AND owner_id = CAST(:owner_id AS uuid)
           )
       )
       AND embedding IS NOT NULL

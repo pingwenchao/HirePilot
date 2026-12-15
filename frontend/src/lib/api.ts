@@ -285,6 +285,7 @@ export interface AuthUser {
   role: "user" | "guest" | "admin" | string;
   preferences: UserPreferences;
   quota: UserQuota;
+  access_token?: string | null;
   created_at: string;
 }
 
@@ -669,7 +670,7 @@ export async function authUpgradeGuest(
 
 export async function authGetMe(): Promise<AuthUser> {
   const res = await apiFetch("/api/v1/auth/me", {}, { emitUnauthorized: false });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, "Session invalid"));
+  if (!res.ok) throw await buildApiError(res, "Session invalid");
   return res.json();
 }
 
@@ -693,7 +694,16 @@ export async function authUpdateMe(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to update account");
-  return res.json();
+  const data: AuthUser = await res.json();
+  if (data.access_token) {
+    setStoredAuthToken(data.access_token);
+  }
+  return data;
+}
+
+export async function authLogoutAll(): Promise<void> {
+  const res = await apiFetch("/api/v1/auth/logout-all", { method: "POST" });
+  if (!res.ok) throw await buildApiError(res, "Failed to invalidate sessions");
 }
 
 export async function authTestByok(payload: {
@@ -788,11 +798,23 @@ export async function getPublicShare(token: string): Promise<PublicShareResponse
   return res.json();
 }
 
-export async function listBatches(): Promise<BatchListItem[]> {
-  const res = await apiFetch("/api/v1/batches");
+export async function listBatchesPage(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: BatchListItem[]; has_more: boolean }> {
+  const qs = new URLSearchParams();
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await apiFetch(`/api/v1/batches${suffix}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to list batches"));
   const data = await res.json();
-  return data.items || [];
+  return { items: data.items || [], has_more: Boolean(data.has_more) };
+}
+
+export async function listBatches(): Promise<BatchListItem[]> {
+  const page = await listBatchesPage({ limit: 50, offset: 0 });
+  return page.items;
 }
 
 export async function createBatch(
@@ -859,12 +881,14 @@ export async function bulkUpdateBatchStage(
   return res.json();
 }
 
-export async function listTalentPool(params?: {
+export async function listTalentPoolPage(params?: {
   q?: string;
   minScore?: number;
   pipelineStage?: string;
   flaggedOnly?: boolean;
-}): Promise<TalentPoolItem[]> {
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: TalentPoolItem[]; has_more: boolean }> {
   const qs = new URLSearchParams();
   if (params?.q?.trim()) qs.set("q", params.q.trim());
   if (params?.minScore !== undefined && params.minScore > 0) {
@@ -872,12 +896,26 @@ export async function listTalentPool(params?: {
   }
   if (params?.pipelineStage) qs.set("pipeline_stage", params.pipelineStage);
   if (params?.flaggedOnly) qs.set("flagged_only", "true");
-  qs.set("limit", "100");
+  qs.set("limit", String(params?.limit ?? 50));
+  if (params?.offset) qs.set("offset", String(params.offset));
 
   const res = await apiFetch(`/api/v1/tasks?${qs.toString()}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load talent pool"));
   const data = await res.json();
-  return Array.isArray(data?.items) ? data.items : [];
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    has_more: Boolean(data?.has_more),
+  };
+}
+
+export async function listTalentPool(params?: {
+  q?: string;
+  minScore?: number;
+  pipelineStage?: string;
+  flaggedOnly?: boolean;
+}): Promise<TalentPoolItem[]> {
+  const page = await listTalentPoolPage(params);
+  return page.items;
 }
 
 export async function updateTaskStage(
@@ -934,12 +972,27 @@ export async function askTaskCopilot(
   return res.json();
 }
 
-export async function listBenchmarks(roleCategory?: string): Promise<BenchmarkItem[]> {
-  const q = roleCategory ? `?role_category=${encodeURIComponent(roleCategory)}&limit=100` : "?limit=100";
-  const res = await apiFetch(`/api/v1/benchmarks${q}`);
+export async function listBenchmarksPage(params?: {
+  roleCategory?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: BenchmarkItem[]; has_more: boolean }> {
+  const qs = new URLSearchParams();
+  if (params?.roleCategory) qs.set("role_category", params.roleCategory);
+  qs.set("limit", String(params?.limit ?? 50));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const res = await apiFetch(`/api/v1/benchmarks?${qs.toString()}`);
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to load benchmarks"));
   const data = await res.json();
-  return Array.isArray(data?.items) ? data.items : [];
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    has_more: Boolean(data?.has_more),
+  };
+}
+
+export async function listBenchmarks(roleCategory?: string): Promise<BenchmarkItem[]> {
+  const page = await listBenchmarksPage({ roleCategory, limit: 100 });
+  return page.items;
 }
 
 export async function importBenchmarks(

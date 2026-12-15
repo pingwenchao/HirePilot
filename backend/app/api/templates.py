@@ -7,7 +7,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, require_scope_write
-from app.db.models import JobTemplate
+from app.db.models import JobTemplate, User, Workspace
 from app.db.session import get_db
 from app.schemas import JobTemplateListResponse, JobTemplateOut
 
@@ -72,7 +72,9 @@ async def list_templates(
             JobTemplate.workspace_id.is_(None),
             JobTemplate.owner_id == scope.user.id,
         )
-    rows = (await db.execute(stmt.order_by(desc(JobTemplate.updated_at)))).scalars().all()
+    rows = (
+        await db.execute(stmt.order_by(desc(JobTemplate.updated_at)).limit(100))
+    ).scalars().all()
     return JobTemplateListResponse(
         count=len(rows),
         items=[JobTemplateOut.model_validate(r, from_attributes=True) for r in rows],
@@ -86,6 +88,20 @@ async def create_template(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobTemplateOut:
     require_scope_write(scope)
+    clean_name = payload.name.strip()
+    clean_title = payload.job_title.strip()
+    clean_jd = payload.jd_text.strip()
+    if not clean_name or not clean_title or len(clean_jd) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Template name, job title, and JD text (min 5 chars) cannot be blank.",
+        )
+
+    if scope.workspace_id is not None:
+        await db.execute(select(Workspace.id).where(Workspace.id == scope.workspace_id).with_for_update())
+    else:
+        await db.execute(select(User.id).where(User.id == scope.user.id).with_for_update())
+
     count_stmt = select(func.count(JobTemplate.id))
     if scope.workspace_id is not None:
         count_stmt = count_stmt.where(JobTemplate.workspace_id == scope.workspace_id)
@@ -104,9 +120,9 @@ async def create_template(
     item = JobTemplate(
         owner_id=scope.user.id,
         workspace_id=scope.workspace_id,
-        name=payload.name.strip(),
-        job_title=payload.job_title.strip(),
-        jd_text=payload.jd_text.strip(),
+        name=clean_name,
+        job_title=clean_title,
+        jd_text=clean_jd,
         weights_json=_normalize_weights(payload.weights_json),
     )
     db.add(item)
@@ -134,11 +150,20 @@ async def update_template(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
 
     if payload.name is not None:
-        item.name = payload.name.strip()
+        clean_name = payload.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Template name cannot be empty.")
+        item.name = clean_name
     if payload.job_title is not None:
-        item.job_title = payload.job_title.strip()
+        clean_title = payload.job_title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Job title cannot be empty.")
+        item.job_title = clean_title
     if payload.jd_text is not None:
-        item.jd_text = payload.jd_text.strip()
+        clean_jd = payload.jd_text.strip()
+        if len(clean_jd) < 5:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="JD text must be at least 5 non-space chars.")
+        item.jd_text = clean_jd
     if payload.weights_json is not None:
         item.weights_json = _normalize_weights(payload.weights_json)
 

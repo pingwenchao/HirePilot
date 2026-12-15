@@ -29,6 +29,18 @@ function PublicTaskReport({
   const flags = Array.isArray(task.inflation_flags) ? task.inflation_flags : [];
   const quotes = Array.isArray(task.evidence_quotes) ? task.evidence_quotes : [];
   const questions = Array.isArray(task.interview_questions) ? task.interview_questions : [];
+  const github = (task.github_verification || {}) as Record<string, unknown>;
+  const cp = (task.checkpoint_state || {}) as Record<string, unknown>;
+  const trace = cp.trace as
+    | {
+        role_category?: string;
+        cache_hit?: boolean;
+        github_status?: string;
+        reflection_loops?: number;
+        rag_hits?: Array<{ tier_label?: string; section_type?: string; rrf_score?: number }>;
+        timings_ms?: { total?: number };
+      }
+    | undefined;
 
   return (
     <div className="space-y-6 rounded-2xl border border-black/[0.08] bg-white p-6 dark:border-white/[0.1] dark:bg-[#161617]">
@@ -137,6 +149,35 @@ function PublicTaskReport({
           </ol>
         </div>
       )}
+
+      {(Boolean(github.status) || Boolean(trace)) && (
+        <div className="grid gap-3 border-t border-black/[0.06] pt-4 text-[12px] leading-[1.45] sm:grid-cols-2 dark:border-white/[0.08]">
+          <div className="rounded-xl bg-[#F5F5F7]/70 p-3 dark:bg-black/40">
+            <div className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {t.githubMcpTitle}
+            </div>
+            <div className="mt-1 text-[#6E6E73] dark:text-[#A1A1A6]">
+              {github.verified
+                ? t.githubMockMode
+                : String(github.status || t.githubNotProvided)}
+            </div>
+          </div>
+          {trace && (
+            <div className="rounded-xl bg-[#F5F5F7]/70 p-3 dark:bg-black/40">
+              <div className="font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                {t.drawerTabTrace}
+              </div>
+              <div className="mt-1 tabular-nums text-[#6E6E73] dark:text-[#A1A1A6]">
+                {trace.role_category || "backend"} ·{" "}
+                {trace.cache_hit ? t.traceCacheHit : t.traceCacheMiss} ·{" "}
+                {trace.rag_hits?.length ?? 0} {t.traceHitsSuffix} · {t.traceLoopsLabel}:{" "}
+                {trace.reflection_loops ?? 0} · {trace.timings_ms?.total ?? task.latency_ms}{" "}
+                {t.traceMsTotalSuffix}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -173,7 +214,7 @@ export default function PublicSharePage() {
       <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-white p-8 text-center dark:border-rose-900/50 dark:bg-[#161617]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
         <h1 className="text-[17px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-          {t.loadFailedTitle}
+          {t.shareErrorTitle}
         </h1>
         <p className="text-[14px] text-[#6E6E73] dark:text-[#A1A1A6]">{error}</p>
         <Link

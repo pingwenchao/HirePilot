@@ -136,6 +136,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DELETE FROM benchmark_chunks WHERE workspace_id IS NOT NULL;")
     op.execute("DROP INDEX IF EXISTS uq_benchmark_chunks_workspace_dedup;")
     op.execute("DROP INDEX IF EXISTS uq_benchmark_chunks_personal_dedup;")
     op.execute("DROP INDEX IF EXISTS uq_benchmark_chunks_public_dedup;")

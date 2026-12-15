@@ -125,12 +125,31 @@ def build_bm25_or_tsquery(query_text: str, max_terms: int = 16) -> str:
     return " | ".join(tokens)
 
 
+def build_cjk_trgm_query(query_text: str, max_chars: int = 80) -> str:
+    """Extract contiguous CJK terms for pg_trgm Chinese lexical matching."""
+    if not query_text:
+        return ""
+    cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", query_text)
+    if not cjk_runs:
+        return ""
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for run in cjk_runs:
+        if run not in seen:
+            seen.add(run)
+            uniq.append(run)
+    return " ".join(uniq)[:max_chars].strip()
+
+
 HYBRID_RRF_SQL = text(
     """
     WITH bm25_rank AS (
         SELECT id, content, tier_label, section_type,
                ROW_NUMBER() OVER (
-                   ORDER BY ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))) DESC
+                   ORDER BY GREATEST(
+                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))), 0.0),
+                       CASE WHEN :trgm_query <> '' THEN word_similarity(:trgm_query, content) ELSE 0.0 END
+                   ) DESC
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
@@ -139,8 +158,10 @@ HYBRID_RRF_SQL = text(
               OR (CAST(:workspace_id AS uuid) IS NOT NULL AND workspace_id = CAST(:workspace_id AS uuid))
               OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
           )
-          AND :bm25_query <> ''
-          AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
+          AND (
+              (:bm25_query <> '' AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, '')))
+              OR (:trgm_query <> '' AND word_similarity(:trgm_query, content) >= 0.18)
+          )
         ORDER BY r_bm25 ASC
         LIMIT 20
     ),
@@ -183,7 +204,10 @@ BM25_ONLY_SQL = text(
     WITH bm25_rank AS (
         SELECT id, content, tier_label, section_type,
                ROW_NUMBER() OVER (
-                   ORDER BY ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))) DESC
+                   ORDER BY GREATEST(
+                       COALESCE(ts_rank_cd(tsv, to_tsquery('simple', NULLIF(:bm25_query, ''))), 0.0),
+                       CASE WHEN :trgm_query <> '' THEN word_similarity(:trgm_query, content) ELSE 0.0 END
+                   ) DESC
                ) AS r_bm25
         FROM benchmark_chunks
         WHERE role_category = :role_category
@@ -192,8 +216,10 @@ BM25_ONLY_SQL = text(
               OR (CAST(:workspace_id AS uuid) IS NOT NULL AND workspace_id = CAST(:workspace_id AS uuid))
               OR (CAST(:workspace_id AS uuid) IS NULL AND workspace_id IS NULL AND CAST(:owner_id AS uuid) IS NOT NULL AND owner_id = CAST(:owner_id AS uuid))
           )
-          AND :bm25_query <> ''
-          AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, ''))
+          AND (
+              (:bm25_query <> '' AND tsv @@ to_tsquery('simple', NULLIF(:bm25_query, '')))
+              OR (:trgm_query <> '' AND word_similarity(:trgm_query, content) >= 0.18)
+          )
         ORDER BY r_bm25 ASC
         LIMIT :rrf_limit
     )
@@ -361,6 +387,7 @@ async def hybrid_search_benchmarks(
     embedder = embedding_client or EmbeddingClient()
     reranker = rerank_client or RerankClient()
     bm25_query = build_bm25_or_tsquery(query_text, max_terms=16)
+    trgm_query = build_cjk_trgm_query(query_text)
     owner_param = str(owner_id) if owner_id is not None else None
     workspace_param = str(workspace_id) if workspace_id is not None else None
 
@@ -376,12 +403,13 @@ async def hybrid_search_benchmarks(
         query_vec = None
 
     if bm25_only or query_vec is None:
-        if not bm25_query:
+        if not bm25_query and not trgm_query:
             return []
         result = await session.execute(
             BM25_ONLY_SQL,
             {
                 "bm25_query": bm25_query,
+                "trgm_query": trgm_query,
                 "role_category": role_category,
                 "owner_id": owner_param,
                 "workspace_id": workspace_param,
@@ -393,6 +421,7 @@ async def hybrid_search_benchmarks(
             HYBRID_RRF_SQL,
             {
                 "bm25_query": bm25_query,
+                "trgm_query": trgm_query,
                 "role_category": role_category,
                 "owner_id": owner_param,
                 "workspace_id": workspace_param,

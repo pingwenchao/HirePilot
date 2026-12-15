@@ -92,6 +92,10 @@ async def test_auth_register_login_guest_upgrade_and_byok_preferences(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.api.auth.enforce_rate_limit", AsyncMock())
+    monkeypatch.setattr(
+        "app.mcp_tools.ssrf._async_dns_resolve",
+        AsyncMock(return_value=["93.184.216.34"]),
+    )
 
     users_by_id: dict = {}
     users_by_email: dict[str, object] = {}
@@ -610,7 +614,16 @@ async def test_byok_ssrf_validation_and_live_connection_test(
             resolver=lambda _host, _port: ["93.184.216.34"],
         )
 
+    async def fake_validate_target(url: str):
+        from app.mcp_tools.ssrf import validate_public_api_base_url_target_async
+
+        return await validate_public_api_base_url_target_async(
+            url,
+            resolver=lambda _host, _port: ["93.184.216.34"],
+        )
+
     monkeypatch.setattr("app.api.auth.validate_public_api_base_url_async", fake_validate_url)
+    monkeypatch.setattr("app.api.auth.validate_public_api_base_url_target_async", fake_validate_target)
 
     class _FakeCompletions:
         async def create(self, **_kwargs):

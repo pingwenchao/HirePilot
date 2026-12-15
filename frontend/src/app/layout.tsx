@@ -14,7 +14,19 @@ export const metadata: Metadata = {
   icons: {
     icon: "/icon.svg",
   },
+  openGraph: {
+    title: "HirePilot — Technical Screening Workbench",
+    description:
+      "Multi-agent technical resume screening, Hybrid RAG, Team Workspaces, and anti-inflation verification.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "HirePilot — Technical Screening Workbench",
+  },
 };
+
+const THEME_INIT_SCRIPT = `(function(){try{var k='hirepilot_theme';var t=localStorage.getItem(k);var d=t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');else document.documentElement.classList.remove('dark');}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -23,6 +35,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen font-sans text-[14px] leading-[1.5] antialiased selection:bg-[#0071E3]/15">
         <ThemeProvider>
           <LanguageProvider>

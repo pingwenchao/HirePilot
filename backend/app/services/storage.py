@@ -14,7 +14,12 @@ def compute_sha256(data: bytes) -> str:
 def sanitize_filename(filename: str) -> str:
     base = Path(filename).name.strip() or "resume.pdf"
     cleaned = SAFE_FILENAME_RE.sub("_", base)
-    return cleaned[:180]
+    if len(cleaned) <= 180:
+        return cleaned
+    p = Path(cleaned)
+    ext = p.suffix[:24]
+    stem = p.stem[: max(1, 180 - len(ext))]
+    return f"{stem}{ext}"
 
 
 def save_uploaded_file(

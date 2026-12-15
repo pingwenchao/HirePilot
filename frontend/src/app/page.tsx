@@ -26,7 +26,7 @@ import {
   deleteBatch,
   getSystemMetrics,
   isQuotaExceededError,
-  listBatches,
+  listBatchesPage,
   openAccountSettingsModal,
   seedDemoBenchmarks,
 } from "@/lib/api";
@@ -50,6 +50,9 @@ function HomeWorkspace() {
   const { toast } = useToast();
 
   const [recentBatches, setRecentBatches] = useState<BatchListItem[]>([]);
+  const [hasMoreBatches, setHasMoreBatches] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [batchSearch, setBatchSearch] = useState("");
@@ -62,18 +65,36 @@ function HomeWorkspace() {
   const [deleting, setDeleting] = useState(false);
 
   const refreshDashboard = useCallback(async () => {
+    setLoadError(false);
     const [batchesRes, metricsRes] = await Promise.allSettled([
-      listBatches(),
+      listBatchesPage({ limit: 20, offset: 0 }),
       getSystemMetrics(),
     ]);
     if (batchesRes.status === "fulfilled") {
-      setRecentBatches(batchesRes.value);
+      setRecentBatches(batchesRes.value.items);
+      setHasMoreBatches(batchesRes.value.has_more);
+    } else {
+      setLoadError(true);
     }
     if (metricsRes.status === "fulfilled") {
       setMetrics(metricsRes.value);
     }
     setLoading(false);
   }, []);
+
+  const handleLoadMoreBatches = async () => {
+    if (loadingMore || !hasMoreBatches) return;
+    setLoadingMore(true);
+    try {
+      const next = await listBatchesPage({ limit: 20, offset: recentBatches.length });
+      setRecentBatches((prev) => [...prev, ...next.items]);
+      setHasMoreBatches(next.has_more);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t.loadErrorRetryTitle);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     refreshDashboard();
@@ -202,36 +223,6 @@ function HomeWorkspace() {
         </div>
       </section>
 
-      {user &&
-        canWrite &&
-        !activeWorkspace?.byok_enabled &&
-        !user.quota?.byok_unlocked &&
-        (() => {
-          const limit = user.quota?.free_resumes_limit ?? 20;
-          const left = Math.max(0, limit - (user.quota?.free_resumes_used ?? 0));
-          if (left > 2) return null;
-          return (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/60 bg-amber-50/70 px-5 py-3.5 dark:border-amber-700/40 dark:bg-amber-950/30">
-              <div className="space-y-0.5">
-                <div className="text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                  {t.freeQuotaBannerTitle}
-                </div>
-                <div className="text-[12px] leading-[1.45] text-[#6E6E73] dark:text-[#A1A1A6]">
-                  {t.freeQuotaBannerDesc(left, limit)}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => openAccountSettingsModal("byok")}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                <span>{t.connectByokBtn}</span>
-              </button>
-            </section>
-          );
-        })()}
-
       {/* Lightweight Workspace Status Strip */}
       <section className="grid gap-3 rounded-2xl border border-black/[0.07] bg-white px-5 py-3.5 sm:grid-cols-2 lg:grid-cols-4 dark:border-white/[0.1] dark:bg-[#161617]">
         <div className="flex items-center justify-between sm:border-r sm:border-black/[0.06] sm:pr-4 dark:sm:border-white/[0.08]">
@@ -286,6 +277,8 @@ function HomeWorkspace() {
       </section>
 
       {user &&
+        canWrite &&
+        !activeWorkspace?.byok_enabled &&
         !user.quota?.byok_unlocked &&
         (() => {
           const limit = user.quota?.free_resumes_limit ?? 20;
@@ -333,30 +326,48 @@ function HomeWorkspace() {
 
         {loading ? (
           <TableSkeleton rows={5} />
+        ) : loadError && recentBatches.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-rose-200 bg-rose-50/60 px-6 py-12 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
+            <p className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
+              {t.loadErrorRetryTitle}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                refreshDashboard();
+              }}
+              className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            >
+              {t.retryLoadBtn}
+            </button>
+          </div>
         ) : filteredBatches.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-black/[0.07] bg-white px-6 py-14 text-center dark:border-white/[0.1] dark:bg-[#161617]">
             <p className="max-w-md text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
               {t.emptyBatches}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowNewDrawer(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-              >
-                <Plus className="h-4 w-4" />
-                <span>{t.newBatchBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRunDemo}
-                disabled={runningDemo}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                <span>{t.tryDemoBtn}</span>
-              </button>
-            </div>
+            {canWrite && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowNewDrawer(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 text-[14px] leading-[1.4] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{t.newBatchBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunDemo}
+                  disabled={runningDemo}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F7] px-4 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:border-white/[0.12] dark:bg-white/[0.08] dark:text-[#F5F5F7]"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>{t.tryDemoBtn}</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-black/[0.07] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
@@ -465,6 +476,19 @@ function HomeWorkspace() {
                 })}
               </tbody>
             </table>
+            {hasMoreBatches && !batchSearch.trim() && (
+              <div className="border-t border-black/[0.06] px-5 py-3 text-center dark:border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={handleLoadMoreBatches}
+                  disabled={loadingMore}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] px-4 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] disabled:opacity-50 dark:border-white/[0.12] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                >
+                  {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{t.loadMoreBtn}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -483,7 +507,7 @@ function HomeWorkspace() {
         title={t.confirmDeleteBatchTitle}
         description={
           deleteTarget
-            ? `${deleteTarget.job_title} (${deleteTarget.total_files} files)`
+            ? `${deleteTarget.job_title} (${t.batchFilesCount(deleteTarget.total_files)})`
             : t.confirmDeleteBatch
         }
         confirmLabel={t.deleteBtn}

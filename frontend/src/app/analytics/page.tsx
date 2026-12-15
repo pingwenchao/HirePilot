@@ -34,14 +34,34 @@ function AnalyticsWorkspace() {
 
   const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+
+  const loadMetrics = () => {
+    setLoading(true);
+    setLoadError(false);
+    getSystemMetrics()
+      .then((res) => {
+        setMetrics(res);
+      })
+      .catch(() => {
+        setLoadError(true);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoadError(false);
     getSystemMetrics()
       .then((res) => {
         if (active) setMetrics(res);
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setLoadError(true);
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -52,6 +72,23 @@ function AnalyticsWorkspace() {
 
   if (loading) {
     return <AnalyticsSkeleton />;
+  }
+
+  if (loadError && !metrics) {
+    return (
+      <div className="mx-auto max-w-lg space-y-4 rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
+        <p className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
+          {t.loadErrorRetryTitle}
+        </p>
+        <button
+          type="button"
+          onClick={loadMetrics}
+          className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+        >
+          {t.retryLoadBtn}
+        </button>
+      </div>
+    );
   }
 
   const buckets = metrics?.score_buckets || { "85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0 };
@@ -378,9 +415,9 @@ function AnalyticsWorkspace() {
                 )}
               </div>
             )}
-            Tier-1: {metrics?.runtime.tier1_model || "-"} · Tier-2:{" "}
-            {metrics?.runtime.tier2_model || "-"} · Embedding:{" "}
-            {metrics?.runtime.embedding_model || "-"}
+            {t.analyticsTier1Label} {metrics?.runtime.tier1_model || "-"} ·{" "}
+            {t.analyticsTier2Label} {metrics?.runtime.tier2_model || "-"} ·{" "}
+            {t.analyticsEmbedLabel} {metrics?.runtime.embedding_model || "-"}
           </div>
         </div>
       </div>

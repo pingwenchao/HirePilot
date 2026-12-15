@@ -18,6 +18,7 @@ import {
   ByokTestResult,
   CustomWeights,
   ShareLinkItem,
+  authLogoutAll,
   authTestByok,
   authUpdateMe,
   deleteShareLink,
@@ -68,9 +69,11 @@ interface Props {
 }
 
 export function AccountSettingsModal({ open, initialTab = "profile", onClose }: Props) {
-  const { user, upgradeGuest, refreshUser } = useAuth();
+  const { user, upgradeGuest, refreshUser, logout } = useAuth();
   const { t, formatDimension } = useI18n();
   const { toast } = useToast();
+  const [confirmClearByok, setConfirmClearByok] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
 
   const [tab, setTab] = useState<"profile" | "byok" | "quota">(initialTab);
 
@@ -207,6 +210,20 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
       toast.error(err instanceof Error ? err.message : "Failed to remove key.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLogoutAllDevices = async () => {
+    setLoggingOutAll(true);
+    try {
+      await authLogoutAll();
+      toast.success(t.logoutAllSuccessMsg);
+      onClose();
+      logout();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to sign out all devices.");
+    } finally {
+      setLoggingOutAll(false);
     }
   };
 
@@ -392,7 +409,20 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {user.role !== "guest" ? (
+                    <button
+                      type="button"
+                      disabled={loggingOutAll}
+                      onClick={handleLogoutAllDevices}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-rose-200 px-4 text-[12px] leading-[1.4] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                    >
+                      {loggingOutAll && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{t.logoutAllBtn}</span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
                   <button
                     type="submit"
                     disabled={saving}
@@ -514,13 +544,35 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   <div className="mb-1 flex items-center justify-between text-[12px] leading-[1.4]">
                     <span className="font-medium text-[#6E6E73]">{t.settingsByokKeyLabel}</span>
                     {user.preferences.byok_has_key && (
-                      <button
-                        type="button"
-                        onClick={handleClearByokKey}
-                        className="font-medium text-rose-600 hover:underline dark:text-rose-400"
-                      >
-                        {t.settingsByokClearBtn}
-                      </button>
+                      confirmClearByok ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmClearByok(false);
+                              handleClearByokKey();
+                            }}
+                            className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                          >
+                            {t.byokConfirmClearBtn}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearByok(false)}
+                            className="text-[12px] text-[#6E6E73] hover:underline"
+                          >
+                            {t.confirmCancelBtn}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearByok(true)}
+                          className="font-medium text-rose-600 hover:underline dark:text-rose-400"
+                        >
+                          {t.settingsByokClearBtn}
+                        </button>
+                      )
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -750,7 +802,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                             className="inline-flex h-8 items-center gap-1 rounded-full border border-black/[0.08] px-3 text-[12px] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] dark:border-white/[0.12] dark:text-[#F5F5F7]"
                           >
                             <Copy className="h-3 w-3" />
-                            <span>Copy</span>
+                            <span>{t.copyBtn}</span>
                           </button>
                           <button
                             type="button"

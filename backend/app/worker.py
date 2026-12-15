@@ -16,10 +16,12 @@ import redis.asyncio as aioredis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.security import validate_runtime_security
 from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch
 from app.db.redis_client import close_redis, get_redis
 from app.db.session import close_engine, get_session_factory
+from app.logging_utils import configure_logging
 from app.queue.streams import (
     WORKER_HEARTBEAT_REDIS_KEY,
     claim_stale_messages,
@@ -36,6 +38,17 @@ from app.services.storage import cleanup_expired_uploads, sanitize_filename
 logger = logging.getLogger("hirepilot.worker")
 
 StageHook = Callable[[UUID, str], Awaitable[None]]
+
+def _sanitize_worker_error(exc: Exception) -> str:
+    """Strip internal filesystem paths or SQL driver internals before persisting/streaming errors."""
+    msg = str(exc) or exc.__class__.__name__
+    msg = msg.splitlines()[0][:240]
+    if "SQLAlchemy" in exc.__class__.__name__ or "DBAPI" in exc.__class__.__name__:
+        return "Database error while processing resume task."
+    if isinstance(exc, FileNotFoundError):
+        return "Uploaded resume file is missing or expired from storage."
+    return msg
+
 
 EXTEND_LOCK_LUA = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -193,7 +206,11 @@ class ResumeWorker:
 
         return (completed, failed, batch.total_files, batch.status)
 
-    async def _renew_task_lock_loop(self, lock_key: str) -> None:
+    async def _renew_task_lock_loop(
+        self,
+        lock_key: str,
+        owner_task: asyncio.Task[Any] | None = None,
+    ) -> None:
         interval = max(0.5, self.task_lock_ms / 3000.0)
         while True:
             await asyncio.sleep(interval)
@@ -206,6 +223,12 @@ class ResumeWorker:
                     str(self.task_lock_ms),
                 )
                 if not extended:
+                    logger.error(
+                        "Lost Redis task lease %s; cancelling in-flight processing task to prevent dual run.",
+                        lock_key,
+                    )
+                    if owner_task is not None and not owner_task.done():
+                        owner_task.cancel()
                     return
             except asyncio.CancelledError:
                 raise
@@ -285,7 +308,8 @@ class ResumeWorker:
             )
             return
 
-        renew_task = asyncio.create_task(self._renew_task_lock_loop(lock_key))
+        current_exec_task = asyncio.current_task()
+        renew_task = asyncio.create_task(self._renew_task_lock_loop(lock_key, current_exec_task))
         try:
             async with self.session_factory() as session:
                 task = await session.get(ResumeTask, task_id)
@@ -354,7 +378,11 @@ class ResumeWorker:
                     task.token_usage = result.token_usage
                     task.estimated_cost = result.estimated_cost
                     task.latency_ms = result.latency_ms
-                    task.checkpoint_state = result.checkpoint_state
+                    # Prune duplicate raw_text/parsed_sections from checkpoint_state once persisted in dedicated columns
+                    pruned_cp = dict(result.checkpoint_state or {})
+                    pruned_cp.pop("raw_text", None)
+                    pruned_cp.pop("parsed_sections", None)
+                    task.checkpoint_state = pruned_cp
                     task.error_message = None
                     task.status = "SUCCEEDED"
 
@@ -388,11 +416,12 @@ class ResumeWorker:
                         await self.redis.delete(enqueued_dedup_key(str(task_id)))
                     except Exception:  # noqa: BLE001
                         logger.debug("Ignoring error clearing dedup key for task %s", task_id)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     # Note: BaseException (CancelledError, KeyboardInterrupt, SystemExit) is
                     # intentionally NOT caught so aborted tasks stay unacknowledged in PEL
                     # for XAUTOCLAIM recovery (while the finally block releases the Redis lease).
-                    error_msg = str(exc) or exc.__class__.__name__
+                    error_msg = _sanitize_worker_error(exc)
+                    logger.warning("Task %s processing exception (%s)", task_id, exc.__class__.__name__, exc_info=True)
                     await session.rollback()
 
                     async with self.session_factory() as err_session:
@@ -521,22 +550,24 @@ class ResumeWorker:
         return requeued
 
     async def cleanup_expired_uploads_once(self, *, ttl_hours: float | None = None) -> int:
-        """Remove uploaded files older than TTL for fully completed batches only."""
+        """Remove uploaded files older than TTL once batches have no active PENDING/RUNNING tasks."""
         settings = get_settings()
         ttl = self.upload_ttl_hours if ttl_hours is None else ttl_hours
         protected_batch_ids: set[str] = set()
 
         async with self.session_factory() as session:
-            non_succeeded_tasks = await session.execute(
-                select(ResumeTask.batch_id).where(ResumeTask.status != "SUCCEEDED").distinct()
+            active_tasks = await session.execute(
+                select(ResumeTask.batch_id)
+                .where(ResumeTask.status.in_(("PENDING", "PARSING", "ANALYZING", "VERIFYING", "REFLECTING", "RUNNING")))
+                .distinct()
             )
-            for (bid,) in non_succeeded_tasks.fetchall():
+            for (bid,) in active_tasks.fetchall():
                 protected_batch_ids.add(str(bid))
 
-            non_completed_batches = await session.execute(
-                select(ScreeningBatch.id).where(ScreeningBatch.status != "COMPLETED")
+            active_batches = await session.execute(
+                select(ScreeningBatch.id).where(ScreeningBatch.status.in_(("PENDING", "RUNNING")))
             )
-            for (bid,) in non_completed_batches.fetchall():
+            for (bid,) in active_batches.fetchall():
                 protected_batch_ids.add(str(bid))
 
         return await asyncio.to_thread(
@@ -738,15 +769,28 @@ class ResumeWorker:
             await asyncio.gather(*bg_tasks, return_exceptions=True)
             if in_flight:
                 logger.info("Draining %d in-flight worker task(s) before shutdown", len(in_flight))
-                await asyncio.gather(*in_flight, return_exceptions=True)
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*in_flight, return_exceptions=True),
+                        timeout=75.0,
+                    )
+                except TimeoutError:
+                    logger.warning("Worker shutdown drain timed out after 75s; cancelling remaining tasks.")
+                    for t in in_flight:
+                        if not t.done():
+                            t.cancel()
+                    await asyncio.gather(*in_flight, return_exceptions=True)
 
 
 async def main() -> None:
     from app.services.langgraph_processor import LangGraphResumeProcessor
 
     settings = get_settings()
-    log_level = getattr(logging, settings.log_level.upper(), logging.INFO)
-    logging.basicConfig(level=log_level)
+    configure_logging(
+        settings.log_level,
+        json_format=settings.json_logs or settings.app_env.strip().lower() == "production",
+    )
+    validate_runtime_security()
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()

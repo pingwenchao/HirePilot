@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -106,8 +106,9 @@ export default function BatchDetailPage() {
 function BatchDetailWorkspace() {
   const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
     useI18n();
-  const { canWrite } = useWorkspace();
+  const { canWrite, workspaceVersion } = useWorkspace();
   const { toast } = useToast();
+  const router = useRouter();
   const params = useParams<{ id: string }>();
   const batchId = params.id;
 
@@ -117,6 +118,7 @@ function BatchDetailWorkspace() {
   const [retrying, setRetrying] = useState(false);
 
   const [liveEventText, setLiveEventText] = useState<string | null>(null);
+  const [sseReconnecting, setSseReconnecting] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "top" | "flagged">("all");
@@ -141,17 +143,34 @@ function BatchDetailWorkspace() {
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<PipelineStage | null>(null);
 
+  const loadDefaultErrorRef = useRef(t.loadBatchDefaultError);
+  const formatStageRef = useRef(formatStage);
+  const initialWsVersionRef = useRef<number | null>(null);
+  loadDefaultErrorRef.current = t.loadBatchDefaultError;
+  formatStageRef.current = formatStage;
+
+  useEffect(() => {
+    if (initialWsVersionRef.current === null) {
+      initialWsVersionRef.current = workspaceVersion;
+      return;
+    }
+    if (workspaceVersion !== initialWsVersionRef.current) {
+      toast.info(t.wsSwitchedNotice);
+      router.push("/");
+    }
+  }, [workspaceVersion, router, toast, t.wsSwitchedNotice]);
+
   const loadBatch = useCallback(async () => {
     try {
       setError(null);
       const data = await getBatch(batchId);
       setBatch(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.loadBatchDefaultError);
+      setError(err instanceof Error ? err.message : loadDefaultErrorRef.current);
     } finally {
       setLoading(false);
     }
-  }, [batchId, t.loadBatchDefaultError]);
+  }, [batchId]);
 
   useEffect(() => {
     setLoading(true);
@@ -184,12 +203,15 @@ function BatchDetailWorkspace() {
   useEffect(() => {
     if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") {
       setLiveEventText(null);
+      setSseReconnecting(false);
       return;
     }
 
     let cancelled = false;
     let es: EventSource | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryCount = 0;
 
     const scheduleRefresh = () => {
       if (refreshTimer) return;
@@ -199,31 +221,53 @@ function BatchDetailWorkspace() {
       }, 250);
     };
 
-    getResourceToken("batch", batchId)
-      .then((resToken) => {
-        if (cancelled) return;
-        es = new EventSource(batchEventsUrl(batchId, resToken));
-        es.addEventListener("progress", (ev) => {
-          try {
-            const data = JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
-            if (data.filename || data.stage) {
-              const stg = formatStage(data.stage || data.status);
-              setLiveEventText(data.filename ? `${data.filename} · ${stg}` : stg);
+    const connectSse = () => {
+      if (cancelled) return;
+      getResourceToken("batch", batchId)
+        .then((resToken) => {
+          if (cancelled) return;
+          setSseReconnecting(false);
+          es = new EventSource(batchEventsUrl(batchId, resToken));
+          es.addEventListener("progress", (ev) => {
+            retryCount = 0;
+            setSseReconnecting(false);
+            try {
+              const data = JSON.parse((ev as MessageEvent).data) as SSEProgressEvent;
+              if (data.filename || data.stage) {
+                const stg = formatStageRef.current(data.stage || data.status);
+                setLiveEventText(data.filename ? `${data.filename} · ${stg}` : stg);
+              }
+            } catch {
+              // Ignore parse error on keepalive frames
             }
-          } catch {
-            // Ignore parse error on keepalive frames
-          }
-          scheduleRefresh();
+            scheduleRefresh();
+          });
+          es.addEventListener("done", () => {
+            es?.close();
+            setLiveEventText(null);
+            setSseReconnecting(false);
+            loadBatch();
+          });
+          es.onerror = () => {
+            es?.close();
+            es = null;
+            if (cancelled) return;
+            setSseReconnecting(true);
+            const delayMs = Math.min(16000, 2000 * 2 ** retryCount);
+            retryCount = Math.min(4, retryCount + 1);
+            reconnectTimer = setTimeout(connectSse, delayMs);
+          };
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSseReconnecting(true);
+          const delayMs = Math.min(16000, 2000 * 2 ** retryCount);
+          retryCount = Math.min(4, retryCount + 1);
+          reconnectTimer = setTimeout(connectSse, delayMs);
         });
-        es.addEventListener("done", () => {
-          es?.close();
-          setLiveEventText(null);
-          loadBatch();
-        });
-      })
-      .catch(() => {
-        // Fallback polling continues cleanly if resource token fails
-      });
+    };
+
+    connectSse();
 
     const pollInterval = setInterval(() => loadBatch(), 5000);
     return () => {
@@ -231,8 +275,9 @@ function BatchDetailWorkspace() {
       es?.close();
       clearInterval(pollInterval);
       if (refreshTimer) clearTimeout(refreshTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
     };
-  }, [batchId, batchStatus, loadBatch, formatStage]);
+  }, [batchId, batchStatus, loadBatch]);
 
   const handleRetryFailed = async () => {
     setRetrying(true);
@@ -302,15 +347,17 @@ function BatchDetailWorkspace() {
       "LatencyMs",
       "Tokens",
     ];
-    const rows = batch.tasks.map((taskItem, idx) => {
+    const exportSource = visibleTasks.length > 0 ? visibleTasks : scoredTasks;
+    const rows = exportSource.map(({ task: taskItem, displayScore }, idx) => {
       const flagCount = Array.isArray(taskItem.inflation_flags)
         ? taskItem.inflation_flags.length
         : 0;
+      const effectiveScore = displayScore ?? taskItem.final_score;
       return [
         idx + 1,
         taskItem.filename,
-        getCandidateTier(taskItem),
-        taskItem.final_score !== null ? taskItem.final_score.toFixed(1) : "",
+        getCandidateTier(taskItem, displayScore),
+        effectiveScore !== null ? effectiveScore.toFixed(1) : "",
         taskItem.pipeline_stage || "NEW",
         taskItem.status,
         flagCount,
@@ -443,6 +490,15 @@ function BatchDetailWorkspace() {
             <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
               <Loader2 className="h-4 w-4 animate-spin text-[#0071E3] dark:text-[#2997FF]" />
               <span>{t.sseBannerRunning}</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[12px] font-medium ${
+                  sseReconnecting
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                }`}
+              >
+                {sseReconnecting ? t.sseReconnecting : t.sseLive}
+              </span>
               {liveEventText && (
                 <span className="font-normal text-[#6E6E73] dark:text-[#A1A1A6]">
                   · {liveEventText}
@@ -845,7 +901,17 @@ function BatchDetailWorkspace() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/[0.05] text-[14px] leading-[1.5] dark:divide-white/[0.06]">
-                {visibleTasks.map(({ task: taskItem, displayScore }, index) => {
+                {visibleTasks.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-4 py-12 text-center text-[14px] text-[#6E6E73] dark:text-[#A1A1A6]"
+                    >
+                      {t.noMatchingRowsMsg}
+                    </td>
+                  </tr>
+                ) : (
+                  visibleTasks.map(({ task: taskItem, displayScore }, index) => {
                   const flags = Array.isArray(taskItem.inflation_flags)
                     ? taskItem.inflation_flags
                     : [];
@@ -977,7 +1043,7 @@ function BatchDetailWorkspace() {
                       </td>
                     </tr>
                   );
-                })}
+                }))}
               </tbody>
             </table>
           </div>
@@ -985,9 +1051,11 @@ function BatchDetailWorkspace() {
       ) : (
         /* Native HTML5 Drag-and-Drop Kanban Board */
         <div className="space-y-3">
-          <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-            {t.kanbanDragHint}
-          </div>
+          {canWrite && (
+            <div className="text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
+              {t.kanbanDragHint}
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-5">
             {PIPELINE_STAGES.map((stage, stageIdx) => {
               const colItems = visibleTasks.filter(
@@ -1061,13 +1129,17 @@ function BatchDetailWorkspace() {
                               setDragOverStage(null);
                             }}
                             onClick={() => setDrawerTaskId(item.id)}
-                            className={`cursor-grab space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 transition hover:border-black/20 active:cursor-grabbing dark:border-white/[0.08] dark:bg-black/40 dark:hover:border-white/25 ${
+                            className={`space-y-2.5 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 transition hover:border-black/20 dark:border-white/[0.08] dark:bg-black/40 dark:hover:border-white/25 ${
+                              canWrite ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                            } ${
                               isDragging ? "opacity-50" : ""
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex min-w-0 items-start gap-1.5">
-                                <GripVertical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6E6E73]" />
+                                {canWrite && (
+                                  <GripVertical className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6E6E73]" />
+                                )}
                                 <span className="line-clamp-2 text-[14px] leading-[1.4] font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
                                   {item.filename}
                                 </span>
@@ -1096,7 +1168,7 @@ function BatchDetailWorkspace() {
                               >
                                 {t.inspectBtn}
                               </button>
-                              {nextStage && (
+                              {canWrite && nextStage && (
                                 <button
                                   type="button"
                                   onClick={() => handleStageChange(item.id, nextStage)}

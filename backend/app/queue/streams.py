@@ -4,11 +4,13 @@ from typing import Any
 import redis.asyncio as aioredis
 from redis.exceptions import ResponseError
 
+from app.config import get_settings
+
 PARSE_CACHE_PREFIX = "parse:v1:"
 PARSE_CACHE_TTL_SECONDS = 7 * 24 * 3600
 BATCH_EVENTS_PREFIX = "hirepilot:events:"
 ENQUEUED_DEDUP_PREFIX = "hirepilot:enqueued:"
-ENQUEUED_DEDUP_TTL_SECONDS = 300
+ENQUEUED_DEDUP_TTL_SECONDS = 900
 TASK_LOCK_PREFIX = "hirepilot:lock:task:"
 WORKER_HEARTBEAT_REDIS_KEY = "hirepilot:worker:heartbeat"
 
@@ -88,6 +90,7 @@ async def enqueue_task(
     *,
     enqueued_ttl_seconds: int = ENQUEUED_DEDUP_TTL_SECONDS,
 ) -> str:
+    maxlen = get_settings().redis_stream_maxlen
     message_id: str = await redis.xadd(
         stream_key,
         {
@@ -95,6 +98,8 @@ async def enqueue_task(
             "batch_id": batch_id,
             "file_path": file_path,
         },
+        maxlen=maxlen if maxlen > 0 else None,
+        approximate=True,
     )
     if enqueued_ttl_seconds > 0:
         await redis.set(enqueued_dedup_key(task_id), "1", ex=enqueued_ttl_seconds)
@@ -109,6 +114,7 @@ async def send_to_dlq(
     error: str,
     original_message_id: str,
 ) -> str:
+    maxlen = get_settings().redis_dlq_maxlen
     dlq_id: str = await redis.xadd(
         dlq_key,
         {
@@ -117,8 +123,24 @@ async def send_to_dlq(
             "error": error[:1000],
             "original_message_id": original_message_id,
         },
+        maxlen=maxlen if maxlen > 0 else None,
+        approximate=True,
     )
     return dlq_id
+
+
+async def purge_workspace_parse_cache(redis: aioredis.Redis, workspace_id: str) -> int:
+    """Best-effort delete of all cached resume parses scoped to a dissolved workspace."""
+    pattern = f"parse:v2:ws:{workspace_id}:*"
+    deleted = 0
+    cursor = 0
+    while True:
+        cursor, keys = await redis.scan(cursor=cursor, match=pattern, count=200)
+        if keys:
+            deleted += int(await redis.delete(*keys))
+        if cursor == 0:
+            break
+    return deleted
 
 
 async def claim_stale_messages(

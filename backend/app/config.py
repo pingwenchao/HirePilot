@@ -21,10 +21,13 @@ class Settings(BaseSettings):
     # App
     app_env: str = "development"
     log_level: str = "INFO"
+    json_logs: bool = False
     upload_dir: str = str(PROJECT_ROOT / "data" / "uploads")
     cors_origins: str = "http://localhost:3000"
     max_upload_file_bytes: int = 10 * 1024 * 1024  # 10 MB per file
     max_batch_files: int = 50
+    max_pdf_pages: int = 30
+    trusted_proxy_cidrs: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -46,13 +49,19 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://hirepilot:hirepilot_dev_pass@localhost:5432/hirepilot"
     )
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_recycle: int = 1800
+    db_pool_timeout: int = 30
 
     # Redis 7
     redis_url: str = "redis://localhost:6379/0"
     redis_stream_key: str = "hirepilot:tasks"
     redis_dlq_key: str = "hirepilot:dlq"
+    redis_stream_maxlen: int = 5000
+    redis_dlq_maxlen: int = 2000
     redis_consumer_group: str = "workers"
-    redis_claim_idle_ms: int = 60000
+    redis_claim_idle_ms: int = 180000
     worker_concurrency: int = 5
     max_task_retries: int = 3
 
@@ -83,6 +92,7 @@ class Settings(BaseSettings):
 
     # Auth, Multi-Tenant Quotas & Encryption
     auth_secret_key: str = ""
+    byok_encryption_key: str = ""
     auth_token_ttl_hours: int = 168
     resource_token_ttl_seconds: int = 600
     guest_max_batches: int = 3

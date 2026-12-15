@@ -274,13 +274,19 @@ export function CandidateDrawer({
   const [adjustedScore, setAdjustedScore] = useState("");
   const [reason, setReason] = useState("");
   const [savingFeedback, setSavingFeedback] = useState(false);
+  const [pdfTokenError, setPdfTokenError] = useState(false);
 
   const highlightRef = useRef<HTMLElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const localeRef = useRef(locale);
+  const defaultLoadErrRef = useRef(t.loadBatchDefaultError);
+  localeRef.current = locale;
+  defaultLoadErrRef.current = t.loadBatchDefaultError;
 
   const loadTaskAndFeedback = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setPdfTokenError(false);
     setActiveQuote(null);
     setCopilotQuestions([]);
     try {
@@ -298,22 +304,28 @@ export function CandidateDrawer({
       setReviewerNotes(detail.reviewer_notes || "");
       const defaultMode = stage === "REJECTED" ? "reject" : "invite";
       setOutreachMode(defaultMode);
-      setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, locale));
+      setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, localeRef.current));
       const isPdf = detail.filename.toLowerCase().endsWith(".pdf");
       setResumeTab(isPdf ? "pdf" : "full");
       if (isPdf) {
         getResourceToken("task", detail.id)
-          .then(setPdfResourceToken)
-          .catch(() => setPdfResourceToken(null));
+          .then((tok) => {
+            setPdfResourceToken(tok);
+            setPdfTokenError(false);
+          })
+          .catch(() => {
+            setPdfResourceToken(null);
+            setPdfTokenError(true);
+          });
       } else {
         setPdfResourceToken(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.loadBatchDefaultError);
+      setError(err instanceof Error ? err.message : defaultLoadErrRef.current);
     } finally {
       setLoading(false);
     }
-  }, [taskId, locale, t.loadBatchDefaultError]);
+  }, [taskId]);
 
   useEffect(() => {
     loadTaskAndFeedback();
@@ -382,8 +394,12 @@ export function CandidateDrawer({
             setAdjustedScore(latest.final_score !== null ? String(latest.final_score) : "");
             if (latest.status === "SUCCEEDED") {
               toast.success(t.rerunDoneMsg);
+              onFeedbackSaved();
+            } else if (attempts >= 40) {
+              toast.info(t.rerunTimeoutMsg);
+            } else {
+              onFeedbackSaved();
             }
-            onFeedbackSaved();
           }
         } catch {
           if (attempts >= 40 && pollRef.current) {
@@ -587,6 +603,9 @@ export function CandidateDrawer({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={task?.filename || t.drawerTabAssessment}
       onClick={onClose}
       className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-sm"
     >
@@ -720,9 +739,9 @@ export function CandidateDrawer({
             </button>
           </div>
         ) : (
-          <div className="grid flex-1 overflow-hidden lg:grid-cols-12">
+          <div className="grid flex-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
             {/* Left Pane: PDF / Full Resume / Parsed Sections */}
-            <div className="flex flex-col overflow-hidden border-r border-black/[0.07] bg-[#F5F5F7]/70 dark:border-white/[0.1] dark:bg-[#0B0B0C] lg:col-span-5">
+            <div className="flex max-h-[55vh] flex-col overflow-hidden border-b border-black/[0.07] bg-[#F5F5F7]/70 dark:border-white/[0.1] dark:bg-[#0B0B0C] lg:col-span-5 lg:max-h-none lg:border-b-0 lg:border-r">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
                 <div className="inline-flex rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
                   {isPdfFile && (
@@ -795,6 +814,19 @@ export function CandidateDrawer({
                         src={taskFileUrl(task.id, pdfResourceToken)}
                         className="h-[68vh] w-full rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1]"
                       />
+                    ) : pdfTokenError ? (
+                      <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-2xl border border-black/[0.08] bg-white px-4 text-center dark:border-white/[0.1] dark:bg-[#161617]">
+                        <p className="text-[12px] text-[#6E6E73] dark:text-[#A1A1A6]">
+                          {t.pdfLoadErrorMsg}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setResumeTab("full")}
+                          className="rounded-full bg-[#1D1D1F] px-3 py-1 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                        >
+                          {t.tabFullResume}
+                        </button>
+                      </div>
                     ) : (
                       <div className="flex h-40 items-center justify-center rounded-2xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#161617]">
                         <Loader2 className="h-5 w-5 animate-spin text-[#6E6E73]" />
@@ -1060,22 +1092,6 @@ export function CandidateDrawer({
                         </button>
                       </div>
 
-                      {copilotQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {copilotQuotaError}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openAccountSettingsModal("byok")}
-                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                          >
-                            <KeyRound className="h-3 w-3" />
-                            <span>{t.connectByokBtn}</span>
-                          </button>
-                        </div>
-                      )}
-
                       <div className="mt-2 text-[14px] leading-[1.5] text-[#6E6E73] dark:text-[#A1A1A6]">
                         {githubReport.status === "no_github_url" || !githubReport.verified ? (
                           <span>{t.githubNotProvided}</span>
@@ -1322,7 +1338,7 @@ export function CandidateDrawer({
                         <span>
                           {t.kpiCacheHitRate}:{" "}
                           <strong className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {task.checkpoint_state?.cache_hit ? "HIT" : "MISS"}
+                            {task.checkpoint_state?.cache_hit ? t.traceCacheHit : t.traceCacheMiss}
                           </strong>
                         </span>
                       </div>
@@ -1337,7 +1353,7 @@ export function CandidateDrawer({
                         <span className="tabular-nums text-[12px] leading-[1.4] text-[#6E6E73]">
                           {trace?.rag_hits?.length ??
                             Number(task.checkpoint_state?.rag_benchmarks_used ?? 0)}{" "}
-                          hits
+                          {t.traceHitsSuffix}
                         </span>
                       </div>
 
@@ -1409,7 +1425,8 @@ export function CandidateDrawer({
                           {t.traceStepReflector}
                         </div>
                         <p className="mt-1.5 text-[12px] leading-[1.4] text-[#6E6E73] dark:text-[#A1A1A6]">
-                          {formatTier(trace?.model_tier_used || task.model_tier_used)} · loops:{" "}
+                          {formatTier(trace?.model_tier_used || task.model_tier_used)} ·{" "}
+                          {t.traceLoopsLabel}:{" "}
                           {trace?.reflection_loops ??
                             Number(task.checkpoint_state?.reflection_loops ?? 0)}
                         </p>
@@ -1422,16 +1439,16 @@ export function CandidateDrawer({
                         <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                           <span>{t.traceTimingsTitle}</span>
                           <span className="tabular-nums font-mono text-[12px] text-[#6E6E73]">
-                            {trace.timings_ms.total ?? task.latency_ms}ms total
+                            {trace.timings_ms.total ?? task.latency_ms} {t.traceMsTotalSuffix}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                           {(
                             [
-                              ["Parse", trace.timings_ms.parse ?? 0],
-                              ["Hybrid RAG", trace.timings_ms.rag ?? 0],
-                              ["Planner", trace.timings_ms.planner ?? 0],
-                              ["LangGraph", trace.timings_ms.agent_graph ?? 0],
+                              [t.traceParseLabel, trace.timings_ms.parse ?? 0],
+                              [t.traceRagLabel, trace.timings_ms.rag ?? 0],
+                              [t.tracePlannerLabel, trace.timings_ms.planner ?? 0],
+                              [t.traceGraphLabel, trace.timings_ms.agent_graph ?? 0],
                             ] as Array<[string, number]>
                           ).map(([label, ms]) => (
                             <div
@@ -1480,6 +1497,12 @@ export function CandidateDrawer({
                           {t.copilotSubtitle}
                         </p>
                       </div>
+
+                      {!canWrite && copilotQuestions.length === 0 && (
+                        <p className="rounded-xl bg-[#F5F5F7]/70 px-3.5 py-2.5 text-[12px] leading-[1.45] text-[#6E6E73] dark:bg-black/30 dark:text-[#A1A1A6]">
+                          {t.viewerReadOnlyHint}
+                        </p>
+                      )}
 
                       {canWrite && (
                       <div className="flex flex-wrap gap-1.5">
@@ -1619,22 +1642,6 @@ export function CandidateDrawer({
                           <span>{t.outreachCopyBtn}</span>
                         </button>
                       </div>
-
-                      {copilotQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {copilotQuotaError}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openAccountSettingsModal("byok")}
-                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#1D1D1F] px-3 text-[12px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                          >
-                            <KeyRound className="h-3 w-3" />
-                            <span>{t.connectByokBtn}</span>
-                          </button>
-                        </div>
-                      )}
                     </div>
                   </>
                 )}

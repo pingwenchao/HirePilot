@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import PROMPT_INJECTION_GUARD
+from app.agent.graph import PROMPT_INJECTION_GUARD, escape_resume_delimiters
 from app.auth.deps import (
     ActiveScope,
     build_quota_exceeded_exception,
@@ -40,8 +40,9 @@ from app.auth.deps import (
     resolve_effective_byok_override,
     verify_batch_access,
 )
+from app.auth.rate_limit import enforce_rate_limit
 from app.config import get_settings
-from app.db.models import ResumeTask, ScreeningBatch, User, Workspace
+from app.db.models import ResumeTask, ScreeningBatch, User, Workspace, WorkspaceMember
 from app.db.redis_client import get_redis
 from app.db.session import get_db, get_session_factory
 from app.queue.streams import (
@@ -264,7 +265,9 @@ def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) ->
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"File '{filename}' is missing word/document.xml.",
                     )
-                if zf.getinfo("word/document.xml").file_size > max_bytes:
+                with zf.open("word/document.xml") as doc_file:
+                    xml_bytes = doc_file.read(max_bytes + 1)
+                if zf.getinfo("word/document.xml").file_size > max_bytes or len(xml_bytes) > max_bytes:
                     raise HTTPException(
                         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                         detail=f"DOCX '{filename}' uncompressed XML exceeds safe size limit.",
@@ -294,6 +297,7 @@ async def list_batches(
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BatchListResponse:
     stmt = select(ScreeningBatch)
     if scope.workspace_id is not None:
@@ -303,10 +307,15 @@ async def list_batches(
             ScreeningBatch.workspace_id.is_(None),
             ScreeningBatch.owner_id == scope.user.id,
         )
-    result = await db.execute(stmt.order_by(desc(ScreeningBatch.created_at)).limit(limit))
-    batches = result.scalars().all()
+    result = await db.execute(
+        stmt.order_by(desc(ScreeningBatch.created_at)).offset(offset).limit(limit + 1)
+    )
+    all_batches = list(result.scalars().all())
+    has_more = len(all_batches) > limit
+    batches = all_batches[:limit]
     return BatchListResponse(
         count=len(batches),
+        has_more=has_more,
         items=[
             BatchListItem(
                 id=str(b.id),
@@ -373,9 +382,10 @@ def _parse_custom_weights(weights_json: str | None) -> dict[str, Any] | None:
 
     return {
         "weights": scaled,
-        "must_have_skills": [],
+        "must_haves": [],
         "red_flags": [],
         "custom_weights": True,
+        "needs_planner": True,
     }
 
 
@@ -402,6 +412,11 @@ async def _persist_and_enqueue_batch(
                 "Connect your own API key to unlock up to 50 files per batch."
             ),
         )
+    if workspace is not None:
+        await db.execute(select(Workspace.id).where(Workspace.id == workspace.id).with_for_update())
+    else:
+        await db.execute(select(User.id).where(User.id == owner.id).with_for_update())
+
     count_stmt = select(func.count(ScreeningBatch.id))
     if workspace is not None:
         count_stmt = count_stmt.where(ScreeningBatch.workspace_id == workspace.id)
@@ -430,6 +445,12 @@ async def _persist_and_enqueue_batch(
 
     batch_id = uuid4()
     workspace_id = workspace.id if workspace is not None else None
+    byok_source = str(quota.get("byok_source", "none"))
+    billing_mode = (
+        "workspace_byok"
+        if byok_source == "workspace"
+        else ("personal_byok" if byok_source == "user" else "free")
+    )
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=owner.id,
@@ -437,6 +458,7 @@ async def _persist_and_enqueue_batch(
         job_title=clean_title,
         jd_text=clean_jd,
         rubric_json=initial_rubric,
+        billing_mode=billing_mode,
         status="PENDING",
         total_files=len(staged_uploads),
     )
@@ -570,6 +592,36 @@ async def create_batch(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"At most {settings.max_batch_files} files may be uploaded per batch.",
         )
+
+    pre_quota = get_user_quota(scope.user, scope.workspace)
+    max_allowed_files = int(pre_quota["max_files_per_batch"])
+    if len(files) > max_allowed_files:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_403_FORBIDDEN,
+            quota_type="max_files_per_batch",
+            used=len(files),
+            limit=max_allowed_files,
+            requested=len(files),
+            message=(
+                f"Your plan allows up to {max_allowed_files} files per batch. "
+                "Connect your own API key to unlock up to 50 files per batch."
+            ),
+        )
+    if not pre_quota["byok_unlocked"] and pre_quota["free_resumes_limit"] is not None:
+        resumes_limit = int(pre_quota["free_resumes_limit"])
+        resumes_used = int(pre_quota["free_resumes_used"])
+        if resumes_used + len(files) > resumes_limit:
+            raise build_quota_exceeded_exception(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                quota_type="free_resumes",
+                used=resumes_used,
+                limit=resumes_limit,
+                requested=len(files),
+                message=(
+                    f"Free resume quota insufficient ({resumes_used}/{resumes_limit} used, "
+                    f"requested {len(files)}). Connect your own API key to unlock unlimited screening."
+                ),
+            )
 
     staged_uploads: list[tuple[str, bytes]] = []
     for upload in files:
@@ -770,11 +822,13 @@ def _build_compare_fallback(
 async def compare_batch_candidates(
     batch_id: UUID,
     payload: BatchCompareRequest,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchCompareResponse:
+    await enforce_rate_limit(request, bucket="ai_compare", max_requests=30, window_seconds=600)
     batch = await db.get(ScreeningBatch, batch_id)
-    ws = await verify_batch_access(db, batch, current_user)
+    ws = await verify_batch_access(db, batch, current_user, require_write=True)
 
     result = await db.execute(
         select(ResumeTask).where(
@@ -811,10 +865,11 @@ async def compare_batch_candidates(
         'Return strict JSON: {"winner_filename": str, "executive_summary": str, '
         '"candidate_highlights": [{"task_id": str, "filename": str, "strength": str, "risk": str, "interview_focus": str}]}.'
     )
+    safe_digest = escape_resume_delimiters(json.dumps(candidates_digest, ensure_ascii=False))
     user_prompt = (
         f"Job Title: {batch.job_title}\n"
         f"Output Language: {lang_hint}\n"
-        f"Candidates JSON:\n{json.dumps(candidates_digest, ensure_ascii=False)}"
+        f"Candidates JSON:\n<resume_text>\n{safe_digest}\n</resume_text>"
     )
 
     byok_override, _byok_src = resolve_effective_byok_override(current_user, ws)
@@ -969,6 +1024,7 @@ async def stream_batch_events(
                 yield f"event: done\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
                 return
 
+            idle_ticks = 0
             while True:
                 if await request.is_disconnected():
                     break
@@ -980,23 +1036,35 @@ async def stream_batch_events(
                 if message is None:
                     if await request.is_disconnected():
                         break
-                    # Periodically re-check DB terminal status via a short-lived session so
-                    # streams never hang forever if a pub/sub event was missed.
-                    async with session_factory() as db:
-                        latest = await db.get(ScreeningBatch, batch_id)
-                    if latest is None:
-                        break
-                    if latest.status in TERMINAL_BATCH_STATUSES:
-                        final_payload = {
-                            "batch_id": str(latest.id),
-                            "status": latest.status,
-                            "batch_status": latest.status,
-                            "completed": latest.completed_files,
-                            "failed": latest.failed_files,
-                            "total": latest.total_files,
-                        }
-                        yield f"event: done\ndata: {json.dumps(final_payload, ensure_ascii=False)}\n\n"
-                        break
+                    idle_ticks += 1
+                    if idle_ticks % 5 == 0:
+                        # Periodically re-verify workspace membership and DB terminal status
+                        async with session_factory() as db:
+                            latest = await db.get(ScreeningBatch, batch_id)
+                            if latest is None:
+                                break
+                            if getattr(latest, "workspace_id", None) is not None:
+                                mem = (
+                                    await db.execute(
+                                        select(WorkspaceMember.id).where(
+                                            WorkspaceMember.workspace_id == latest.workspace_id,
+                                            WorkspaceMember.user_id == current_user.id,
+                                        )
+                                    )
+                                ).scalar_one_or_none()
+                                if mem is None:
+                                    break
+                        if latest.status in TERMINAL_BATCH_STATUSES:
+                            final_payload = {
+                                "batch_id": str(latest.id),
+                                "status": latest.status,
+                                "batch_status": latest.status,
+                                "completed": latest.completed_files,
+                                "failed": latest.failed_files,
+                                "total": latest.total_files,
+                            }
+                            yield f"event: done\ndata: {json.dumps(final_payload, ensure_ascii=False)}\n\n"
+                            break
                     yield ": keepalive\n\n"
                     await asyncio.sleep(0.05)
                     continue

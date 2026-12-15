@@ -12,7 +12,7 @@ import {
   deleteBenchmark,
   deleteMemoryRule,
   importBenchmarks,
-  listBenchmarks,
+  listBenchmarksPage,
   listMemoryRules,
   seedDemoBenchmarks,
 } from "@/lib/api";
@@ -39,6 +39,9 @@ function KnowledgeWorkspace() {
   const [loading, setLoading] = useState(true);
 
   const [benchmarks, setBenchmarks] = useState<BenchmarkItem[]>([]);
+  const [hasMoreBenchmarks, setHasMoreBenchmarks] = useState(false);
+  const [loadingMoreBenchmarks, setLoadingMoreBenchmarks] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [memoryRules, setMemoryRules] = useState<MemoryRuleItem[]>([]);
 
   const [roleCategory, setRoleCategory] = useState("agent");
@@ -55,12 +58,43 @@ function KnowledgeWorkspace() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     const role = roleFilter || undefined;
-    const [bRes, mRes] = await Promise.allSettled([listBenchmarks(role), listMemoryRules(role)]);
-    if (bRes.status === "fulfilled") setBenchmarks(bRes.value);
-    if (mRes.status === "fulfilled") setMemoryRules(mRes.value);
+    const [bRes, mRes] = await Promise.allSettled([
+      listBenchmarksPage({ roleCategory: role, limit: 50, offset: 0 }),
+      listMemoryRules(role),
+    ]);
+    if (bRes.status === "fulfilled") {
+      setBenchmarks(bRes.value.items);
+      setHasMoreBenchmarks(bRes.value.has_more);
+    } else {
+      setLoadError(true);
+    }
+    if (mRes.status === "fulfilled") {
+      setMemoryRules(mRes.value);
+    } else {
+      setLoadError(true);
+    }
     setLoading(false);
   }, [roleFilter]);
+
+  const handleLoadMoreBenchmarks = async () => {
+    if (loadingMoreBenchmarks || !hasMoreBenchmarks) return;
+    setLoadingMoreBenchmarks(true);
+    try {
+      const next = await listBenchmarksPage({
+        roleCategory: roleFilter || undefined,
+        limit: 50,
+        offset: benchmarks.length,
+      });
+      setBenchmarks((prev) => [...prev, ...next.items]);
+      setHasMoreBenchmarks(next.has_more);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t.loadErrorRetryTitle);
+    } finally {
+      setLoadingMoreBenchmarks(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -240,9 +274,9 @@ function KnowledgeWorkspace() {
                   onChange={(e) => setSectionType(e.target.value)}
                   className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                 >
-                  <option value="project">project</option>
-                  <option value="experience">experience</option>
-                  <option value="skills">skills</option>
+                  <option value="project">{t.benchSectionProject}</option>
+                  <option value="experience">{t.benchSectionExperience}</option>
+                  <option value="skills">{t.benchSectionSkills}</option>
                 </select>
               </div>
               <div>
@@ -254,10 +288,10 @@ function KnowledgeWorkspace() {
                   onChange={(e) => setTierLabel(e.target.value as "S" | "A" | "B" | "C")}
                   className="h-9 w-full rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-3 text-[14px] leading-[1.4] text-[#1D1D1F] outline-none dark:border-white/[0.12] dark:bg-black/40 dark:text-[#F5F5F7]"
                 >
-                  <option value="S">S (Exemplary)</option>
-                  <option value="A">A (Strong)</option>
-                  <option value="B">B (Average)</option>
-                  <option value="C">C (Inflated / Negative)</option>
+                  <option value="S">{t.benchTierS}</option>
+                  <option value="A">{t.benchTierA}</option>
+                  <option value="B">{t.benchTierB}</option>
+                  <option value="C">{t.benchTierC}</option>
                 </select>
               </div>
             </div>
@@ -292,6 +326,19 @@ function KnowledgeWorkspace() {
 
           {loading ? (
             <CardGridSkeleton count={4} />
+          ) : loadError && benchmarks.length === 0 ? (
+            <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/60 p-10 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
+              <p className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
+                {t.loadErrorRetryTitle}
+              </p>
+              <button
+                type="button"
+                onClick={loadData}
+                className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+              >
+                {t.retryLoadBtn}
+              </button>
+            </div>
           ) : benchmarks.length === 0 ? (
             <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
               {t.emptyBenchmarks}
@@ -367,6 +414,19 @@ function KnowledgeWorkspace() {
                   )}
                 </div>
               ))}
+              {hasMoreBenchmarks && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreBenchmarks}
+                    disabled={loadingMoreBenchmarks}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] px-4 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] disabled:opacity-50 dark:border-white/[0.12] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+                  >
+                    {loadingMoreBenchmarks && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{t.loadMoreBtn}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

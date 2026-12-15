@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import PROMPT_INJECTION_GUARD, infer_role_category
+from app.agent.graph import PROMPT_INJECTION_GUARD, escape_resume_delimiters, infer_role_category
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.auth.deps import (
     ActiveScope,
@@ -23,6 +23,7 @@ from app.auth.deps import (
     resolve_effective_byok_override,
     verify_batch_access,
 )
+from app.auth.rate_limit import enforce_rate_limit
 from app.config import get_settings
 from app.db.models import (
     ResumeTask,
@@ -100,6 +101,7 @@ async def list_talent_pool(
     pipeline_stage: str | None = None,
     flagged_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TalentPoolListResponse:
     if pipeline_stage is not None and pipeline_stage not in VALID_PIPELINE_STAGES:
         raise HTTPException(
@@ -118,22 +120,40 @@ async def list_talent_pool(
             ScreeningBatch.workspace_id.is_(None),
             ScreeningBatch.owner_id == scope.user.id,
         )
-    stmt = stmt.order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at)).limit(limit)
     if q and q.strip():
-        pattern = f"%{q.strip()}%"
+        escaped_q = (
+            q.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped_q}%"
         stmt = stmt.where(
             or_(
-                ResumeTask.filename.ilike(pattern),
-                ResumeTask.raw_text.ilike(pattern),
-                ScreeningBatch.job_title.ilike(pattern),
+                ResumeTask.filename.ilike(pattern, escape="\\"),
+                ResumeTask.raw_text.ilike(pattern, escape="\\"),
+                ScreeningBatch.job_title.ilike(pattern, escape="\\"),
             )
         )
     if min_score is not None:
         stmt = stmt.where(ResumeTask.final_score >= Decimal(f"{min_score:.2f}"))
     if pipeline_stage is not None:
         stmt = stmt.where(ResumeTask.pipeline_stage == pipeline_stage)
+    if flagged_only:
+        stmt = stmt.where(
+            ResumeTask.inflation_flags.is_not(None),
+            func.jsonb_typeof(ResumeTask.inflation_flags) == "array",
+            func.jsonb_array_length(ResumeTask.inflation_flags) > 0,
+        )
 
-    rows = (await db.execute(stmt)).all()
+    stmt = (
+        stmt.order_by(desc(ResumeTask.final_score).nulls_last(), desc(ResumeTask.created_at))
+        .offset(offset)
+        .limit(limit + 1)
+    )
+    all_rows = list((await db.execute(stmt)).all())
+    has_more = len(all_rows) > limit
+    rows = all_rows[:limit]
     items: list[TalentPoolItem] = []
     for task, job_title in rows:
         flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
@@ -164,7 +184,7 @@ async def list_talent_pool(
                 created_at=task.created_at,
             )
         )
-    return TalentPoolListResponse(count=len(items), items=items)
+    return TalentPoolListResponse(count=len(items), has_more=has_more, items=items)
 
 
 class FeedbackRequest(BaseModel):
@@ -356,9 +376,11 @@ async def rerun_task(
 async def submit_task_feedback(
     task_id: UUID,
     payload: FeedbackRequest,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> FeedbackResponse:
+    await enforce_rate_limit(request, bucket="embedding_write", max_requests=30, window_seconds=600)
     task, batch, _ws = await _get_accessible_task_and_batch(
         db, task_id, current_user, require_write=True
     )
@@ -380,9 +402,10 @@ async def submit_task_feedback(
             workspace_id=getattr(batch, "workspace_id", None),
         )
     except EmbeddingServiceError as exc:
+        logger.warning("Calibration feedback embedding failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Embedding service is temporarily unavailable. Please retry shortly.",
         ) from exc
     return FeedbackResponse(
         id=memory.id,
@@ -491,9 +514,11 @@ def _build_copilot_fallback(
 async def run_interview_copilot(
     task_id: UUID,
     payload: CopilotRequest,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CopilotResponse:
+    await enforce_rate_limit(request, bucket="ai_copilot", max_requests=30, window_seconds=600)
     task, batch, ws = await _get_accessible_task_and_batch(
         db, task_id, current_user, require_write=True
     )
@@ -501,13 +526,14 @@ async def run_interview_copilot(
     fallback_payload = _build_copilot_fallback(task, focus=focus, locale=payload.locale)
 
     lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    safe_raw = escape_resume_delimiters((task.raw_text or "")[:3500])
     user_prompt = (
         f"Target Role: {batch.job_title}\n"
         f"Interviewer Focus Topic: {focus}\n"
         f"Candidate Score: {task.final_score}\n"
         f"Inflation Flags: {task.inflation_flags or []}\n"
         f"Output Language: {lang_hint}\n"
-        f"<resume_text>\n{(task.raw_text or '')[:3500]}\n</resume_text>"
+        f"<resume_text>\n{safe_raw}\n</resume_text>"
     )
     system_prompt = (
         "You are a senior staff interviewer assistant. Generate 3 sharp, non-generic technical "
@@ -621,7 +647,9 @@ async def delete_task_comment(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
-    _task, _batch, ws = await _get_accessible_task_and_batch(db, task_id, current_user)
+    _task, _batch, ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
     comment = await db.get(TaskComment, comment_id)
     if comment is None or comment.task_id != task_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")

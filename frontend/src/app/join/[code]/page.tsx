@@ -18,18 +18,12 @@ import { useWorkspace } from "@/lib/workspace";
 
 export default function JoinWorkspacePage() {
   const params = useParams<{ code: string }>();
-  const code = params.code;
-
-  return (
-    <AuthGate>
-      <JoinWorkspaceView code={code} />
-    </AuthGate>
-  );
+  return <JoinWorkspaceView code={params.code} />;
 }
 
 function JoinWorkspaceView({ code }: { code: string }) {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { refreshWorkspaces, selectWorkspace } = useWorkspace();
   const { t } = useI18n();
   const { toast } = useToast();
@@ -38,6 +32,7 @@ function JoinWorkspaceView({ code }: { code: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [showAuthPrompt, setShowAuthPrompt] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -96,6 +91,14 @@ function JoinWorkspaceView({ code }: { code: string }) {
     );
   }
 
+  if (showAuthPrompt && !isAuthenticated) {
+    return (
+      <AuthGate>
+        <div />
+      </AuthGate>
+    );
+  }
+
   const isGuest = user?.role === "guest";
   const roleLabel = preview.role === "viewer" ? t.wsRoleViewer : t.wsRoleMember;
 
@@ -127,7 +130,20 @@ function JoinWorkspaceView({ code }: { code: string }) {
           </span>
         </div>
 
-        {isGuest ? (
+        {!authLoading && !isAuthenticated ? (
+          <div className="space-y-3 rounded-2xl border border-black/[0.08] bg-[#F5F5F7]/70 p-4 dark:border-white/[0.1] dark:bg-black/40">
+            <p className="text-[14px] leading-[1.5] text-[#1D1D1F] dark:text-[#F5F5F7]">
+              {t.joinSignInPrompt}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowAuthPrompt(true)}
+              className="inline-flex h-10 items-center rounded-full bg-[#1D1D1F] px-6 text-[14px] font-medium text-white hover:bg-black/85 dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+            >
+              {t.joinSignInBtn}
+            </button>
+          </div>
+        ) : isGuest ? (
           <div className="space-y-3 rounded-2xl border border-[#0071E3]/25 bg-[#0071E3]/[0.05] p-4 dark:border-[#2997FF]/30 dark:bg-[#2997FF]/[0.08]">
             <div className="text-[14px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
               {t.wsGuestBlockedTitle}

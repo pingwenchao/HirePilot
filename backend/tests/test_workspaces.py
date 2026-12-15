@@ -297,6 +297,10 @@ async def test_workspace_shared_byok_unlocks_exhausted_member_and_validates_ssrf
     test_settings = Settings(upload_dir=str(tmp_path / "uploads"), llm_mock_mode=True)
     monkeypatch.setattr("app.api.batches.get_settings", lambda: test_settings)
     monkeypatch.setattr("app.api.tasks.get_settings", lambda: test_settings)
+    monkeypatch.setattr(
+        "app.mcp_tools.ssrf._async_dns_resolve",
+        AsyncMock(return_value=["93.184.216.34"]),
+    )
     fake_redis = AsyncMock()
     fake_redis.get = AsyncMock(return_value=None)
     monkeypatch.setattr("app.api.batches.get_redis", lambda: fake_redis)
@@ -388,7 +392,18 @@ async def test_invite_preview_join_and_team_byok_test_endpoint(
             resolver=lambda _host, _port: ["93.184.216.34"],
         )
 
+    async def fake_validate_target(url: str):
+        from app.mcp_tools.ssrf import validate_public_api_base_url_target_async
+
+        return await validate_public_api_base_url_target_async(
+            url,
+            resolver=lambda _host, _port: ["93.184.216.34"],
+        )
+
     monkeypatch.setattr("app.api.workspaces.validate_public_api_base_url_async", fake_validate_url)
+    monkeypatch.setattr(
+        "app.api.workspaces.validate_public_api_base_url_target_async", fake_validate_target
+    )
 
     class _FakeCompletions:
         async def create(self, **_kwargs):

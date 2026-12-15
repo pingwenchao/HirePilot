@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user, get_user_quota, verify_batch_access
@@ -20,14 +21,16 @@ from app.auth.security import (
     hash_password,
     mask_api_key,
     verify_password,
+    verify_password_constant_time,
 )
 from app.config import get_settings
 from app.db.models import ResumeTask, ScreeningBatch, User
 from app.db.session import get_db
 from app.mcp_tools.ssrf import (
     SSRFBlockedError,
+    build_ssrf_safe_httpx_client,
     validate_public_api_base_url_async,
-    validate_public_api_base_url_syntax,
+    validate_public_api_base_url_target_async,
 )
 from app.schemas import (
     AuthTokenResponse,
@@ -144,11 +147,19 @@ def _sanitize_preferences(raw: dict[str, Any] | None) -> UserPreferencesOut:
     )
 
 
-async def _build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
+async def _build_user_profile(
+    db: AsyncSession,
+    user: User,
+    *,
+    access_token: str | None = None,
+) -> UserProfileOut:
     batches_used = int(
         (
             await db.execute(
-                select(func.count(ScreeningBatch.id)).where(ScreeningBatch.owner_id == user.id)
+                select(func.count(ScreeningBatch.id)).where(
+                    ScreeningBatch.workspace_id.is_(None),
+                    ScreeningBatch.owner_id == user.id,
+                )
             )
         ).scalar_one()
     )
@@ -173,6 +184,7 @@ async def _build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
             free_ai_calls_used=int(quota_cfg["free_ai_calls_used"]),
             free_ai_calls_limit=quota_cfg["free_ai_calls_limit"],
         ),
+        access_token=access_token,
         created_at=user.created_at,
     )
 
@@ -206,12 +218,24 @@ async def register(
         name=clean_name,
         password_hash=hash_password(payload.password),
         role="user",
+        token_version=1,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        ) from exc
     await db.refresh(user)
 
-    token = create_access_token(user.id, user.role)
+    token = create_access_token(
+        user.id,
+        user.role,
+        token_version=int(getattr(user, "token_version", None) or 1),
+    )
     return AuthTokenResponse(access_token=token, user=await _build_user_profile(db, user))
 
 
@@ -227,13 +251,17 @@ async def login(
     user = (
         await db.execute(select(User).where(User.email == clean_email))
     ).scalar_one_or_none()
-    if user is None or not verify_password(payload.password, user.password_hash):
+    if user is None or not verify_password_constant_time(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
         )
 
-    token = create_access_token(user.id, user.role)
+    token = create_access_token(
+        user.id,
+        user.role,
+        token_version=int(getattr(user, "token_version", None) or 1),
+    )
     return AuthTokenResponse(access_token=token, user=await _build_user_profile(db, user))
 
 
@@ -251,12 +279,17 @@ async def create_guest_session(
         name=name,
         password_hash=None,
         role="guest",
+        token_version=1,
     )
     db.add(user)
     await db.commit()
     await db.refresh(user)
 
-    token = create_access_token(user.id, user.role)
+    token = create_access_token(
+        user.id,
+        user.role,
+        token_version=int(getattr(user, "token_version", None) or 1),
+    )
     return AuthTokenResponse(access_token=token, user=await _build_user_profile(db, user))
 
 
@@ -290,10 +323,21 @@ async def upgrade_guest_account(
     if payload.name and payload.name.strip():
         current_user.name = payload.name.strip()
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        ) from exc
     await db.refresh(current_user)
 
-    token = create_access_token(current_user.id, current_user.role)
+    token = create_access_token(
+        current_user.id,
+        current_user.role,
+        token_version=int(getattr(current_user, "token_version", None) or 1),
+    )
     return AuthTokenResponse(
         access_token=token,
         user=await _build_user_profile(db, current_user),
@@ -311,9 +355,11 @@ async def get_me(
 @router.patch("/me", response_model=UserProfileOut)
 async def update_me(
     payload: UpdateMeRequest,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserProfileOut:
+    await enforce_rate_limit(request, bucket="auth_me_patch", max_requests=30, window_seconds=600)
     if payload.name is not None:
         clean_name = payload.name.strip()
         if not clean_name:
@@ -323,6 +369,7 @@ async def update_me(
             )
         current_user.name = clean_name
 
+    rotated_token: str | None = None
     if payload.new_password is not None:
         if current_user.role == "guest":
             raise HTTPException(
@@ -337,10 +384,30 @@ async def update_me(
                 detail="Current password is incorrect.",
             )
         current_user.password_hash = hash_password(payload.new_password)
+        new_tv = int(getattr(current_user, "token_version", None) or 1) + 1
+        current_user.token_version = new_tv
+        rotated_token = create_access_token(
+            current_user.id,
+            current_user.role,
+            token_version=new_tv,
+        )
 
     if payload.preferences is not None:
         prefs: dict[str, Any] = dict(current_user.preferences_json or {})
         p = payload.preferences
+        wants_byok_write = any(
+            v is not None and v != "" and v is not False
+            for v in (p.byok_base_url, p.byok_model, p.byok_api_key, p.byok_enabled)
+        )
+        if current_user.role == "guest" and wants_byok_write:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "GUEST_UPGRADE_REQUIRED",
+                    "action": "upgrade_guest",
+                    "message": "Upgrade your Guest Sandbox to a registered account before connecting BYOK.",
+                },
+            )
         if p.clear_default_weights:
             prefs.pop("default_weights", None)
         elif p.default_weights is not None:
@@ -350,7 +417,7 @@ async def update_me(
             clean_url = p.byok_base_url.strip()
             if clean_url:
                 try:
-                    clean_url = validate_public_api_base_url_syntax(clean_url)
+                    clean_url = await validate_public_api_base_url_async(clean_url)
                 except SSRFBlockedError as exc:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -383,7 +450,17 @@ async def update_me(
 
     await db.commit()
     await db.refresh(current_user)
-    return await _build_user_profile(db, current_user)
+    return await _build_user_profile(db, current_user, access_token=rotated_token)
+
+
+@router.post("/logout-all")
+async def logout_all_sessions(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, str]:
+    current_user.token_version = int(getattr(current_user, "token_version", None) or 1) + 1
+    await db.commit()
+    return {"status": "ok"}
 
 
 @router.post("/resource-token", response_model=ResourceTokenResponse)
@@ -447,14 +524,21 @@ async def test_byok_connection(
         )
 
     try:
-        base_url = await validate_public_api_base_url_async(base_url)
+        target = await validate_public_api_base_url_target_async(base_url)
     except SSRFBlockedError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=15.0, max_retries=0)
+    http_client = build_ssrf_safe_httpx_client(target, timeout=12.0)
+    client = AsyncOpenAI(
+        base_url=target.url,
+        api_key=api_key,
+        timeout=15.0,
+        max_retries=0,
+        http_client=http_client,
+    )
     started = time.perf_counter()
     try:
         await client.chat.completions.create(
@@ -464,13 +548,16 @@ async def test_byok_connection(
             temperature=0,
         )
     except Exception as exc:
-        clean_err = str(exc).replace(api_key, "***")[:220]
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"API connection failed: {clean_err}",
+            detail=(
+                f"API connection failed ({exc.__class__.__name__}). "
+                "Verify Base URL, model ID, and API key."
+            ),
         ) from exc
     finally:
         await client.close()
+        await http_client.aclose()
 
     latency_ms = max(1, round((time.perf_counter() - started) * 1000))
     return ByokTestResponse(

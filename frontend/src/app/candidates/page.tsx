@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Search, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Loader2, Search, ShieldCheck } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { TableSkeleton } from "@/components/Skeletons";
@@ -10,7 +10,7 @@ import { useToast } from "@/components/ToastProvider";
 import {
   PipelineStage,
   TalentPoolItem,
-  listTalentPool,
+  listTalentPoolPage,
   updateTaskStage,
 } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
@@ -30,6 +30,9 @@ function TalentPoolWorkspace() {
   const { toast } = useToast();
 
   const [items, setItems] = useState<TalentPoolItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [stageFilter, setStageFilter] = useState("");
@@ -39,20 +42,46 @@ function TalentPoolWorkspace() {
 
   const loadPool = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
-      const data = await listTalentPool({
+      const data = await listTalentPoolPage({
         q,
         minScore,
         pipelineStage: stageFilter || undefined,
         flaggedOnly,
+        limit: 50,
+        offset: 0,
       });
-      setItems(data);
+      setItems(data.items);
+      setHasMore(data.has_more);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load talent pool.");
+      setLoadError(true);
+      toast.error(err instanceof Error ? err.message : t.loadErrorRetryTitle);
     } finally {
       setLoading(false);
     }
-  }, [q, minScore, stageFilter, flaggedOnly, toast]);
+  }, [q, minScore, stageFilter, flaggedOnly, toast, t.loadErrorRetryTitle]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await listTalentPoolPage({
+        q,
+        minScore,
+        pipelineStage: stageFilter || undefined,
+        flaggedOnly,
+        limit: 50,
+        offset: items.length,
+      });
+      setItems((prev) => [...prev, ...next.items]);
+      setHasMore(next.has_more);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t.loadErrorRetryTitle);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -160,6 +189,19 @@ function TalentPoolWorkspace() {
       {/* Results Table */}
       {loading ? (
         <TableSkeleton rows={6} />
+      ) : loadError && items.length === 0 ? (
+        <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/60 p-10 text-center dark:border-rose-900/40 dark:bg-rose-950/20">
+          <p className="text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
+            {t.loadErrorRetryTitle}
+          </p>
+          <button
+            type="button"
+            onClick={loadPool}
+            className="inline-flex h-9 items-center rounded-full bg-[#1D1D1F] px-5 text-[14px] font-medium text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+          >
+            {t.retryLoadBtn}
+          </button>
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-black/[0.07] bg-white p-10 text-center text-[14px] leading-[1.5] text-[#6E6E73] dark:border-white/[0.1] dark:bg-[#161617]">
           {t.talentEmpty}
@@ -263,6 +305,19 @@ function TalentPoolWorkspace() {
               })}
             </tbody>
           </table>
+          {hasMore && (
+            <div className="border-t border-black/[0.06] px-5 py-3 text-center dark:border-white/[0.08]">
+              <button
+                type="button"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-black/[0.08] px-4 text-[12px] leading-[1.4] font-medium text-[#1D1D1F] hover:bg-[#F5F5F7] disabled:opacity-50 dark:border-white/[0.12] dark:text-[#F5F5F7] dark:hover:bg-white/[0.08]"
+              >
+                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{t.loadMoreBtn}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

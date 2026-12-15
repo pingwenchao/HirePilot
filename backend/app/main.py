@@ -25,10 +25,12 @@ from app.api.templates import router as templates_router
 from app.api.workspaces import public_router as public_invites_router
 from app.api.workspaces import router as workspaces_router
 from app.auth.deps import ActiveScope, get_active_scope, get_user_quota
+from app.auth.security import validate_runtime_security
 from app.config import get_settings
 from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch
 from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
+from app.logging_utils import configure_logging, request_id_ctx
 from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
 from app.schemas import BatchAnalyticsPoint, SystemMetricsResponse
 
@@ -65,11 +67,54 @@ class RequestIDMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        await self.app(scope, receive, send_with_request_id)
+        token = request_id_ctx.set(request_id)
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            request_id_ctx.reset(token)
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware injecting defensive HTTP security headers without buffering SSE."""
+
+    def __init__(self, app: ASGIApp, *, is_production: bool = False) -> None:
+        self.app = app
+        self.is_production = is_production
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = str(scope.get("path", ""))
+        allow_iframe = path.startswith("/api/v1/tasks/") and path.endswith("/file")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-content-type-options", b"nosniff"))
+                headers.append((b"referrer-policy", b"strict-origin-when-cross-origin"))
+                headers.append(
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()")
+                )
+                if not allow_iframe:
+                    headers.append((b"x-frame-options", b"DENY"))
+                if self.is_production:
+                    headers.append(
+                        (
+                            b"strict-transport-security",
+                            b"max-age=31536000; includeSubDomains",
+                        )
+                    )
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    validate_runtime_security()
     yield
     await close_redis()
     await close_engine()
@@ -77,6 +122,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    is_prod = settings.app_env.strip().lower() == "production"
+    configure_logging(settings.log_level, json_format=settings.json_logs or is_prod)
     app = FastAPI(
         title="HirePilot API",
         description=(
@@ -96,6 +143,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(SecurityHeadersMiddleware, is_production=is_prod)
     app.add_middleware(RequestIDMiddleware)
 
     app.include_router(auth_router)
@@ -223,66 +271,51 @@ def create_app() -> FastAPI:
             key = str(stage_val or "NEW")
             pipeline_counts[key] = pipeline_counts.get(key, 0) + int(cnt)
 
-        score_rows = (
-            await db.execute(
-                select(ResumeTask.final_score)
-                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
-                .where(batch_scope_cond, ResumeTask.final_score.is_not(None))
-            )
-        ).all()
-        score_buckets = {"85-100": 0, "72-84": 0, "55-71": 0, "0-54": 0}
-        scored_values: list[float] = []
-        top_pick_count = 0
-        for (raw_score,) in score_rows:
-            if raw_score is None:
-                continue
-            val = float(raw_score)
-            scored_values.append(val)
-            if val >= 72.0:
-                top_pick_count += 1
-            if val >= 85.0:
-                score_buckets["85-100"] += 1
-            elif val >= 72.0:
-                score_buckets["72-84"] += 1
-            elif val >= 55.0:
-                score_buckets["55-71"] += 1
-            else:
-                score_buckets["0-54"] += 1
-
-        analytics_task_rows = (
+        flagged_expr = and_(
+            ResumeTask.inflation_flags.is_not(None),
+            func.jsonb_typeof(ResumeTask.inflation_flags) == "array",
+            func.jsonb_array_length(ResumeTask.inflation_flags) > 0,
+        )
+        agg_row = (
             await db.execute(
                 select(
-                    ResumeTask.batch_id,
-                    ResumeTask.status,
-                    ResumeTask.final_score,
-                    ResumeTask.inflation_flags,
-                    ResumeTask.checkpoint_state,
-                    ResumeTask.pipeline_stage,
+                    func.avg(ResumeTask.final_score),
+                    func.count(ResumeTask.id).filter(ResumeTask.final_score.is_not(None)),
+                    func.count(ResumeTask.id).filter(ResumeTask.final_score >= 72),
+                    func.count(ResumeTask.id).filter(ResumeTask.final_score >= 85),
+                    func.count(ResumeTask.id).filter(
+                        and_(ResumeTask.final_score >= 72, ResumeTask.final_score < 85)
+                    ),
+                    func.count(ResumeTask.id).filter(
+                        and_(ResumeTask.final_score >= 55, ResumeTask.final_score < 72)
+                    ),
+                    func.count(ResumeTask.id).filter(ResumeTask.final_score < 55),
+                    func.count(ResumeTask.id).filter(
+                        and_(ResumeTask.status == "SUCCEEDED", flagged_expr)
+                    ),
+                    func.count(ResumeTask.id).filter(
+                        and_(
+                            ResumeTask.checkpoint_state.is_not(None),
+                            ResumeTask.checkpoint_state["cache_hit"].as_boolean().is_(True),
+                        )
+                    ),
                 )
                 .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
                 .where(batch_scope_cond)
             )
-        ).all()
-        flagged_total = 0
-        cache_hit_total = 0
-        batch_agg: dict[str, dict[str, Any]] = {}
-        for t_batch_id, t_status, t_score, t_flags, t_cp, t_stage in analytics_task_rows:
-            bkey = str(t_batch_id)
-            bucket = batch_agg.setdefault(
-                bkey,
-                {"scores": [], "flagged_count": 0, "shortlisted_count": 0},
-            )
-            has_flags = isinstance(t_flags, list) and len(t_flags) > 0
-            if t_status == "SUCCEEDED" and has_flags:
-                flagged_total += 1
-            if has_flags:
-                bucket["flagged_count"] += 1
-            if isinstance(t_cp, dict) and t_cp.get("cache_hit"):
-                cache_hit_total += 1
-            if t_score is not None:
-                bucket["scores"].append(float(t_score))
-            if str(t_stage or "") in {"SHORTLISTED", "INTERVIEWING", "OFFER"}:
-                bucket["shortlisted_count"] += 1
+        ).one()
+
+        avg_raw = agg_row[0]
+        scored_count = int(agg_row[1] or 0)
+        top_pick_count = int(agg_row[2] or 0)
+        score_buckets = {
+            "85-100": int(agg_row[3] or 0),
+            "72-84": int(agg_row[4] or 0),
+            "55-71": int(agg_row[5] or 0),
+            "0-54": int(agg_row[6] or 0),
+        }
+        flagged_total = int(agg_row[7] or 0)
+        cache_hit_total = int(agg_row[8] or 0)
 
         recent_batch_rows = (
             await db.execute(
@@ -298,25 +331,50 @@ def create_app() -> FastAPI:
                 .limit(8)
             )
         ).all()
+        recent_ids = [b_id for b_id, *_ in recent_batch_rows]
+        batch_agg: dict[str, tuple[float | None, int, int]] = {}
+        if recent_ids:
+            recent_agg_rows = (
+                await db.execute(
+                    select(
+                        ResumeTask.batch_id,
+                        func.avg(ResumeTask.final_score),
+                        func.count(ResumeTask.id).filter(flagged_expr),
+                        func.count(ResumeTask.id).filter(
+                            ResumeTask.pipeline_stage.in_(
+                                ("SHORTLISTED", "INTERVIEWING", "OFFER")
+                            )
+                        ),
+                    )
+                    .where(ResumeTask.batch_id.in_(recent_ids))
+                    .group_by(ResumeTask.batch_id)
+                )
+            ).all()
+            for r_bid, r_avg, r_flag, r_short in recent_agg_rows:
+                batch_agg[str(r_bid)] = (
+                    round(float(r_avg), 1) if r_avg is not None else None,
+                    int(r_flag or 0),
+                    int(r_short or 0),
+                )
+
         recent_batches: list[BatchAnalyticsPoint] = []
         for b_id, b_title, b_total, b_completed, b_created_at in recent_batch_rows:
-            agg = batch_agg.get(str(b_id), {"scores": [], "flagged_count": 0, "shortlisted_count": 0})
-            scores_list = agg["scores"]
+            b_avg, b_flag, b_short = batch_agg.get(str(b_id), (None, 0, 0))
             recent_batches.append(
                 BatchAnalyticsPoint(
                     id=str(b_id),
                     job_title=b_title,
                     total_files=int(b_total),
                     completed_files=int(b_completed),
-                    avg_score=round(sum(scores_list) / len(scores_list), 1) if scores_list else None,
-                    flagged_count=int(agg["flagged_count"]),
-                    shortlisted_count=int(agg["shortlisted_count"]),
+                    avg_score=b_avg,
+                    flagged_count=b_flag,
+                    shortlisted_count=b_short,
                     created_at=b_created_at.isoformat() if b_created_at is not None else "",
                 )
             )
 
-        avg_score = round(sum(scored_values) / len(scored_values), 1) if scored_values else None
-        top_pick_rate = round((top_pick_count / len(scored_values)) * 100.0, 1) if scored_values else 0.0
+        avg_score = round(float(avg_raw), 1) if avg_raw is not None else None
+        top_pick_rate = round((top_pick_count / scored_count) * 100.0, 1) if scored_count > 0 else 0.0
         inflation_rate = round((flagged_total / succeeded_count) * 100.0, 1) if succeeded_count > 0 else 0.0
         cache_hit_rate = round((cache_hit_total / task_count) * 100.0, 1) if task_count > 0 else 0.0
         insights = {

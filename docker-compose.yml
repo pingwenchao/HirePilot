@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hirepilot_dev_pass}
       POSTGRES_DB: ${POSTGRES_DB:-hirepilot}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -67,6 +67,7 @@ services:
     container_name: hirepilot-worker
     restart: unless-stopped
     command: ["/app/.venv/bin/python", "-m", "app.worker"]
+    stop_grace_period: 90s
     env_file:
       - path: ./.env
         required: false

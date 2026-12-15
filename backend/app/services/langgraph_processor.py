@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
 from app.agent.memory import retrieve_calibration_hints
 from app.auth.deps import resolve_effective_byok_override
-from app.db.models import ResumeTask, ScreeningBatch, User, Workspace
+from app.db.models import ResumeTask, ScreeningBatch, User, Workspace, WorkspaceMember
 from app.queue.streams import get_parse_cache, set_parse_cache
 from app.rag.embeddings import EmbeddingClient
 from app.rag.parser import extract_text_from_file, parse_resume_sections
@@ -51,6 +51,10 @@ class LangGraphResumeProcessor:
         self._planner_locks: dict[str, asyncio.Lock] = {}
 
     def _get_planner_lock(self, batch_id: str) -> asyncio.Lock:
+        if len(self._planner_locks) > 256:
+            stale_keys = [k for k, lk in self._planner_locks.items() if not lk.locked()]
+            for k in stale_keys[: len(stale_keys) // 2 + 1]:
+                self._planner_locks.pop(k, None)
         lock = self._planner_locks.get(batch_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -60,12 +64,17 @@ class LangGraphResumeProcessor:
     async def _ensure_batch_rubric(
         self,
         *,
+        router: TieredModelRouter | None = None,
         batch: ScreeningBatch,
         role_category: str,
         redis: aioredis.Redis,
     ) -> tuple[dict[str, Any], int, Decimal, bool, bool]:
         """Single-flight planner guard preventing concurrent tasks from running Planner N times."""
-        if batch.rubric_json:
+        effective_router = router or self.router
+        needs_planner_fill = bool(
+            isinstance(batch.rubric_json, dict) and batch.rubric_json.get("needs_planner")
+        )
+        if batch.rubric_json and not needs_planner_fill:
             return (dict(batch.rubric_json), 0, Decimal(0), False, False)
 
         batch_key = str(batch.id)
@@ -81,7 +90,7 @@ class LangGraphResumeProcessor:
                         select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
                     )
                 ).scalar_one_or_none()
-            if existing:
+            if existing and not (isinstance(existing, dict) and existing.get("needs_planner")):
                 batch.rubric_json = dict(existing)
                 return (dict(existing), 0, Decimal(0), False, False)
 
@@ -104,7 +113,7 @@ class LangGraphResumeProcessor:
                             select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
                         )
                     ).scalar_one_or_none()
-                if existing:
+                if existing and not (isinstance(existing, dict) and existing.get("needs_planner")):
                     batch.rubric_json = dict(existing)
                     return (dict(existing), 0, Decimal(0), False, False)
 
@@ -115,27 +124,41 @@ class LangGraphResumeProcessor:
                             select(ScreeningBatch.rubric_json).where(ScreeningBatch.id == batch.id)
                         )
                     ).scalar_one_or_none()
-                if existing:
+                if existing and not (isinstance(existing, dict) and existing.get("needs_planner")):
                     batch.rubric_json = dict(existing)
                     return (dict(existing), 0, Decimal(0), False, False)
 
                 rubric, _resolved_role, tok, cost, used_fallback, degraded = await plan_batch_rubric(
-                    self.router,
+                    effective_router,
                     job_title=batch.job_title,
                     jd_text=batch.jd_text,
                     role_category=role_category,
                 )
+                # Preserve custom user weights if provided when batch was created
+                if isinstance(batch.rubric_json, dict) and batch.rubric_json.get("custom_weights"):
+                    rubric = {
+                        **rubric,
+                        "weights": dict(batch.rubric_json.get("weights") or rubric.get("weights", {})),
+                        "custom_weights": True,
+                    }
 
-                # Conditional UPDATE ... WHERE rubric_json IS NULL so concurrent writers never clobber
+                # Conditional UPDATE ... WHERE rubric_json IS NULL or needs_planner=true so concurrent writers never clobber
                 async with self.session_factory() as db_session:
-                    await db_session.execute(
-                        update(ScreeningBatch)
-                        .where(
-                            ScreeningBatch.id == batch.id,
-                            ScreeningBatch.rubric_json.is_(None),
+                    if needs_planner_fill:
+                        await db_session.execute(
+                            update(ScreeningBatch)
+                            .where(ScreeningBatch.id == batch.id)
+                            .values(rubric_json=rubric)
                         )
-                        .values(rubric_json=rubric)
-                    )
+                    else:
+                        await db_session.execute(
+                            update(ScreeningBatch)
+                            .where(
+                                ScreeningBatch.id == batch.id,
+                                ScreeningBatch.rubric_json.is_(None),
+                            )
+                            .values(rubric_json=rubric)
+                        )
                     await db_session.commit()
                     canonical = (
                         await db_session.execute(
@@ -225,7 +248,27 @@ class LangGraphResumeProcessor:
         async with self.session_factory() as db_session:
             owner_user = await db_session.get(User, owner_id) if owner_id is not None else None
             ws_obj = await db_session.get(Workspace, workspace_id) if workspace_id is not None else None
+            # Security: if batch belongs to a workspace without Team BYOK, do not bill an offboarded creator's personal key
+            if ws_obj is not None and owner_user is not None:
+                ws_prefs = ws_obj.byok_preferences_json or {}
+                ws_has_byok = bool(ws_prefs.get("byok_enabled") and ws_prefs.get("byok_api_key_enc"))
+                if not ws_has_byok:
+                    membership = (
+                        await db_session.execute(
+                            select(WorkspaceMember.id).where(
+                                WorkspaceMember.workspace_id == workspace_id,
+                                WorkspaceMember.user_id == owner_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if membership is None:
+                        owner_user = None
             byok_override, _byok_src = resolve_effective_byok_override(owner_user, ws_obj)
+            batch_billing_mode = str(getattr(batch, "billing_mode", "free") or "free")
+            if batch_billing_mode in ("personal_byok", "workspace_byok") and not byok_override:
+                raise RuntimeError(
+                    "BYOK credentials required for this batch were removed; reconnect BYOK to resume."
+                )
             rag_benchmarks = await hybrid_search_benchmarks(
                 db_session,
                 query_text=query_text,
@@ -249,23 +292,25 @@ class LangGraphResumeProcessor:
         memory_hints = [m["prompt_hint"] for m in memory_records]
         rag_ms = max(0, int((time.perf_counter() - rag_started) * 1000))
 
-        # Step 2.5: Ensure batch rubric via single-flight planner lock
+        # Step 2.5: Ensure batch rubric via single-flight planner lock (NEVER mutate shared self.router!)
         task_router = (
             TieredModelRouter(byok_override=byok_override)
             if byok_override
             else self.router
         )
-        orig_router = self.router
-        self.router = task_router
         try:
             planner_started = time.perf_counter()
-            planner_cached = bool(batch.rubric_json or checkpoint.get("rubric"))
-            initial_rubric = dict(batch.rubric_json or checkpoint.get("rubric") or {})
+            existing_rubric = batch.rubric_json or checkpoint.get("rubric") or {}
+            needs_planner = not existing_rubric or bool(
+                isinstance(existing_rubric, dict) and existing_rubric.get("needs_planner")
+            )
+            planner_cached = not needs_planner
+            initial_rubric = dict(existing_rubric) if not needs_planner else {}
             planner_tokens = 0
             planner_cost = Decimal(0)
             planner_fallback = False
             planner_degraded = False
-            if not initial_rubric:
+            if needs_planner:
                 (
                     initial_rubric,
                     planner_tokens,
@@ -273,6 +318,7 @@ class LangGraphResumeProcessor:
                     planner_fallback,
                     planner_degraded,
                 ) = await self._ensure_batch_rubric(
+                    router=task_router,
                     batch=batch,
                     role_category=role_category,
                     redis=redis,
@@ -325,8 +371,7 @@ class LangGraphResumeProcessor:
             final_state = await graph.ainvoke(initial_state)
             graph_ms = max(0, int((time.perf_counter() - graph_started) * 1000))
         finally:
-            self.router = orig_router
-            if task_router is not orig_router:
+            if task_router is not self.router:
                 await task_router.aclose()
 
         # Persist batch rubric on first run so subsequent resumes in same batch skip Planner!

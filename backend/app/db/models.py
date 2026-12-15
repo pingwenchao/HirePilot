@@ -30,7 +30,6 @@ class Base(DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (Index("idx_users_email", "email"),)
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -42,6 +41,9 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     role: Mapped[str] = mapped_column(
         String(24), nullable=False, default="user", server_default=text("'user'")
+    )
+    token_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
     free_resumes_used: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
@@ -69,10 +71,10 @@ class Workspace(Base):
     )
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     description: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    created_by: Mapped[UUID] = mapped_column(
+    created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     byok_preferences_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -116,7 +118,6 @@ class WorkspaceMember(Base):
 class WorkspaceInvite(Base):
     __tablename__ = "workspace_invites"
     __table_args__ = (
-        Index("idx_workspace_invites_code", "code"),
         Index("idx_workspace_invites_workspace", "workspace_id"),
     )
 
@@ -144,10 +145,10 @@ class WorkspaceInvite(Base):
     revoked: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
-    created_by: Mapped[UUID] = mapped_column(
+    created_by: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -156,7 +157,10 @@ class WorkspaceInvite(Base):
 
 class TaskComment(Base):
     __tablename__ = "task_comments"
-    __table_args__ = (Index("idx_task_comments_task", "task_id"),)
+    __table_args__ = (
+        Index("idx_task_comments_task", "task_id"),
+        Index("idx_task_comments_task_created", "task_id", "created_at"),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -217,7 +221,6 @@ class JobTemplate(Base):
 class ShareLink(Base):
     __tablename__ = "share_links"
     __table_args__ = (
-        Index("idx_share_links_token", "token"),
         Index("idx_share_links_owner", "owner_id"),
         Index("idx_share_links_batch", "batch_id"),
         Index("idx_share_links_workspace", "workspace_id"),
@@ -263,6 +266,8 @@ class ScreeningBatch(Base):
     __table_args__ = (
         Index("idx_screening_batches_owner", "owner_id"),
         Index("idx_screening_batches_workspace", "workspace_id"),
+        Index("idx_screening_batches_ws_created", "workspace_id", "created_at"),
+        Index("idx_screening_batches_owner_created", "owner_id", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -283,6 +288,9 @@ class ScreeningBatch(Base):
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
     rubric_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    billing_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="free", server_default=text("'free'")
+    )
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="PENDING", server_default=text("'PENDING'")
     )
@@ -319,6 +327,9 @@ class ResumeTask(Base):
         Index("idx_resume_tasks_batch", "batch_id"),
         Index("idx_resume_tasks_sha256", "file_sha256"),
         Index("idx_resume_tasks_pipeline_stage", "pipeline_stage"),
+        Index("idx_resume_tasks_status_updated", "status", "updated_at"),
+        Index("idx_resume_tasks_batch_status", "batch_id", "status"),
+        Index("idx_resume_tasks_batch_score", "batch_id", "final_score"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -389,6 +400,7 @@ class BenchmarkChunk(Base):
         Index("idx_benchmark_owner_id", "owner_id"),
         Index("idx_benchmark_workspace_id", "workspace_id"),
         Index("idx_benchmark_role_category", "role_category"),
+        Index("idx_benchmark_ws_role", "workspace_id", "role_category"),
         Index("idx_benchmark_tsv", "tsv", postgresql_using="gin"),
         Index(
             "idx_benchmark_vec",
@@ -396,6 +408,32 @@ class BenchmarkChunk(Base):
             postgresql_using="hnsw",
             postgresql_with={"m": 16, "ef_construction": 64},
             postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index(
+            "uq_benchmark_chunks_public_dedup",
+            "role_category",
+            "section_type",
+            "content_sha256",
+            unique=True,
+            postgresql_where=text("owner_id IS NULL AND workspace_id IS NULL"),
+        ),
+        Index(
+            "uq_benchmark_chunks_personal_dedup",
+            "owner_id",
+            "role_category",
+            "section_type",
+            "content_sha256",
+            unique=True,
+            postgresql_where=text("owner_id IS NOT NULL AND workspace_id IS NULL"),
+        ),
+        Index(
+            "uq_benchmark_chunks_workspace_dedup",
+            "workspace_id",
+            "role_category",
+            "section_type",
+            "content_sha256",
+            unique=True,
+            postgresql_where=text("workspace_id IS NOT NULL"),
         ),
         UniqueConstraint(
             "owner_id",

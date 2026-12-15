@@ -8,6 +8,8 @@ from typing import Any
 import pdfplumber
 from pypdf import PdfReader
 
+from app.config import get_settings
+
 DOCX_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 DOCX_MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
 
@@ -79,9 +81,10 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
         return data.decode("utf-8", errors="ignore").strip()
 
     pages_text: list[str] = []
+    max_pages = max(1, get_settings().max_pdf_pages)
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
-            for page in pdf.pages:
+            for page in pdf.pages[:max_pages]:
                 parts: list[str] = []
                 page_text = (page.extract_text(x_tolerance=2, y_tolerance=2) or "").strip()
                 if page_text:
@@ -108,7 +111,7 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
     # Fallback to pypdf if pdfplumber returned empty text; never decode raw %PDF binary as UTF-8
     try:
         reader = PdfReader(io.BytesIO(data))
-        pypdf_pages = [(page.extract_text() or "").strip() for page in reader.pages]
+        pypdf_pages = [(page.extract_text() or "").strip() for page in reader.pages[:max_pages]]
         return "\n\n".join(p for p in pypdf_pages if p).strip()
     except Exception:  # noqa: BLE001
         return ""
@@ -138,7 +141,11 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
             info = zf.getinfo("word/document.xml")
             if info.file_size > DOCX_MAX_UNCOMPRESSED_BYTES:
                 raise ValueError("DOCX word/document.xml exceeds max safe uncompressed limit.")
-            xml_bytes = zf.read("word/document.xml")
+            # Stream-read with a hard byte bound to defeat spoofed ZIP file_size headers (Zip Bombs)
+            with zf.open("word/document.xml") as doc_file:
+                xml_bytes = doc_file.read(DOCX_MAX_UNCOMPRESSED_BYTES + 1)
+            if len(xml_bytes) > DOCX_MAX_UNCOMPRESSED_BYTES:
+                raise ValueError("DOCX word/document.xml exceeds max safe uncompressed limit.")
     except ValueError:
         raise
     except (zipfile.BadZipFile, OSError, KeyError):
@@ -176,7 +183,7 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
 def extract_text_from_file(file_path: str | Path) -> str:
     path = Path(file_path)
     if not path.exists():
-        return ""
+        raise FileNotFoundError(f"Resume file not found: {path.name}")
     raw_bytes = path.read_bytes()
     suffix = path.suffix.lower()
     if suffix == ".docx" or raw_bytes[:4] == b"PK\x03\x04":

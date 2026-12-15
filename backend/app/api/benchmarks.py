@@ -1,18 +1,21 @@
+import logging
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, get_current_user, require_scope_write
+from app.auth.rate_limit import enforce_rate_limit
 from app.db.models import BenchmarkChunk, User, WorkspaceMember
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingServiceError
 from app.rag.retriever import import_benchmark_chunks
 from app.schemas import BenchmarkItemOut, BenchmarkListResponse
 
+logger = logging.getLogger("hirepilot.api.benchmarks")
 router = APIRouter(prefix="/api/v1/benchmarks", tags=["benchmarks"])
 
 
@@ -41,10 +44,12 @@ class BenchmarkImportResponse(BaseModel):
 )
 async def import_benchmarks(
     payload: BenchmarkImportRequest,
+    request: Request,
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BenchmarkImportResponse:
     require_scope_write(scope)
+    await enforce_rate_limit(request, bucket="embedding_write", max_requests=20, window_seconds=600)
     if not payload.items:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -58,9 +63,10 @@ async def import_benchmarks(
             workspace_id=scope.workspace_id,
         )
     except EmbeddingServiceError as exc:
+        logger.warning("Benchmark embedding import failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail="Embedding service is temporarily unavailable. Please retry shortly.",
         ) from exc
     skipped = max(0, len(payload.items) - len(ids))
     return BenchmarkImportResponse(
@@ -76,6 +82,7 @@ async def list_benchmarks(
     db: Annotated[AsyncSession, Depends(get_db)],
     role_category: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BenchmarkListResponse:
     public_cond = and_(BenchmarkChunk.owner_id.is_(None), BenchmarkChunk.workspace_id.is_(None))
     if scope.workspace_id is not None:
@@ -89,14 +96,18 @@ async def list_benchmarks(
         select(BenchmarkChunk)
         .where(or_(public_cond, owned_cond))
         .order_by(desc(BenchmarkChunk.created_at))
-        .limit(limit)
+        .offset(offset)
+        .limit(limit + 1)
     )
     if role_category:
         stmt = stmt.where(BenchmarkChunk.role_category == role_category)
     result = await db.execute(stmt)
-    rows = result.scalars().all()
+    all_rows = list(result.scalars().all())
+    has_more = len(all_rows) > limit
+    rows = all_rows[:limit]
     return BenchmarkListResponse(
         count=len(rows),
+        has_more=has_more,
         items=[
             BenchmarkItemOut(
                 id=str(r.id),
