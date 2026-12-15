@@ -6,24 +6,40 @@ export function BrandLogo({ className = "h-7 w-7" }: { className?: string }) {
       viewBox="0 0 32 32"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={className}
+      className={`block shrink-0 ${className}`}
       aria-hidden="true"
     >
       <rect
         width="32"
         height="32"
-        rx="8"
-        className="fill-[#1D1D1F] dark:fill-[#F5F5F7]"
+        rx="7"
+        className="fill-[#09090B] dark:fill-[#FAFAFA]"
+      />
+      <rect
+        x="8.5"
+        y="8"
+        width="3"
+        height="16"
+        rx="1"
+        className="fill-white dark:fill-[#09090B]"
+      />
+      <rect
+        x="20.5"
+        y="8"
+        width="3"
+        height="16"
+        rx="1"
+        className="fill-white dark:fill-[#09090B]"
       />
       <path
-        d="M16 7.5L23.5 22.5L16 18.6L8.5 22.5L16 7.5Z"
-        className="fill-white dark:fill-[#1D1D1F]"
+        d="M11.5 18.2L20.5 12.2V15.4L11.5 21.4V18.2Z"
+        className="fill-white dark:fill-[#09090B]"
       />
       <circle
         cx="16"
-        cy="23.2"
-        r="1.35"
-        className="fill-white dark:fill-[#1D1D1F]"
+        cy="9.75"
+        r="1.45"
+        className="fill-white dark:fill-[#09090B]"
       />
     </svg>
   );
