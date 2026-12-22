@@ -13,7 +13,7 @@ export function BrandLogo({ className = "h-7 w-7" }: { className?: string }) {
         width="32"
         height="32"
         rx="7"
-        className="fill-[#09090B] dark:fill-[#FAFAFA]"
+        className="fill-[#0B0D12] dark:fill-[#F5F7FA]"
       />
       <rect
         x="8.5"
@@ -21,7 +21,7 @@ export function BrandLogo({ className = "h-7 w-7" }: { className?: string }) {
         width="3"
         height="16"
         rx="1"
-        className="fill-white dark:fill-[#09090B]"
+        className="fill-white dark:fill-[#0B0D12]"
       />
       <rect
         x="20.5"
@@ -29,17 +29,17 @@ export function BrandLogo({ className = "h-7 w-7" }: { className?: string }) {
         width="3"
         height="16"
         rx="1"
-        className="fill-white dark:fill-[#09090B]"
+        className="fill-white dark:fill-[#0B0D12]"
       />
       <path
         d="M11.5 18.2L20.5 12.2V15.4L11.5 21.4V18.2Z"
-        className="fill-white dark:fill-[#09090B]"
+        className="fill-white dark:fill-[#0B0D12]"
       />
       <circle
         cx="16"
         cy="9.75"
         r="1.45"
-        className="fill-white dark:fill-[#09090B]"
+        className="fill-white dark:fill-[#0B0D12]"
       />
     </svg>
   );

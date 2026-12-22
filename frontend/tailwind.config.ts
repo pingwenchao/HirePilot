@@ -11,7 +11,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
-          "Inter",
+          "var(--font-geist-sans)",
           "PingFang SC",
           "Microsoft YaHei",
           "system-ui",
@@ -21,13 +21,17 @@ const config: Config = {
           "sans-serif",
         ],
         mono: [
-          "JetBrains Mono",
+          "var(--font-geist-mono)",
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",
           "Consolas",
           "monospace",
         ],
+      },
+      boxShadow: {
+        "card-sm": "var(--hp-shadow-card)",
+        popover: "var(--hp-shadow-popover)",
       },
     },
   },

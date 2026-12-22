@@ -14,9 +14,7 @@ import {
   Plus,
   Settings,
   Sun,
-  User as UserIcon,
   UserPlus,
-  Users,
 } from "lucide-react";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -192,7 +190,7 @@ export function AppHeader() {
       <div
         className={`absolute ${
           alignRight ? "right-0" : "left-0"
-        } z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-black/[0.08] bg-white p-1.5 shadow-xl dark:border-white/[0.12] dark:bg-[#111113]`}
+        } z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-1.5 shadow-popover`}
       >
         <button
           type="button"
@@ -200,20 +198,20 @@ export function AppHeader() {
             selectWorkspace(null);
             setWsMenuOpen(false);
           }}
-          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
         >
           <span className="inline-flex items-center gap-2">
-            <UserIcon className="h-3.5 w-3.5 text-[#71717A]" />
+            <span className="h-2 w-2 rounded-full bg-[var(--hp-text-tertiary)]" />
             <span>{t.wsPersonal}</span>
           </span>
           {!activeWorkspaceId && (
-            <Check className="h-3.5 w-3.5 text-[#09090B] dark:text-[#FAFAFA]" />
+            <Check className="h-3.5 w-3.5 text-[var(--hp-accent)]" />
           )}
         </button>
 
         {workspaces.length > 0 && (
-          <div className="mt-1 border-t border-black/[0.06] pt-1 dark:border-white/[0.08]">
-            <div className="px-3 py-1 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+          <div className="mt-1 border-t border-[var(--hp-border-subtle)] pt-1">
+            <div className="px-3 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--hp-text-tertiary)]">
               {t.wsMenuHeader}
             </div>
             {workspaces.map((ws) => (
@@ -224,14 +222,14 @@ export function AppHeader() {
                   selectWorkspace(ws.id);
                   setWsMenuOpen(false);
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <Users className="h-3.5 w-3.5 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--hp-accent)]" />
                   <span className="truncate">{ws.name}</span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1.5">
-                  <span className="rounded-md bg-[#F4F4F5] px-1.5 py-0.5 text-[12px] text-[#71717A] dark:bg-white/[0.08] dark:text-[#A1A1AA]">
+                  <span className="rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-text-secondary)]">
                     {ws.role === "owner"
                       ? t.wsRoleOwner
                       : ws.role === "viewer"
@@ -239,7 +237,7 @@ export function AppHeader() {
                         : t.wsRoleMember}
                   </span>
                   {activeWorkspaceId === ws.id && (
-                    <Check className="h-3.5 w-3.5 text-[#09090B] dark:text-[#FAFAFA]" />
+                    <Check className="h-3.5 w-3.5 text-[var(--hp-accent)]" />
                   )}
                 </span>
               </button>
@@ -247,7 +245,7 @@ export function AppHeader() {
           </div>
         )}
 
-        <div className="mt-1 space-y-0.5 border-t border-black/[0.06] pt-1 dark:border-white/[0.08]">
+        <div className="mt-1 space-y-0.5 border-t border-[var(--hp-border-subtle)] pt-1">
           {activeWorkspace && (
             <button
               type="button"
@@ -257,9 +255,9 @@ export function AppHeader() {
                 setWsModalTab("members");
                 setWsModalOpen(true);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
             >
-              <Settings className="h-3.5 w-3.5 text-[#71717A]" />
+              <Settings className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
               <span>
                 {t.wsSettingsBtn} (
                 {activeRole === "owner"
@@ -278,9 +276,9 @@ export function AppHeader() {
               setWsModalMode("create");
               setWsModalOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 text-[var(--hp-accent)]" />
             <span>{t.wsCreateBtn}</span>
           </button>
           <button
@@ -290,9 +288,9 @@ export function AppHeader() {
               setWsModalMode("join");
               setWsModalOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
           >
-            <UserPlus className="h-3.5 w-3.5 text-[#71717A]" />
+            <UserPlus className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
             <span>{t.wsJoinBtn}</span>
           </button>
         </div>
@@ -301,21 +299,26 @@ export function AppHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 min-h-14 border-b border-black/[0.07] bg-white/85 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#09090B]/85">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
+      <header className="sticky top-0 z-40 min-h-14 border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)]/90 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 max-w-[1232px] items-center justify-between gap-2 px-4 sm:gap-3 sm:px-8">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <Link href="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-              <BrandLogo className="h-7 w-7" />
-              <span className="whitespace-nowrap text-[17px] font-semibold leading-none tracking-[-0.02em] text-[#09090B] dark:text-[#FAFAFA]">
+              <BrandLogo className="h-[26px] w-[26px]" />
+              <span className="whitespace-nowrap text-[15px] font-semibold leading-none tracking-[-0.02em] text-[var(--hp-text-primary)]">
                 {t.brandName}
               </span>
+              {!isAuthenticated && (
+                <span className="hidden rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.06em] text-[var(--hp-text-tertiary)] sm:inline-flex">
+                  WORKBENCH
+                </span>
+              )}
             </Link>
 
             {showNav && (
               <>
                 <span
                   aria-hidden="true"
-                  className="hidden select-none text-[14px] text-black/20 sm:inline dark:text-white/20"
+                  className="hidden select-none text-[13px] text-[var(--hp-border-strong)] sm:inline"
                 >
                   /
                 </span>
@@ -325,30 +328,30 @@ export function AppHeader() {
                     aria-label={t.wsSwitchLabel}
                     aria-expanded={wsMenuOpen}
                     onClick={() => setWsMenuOpen((prev) => !prev)}
-                    className="inline-flex h-8 max-w-[160px] items-center gap-1.5 rounded-lg px-2 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/[0.04] md:max-w-[180px] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+                    className="inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)]"
                   >
-                    {activeWorkspace ? (
-                      <Users className="h-3.5 w-3.5 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
-                    ) : (
-                      <UserIcon className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
-                    )}
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        activeWorkspace ? "bg-[var(--hp-accent)]" : "bg-[var(--hp-text-tertiary)]"
+                      }`}
+                    />
                     <span className="truncate">
                       {activeWorkspace ? activeWorkspace.name : t.wsPersonal}
                     </span>
-                    <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[var(--hp-text-tertiary)]" />
                   </button>
                   {renderWorkspaceDropdown(false)}
                 </div>
 
-                <nav className="ml-2 hidden h-14 items-center gap-1 md:flex">
+                <nav className="ml-1.5 hidden items-center gap-1 md:flex">
                   {navItems.map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}
-                      className={`inline-flex h-14 items-center whitespace-nowrap border-b-2 px-3 text-[14px] leading-[1.4] transition ${
+                      className={`inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2.5 text-[13px] leading-[1.4] transition ${
                         item.active
-                          ? "border-[#09090B] font-medium text-[#09090B] dark:border-[#FAFAFA] dark:text-[#FAFAFA]"
-                          : "border-transparent text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                          ? "bg-[var(--hp-bg-subtle)] font-semibold text-[var(--hp-text-primary)]"
+                          : "font-medium text-[var(--hp-text-secondary)] hover:bg-[var(--hp-bg-subtle)]/60 hover:text-[var(--hp-text-primary)]"
                       }`}
                     >
                       {item.label}
@@ -363,9 +366,9 @@ export function AppHeader() {
             {!isAuthenticated && sysState === "offline" && (
               <span
                 title={t.statusOffline}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-300/70 bg-rose-50 px-2 text-[12px] leading-[1.4] font-medium text-rose-700 dark:border-rose-800/50 dark:bg-rose-950/40 dark:text-rose-300"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--hp-danger-fg)]/20 bg-[var(--hp-danger-bg)] px-2.5 text-[11px] font-medium leading-[1.4] text-[var(--hp-danger-fg)]"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--hp-danger-fg)]" />
                 <span className="hidden sm:inline">{t.statusOffline}</span>
               </span>
             )}
@@ -374,15 +377,27 @@ export function AppHeader() {
               <button
                 type="button"
                 onClick={openQuotaTarget}
-                className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] leading-[1.4] font-medium transition sm:inline-flex ${
-                  quotaSummary.byokUnlocked
-                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/70 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-300"
-                    : quotaSummary.low
-                      ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-300"
-                      : "border-black/[0.08] bg-white text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-medium leading-[1.4] transition sm:inline-flex ${
+                  quotaSummary.teamByok
+                    ? "border-[var(--hp-accent)]/25 bg-[var(--hp-accent-soft)] text-[var(--hp-accent)] hover:opacity-90"
+                    : quotaSummary.byokUnlocked
+                      ? "border-[var(--hp-success-fg)]/20 bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)] hover:opacity-90"
+                      : quotaSummary.low
+                        ? "border-[var(--hp-warn-fg)]/25 bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)] hover:opacity-90"
+                        : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] text-[var(--hp-text-secondary)] hover:border-[var(--hp-border-strong)] hover:text-[var(--hp-text-primary)]"
                 }`}
               >
-                <KeyRound className="h-3.5 w-3.5" />
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    quotaSummary.teamByok
+                      ? "bg-[var(--hp-accent)]"
+                      : quotaSummary.byokUnlocked
+                        ? "bg-[var(--hp-success-fg)]"
+                        : quotaSummary.low
+                          ? "bg-[var(--hp-warn-fg)]"
+                          : "bg-[var(--hp-text-tertiary)]"
+                  }`}
+                />
                 <span className="tabular-nums whitespace-nowrap">{quotaSummary.label}</span>
               </button>
             )}
@@ -392,9 +407,9 @@ export function AppHeader() {
               onClick={toggleLocale}
               aria-label={t.switchLangTitle}
               title={t.switchLangTitle}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-[#F4F4F5] sm:min-w-[60px] sm:px-2.5 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)] hover:text-[var(--hp-text-primary)] sm:min-w-[58px] sm:px-2.5"
             >
-              <Languages className="h-3.5 w-3.5 shrink-0 text-[#71717A] dark:text-[#A1A1AA]" />
+              <Languages className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-tertiary)]" />
               <span className="whitespace-nowrap">{t.switchLangBtn}</span>
             </button>
 
@@ -403,7 +418,7 @@ export function AppHeader() {
               onClick={toggleTheme}
               aria-label={theme === "dark" ? t.switchThemeLight : t.switchThemeDark}
               title={theme === "dark" ? t.switchThemeLight : t.switchThemeDark}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-black/[0.08] bg-white text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#A1A1AA] dark:hover:bg-white/[0.06] dark:hover:text-[#FAFAFA]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)] hover:text-[var(--hp-text-primary)]"
             >
               {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
@@ -413,49 +428,49 @@ export function AppHeader() {
                 <button
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white pl-1.5 pr-2 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] pl-1 pr-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)]"
                 >
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#09090B] text-[12px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--hp-action-bg)] font-mono text-[11px] font-semibold text-[var(--hp-action-fg)]">
                     {initials}
                   </span>
                   <span className="hidden max-w-[96px] truncate sm:inline">{user.name}</span>
                   {user.role === "guest" && (
-                    <span className="hidden rounded-md bg-[#F4F4F5] px-1.5 py-0.5 text-[12px] text-[#52525B] sm:inline dark:bg-white/[0.08] dark:text-[#A1A1AA]">
+                    <span className="hidden rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--hp-text-secondary)] sm:inline">
                       {t.guestTag}
                     </span>
                   )}
-                  <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--hp-text-tertiary)]" />
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-black/[0.08] bg-white p-1.5 shadow-xl dark:border-white/[0.12] dark:bg-[#111113]">
-                    <div className="border-b border-black/[0.06] px-3 py-2 dark:border-white/[0.08]">
+                  <div className="absolute right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-1.5 shadow-popover">
+                    <div className="border-b border-[var(--hp-border-subtle)] px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <span className="truncate text-[13px] font-semibold leading-[1.4] text-[var(--hp-text-primary)]">
                           {user.name}
                         </span>
                         {user.preferences.byok_enabled ? (
-                          <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[12px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-success-fg)]">
                             {t.byokActiveTag}
                           </span>
                         ) : user.role === "guest" ? (
-                          <span className="shrink-0 rounded-md bg-[#F4F4F5] px-1.5 py-0.5 text-[12px] text-[#52525B] dark:bg-white/[0.08] dark:text-[#A1A1AA]">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
                             {t.guestTag}
                           </span>
                         ) : null}
                       </div>
-                      <div className="truncate text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                      <div className="truncate text-[12px] leading-[1.4] text-[var(--hp-text-tertiary)]">
                         {user.email || t.guestTag}
                       </div>
                       {sysState !== "checking" && (
-                        <div className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[11px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
                               sysState === "offline"
-                                ? "bg-rose-500"
+                                ? "bg-[var(--hp-danger-fg)]"
                                 : quotaSummary?.byokUnlocked || sysState === "ok-live"
-                                  ? "bg-emerald-500"
-                                  : "bg-[#09090B] dark:bg-[#FAFAFA]"
+                                  ? "bg-[var(--hp-success-fg)]"
+                                  : "bg-[var(--hp-accent)]"
                             }`}
                           />
                           <span>
@@ -480,10 +495,10 @@ export function AppHeader() {
                           setMenuOpen(false);
                           openQuotaTarget();
                         }}
-                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left font-mono text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                       >
                         <span className="inline-flex items-center gap-2">
-                          <KeyRound className="h-3.5 w-3.5 text-[#71717A]" />
+                          <KeyRound className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
                           <span className="tabular-nums">{quotaSummary.label}</span>
                         </span>
                       </button>
@@ -496,9 +511,9 @@ export function AppHeader() {
                         setSettingsTab("profile");
                         setSettingsOpen(true);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] leading-[1.4] text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                     >
-                      <Settings className="h-4 w-4 text-[#71717A]" />
+                      <Settings className="h-4 w-4 text-[var(--hp-text-tertiary)]" />
                       <span>{t.navAccountSettings}</span>
                     </button>
 
@@ -507,10 +522,10 @@ export function AppHeader() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={() => setMenuOpen(false)}
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[14px] leading-[1.4] text-[#09090B] hover:bg-[#F4F4F5] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13px] leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                     >
                       <span className="inline-flex items-center gap-2">
-                        <ArrowUpRight className="h-4 w-4 text-[#71717A]" />
+                        <ArrowUpRight className="h-4 w-4 text-[var(--hp-text-tertiary)]" />
                         <span>{t.navApiDocs}</span>
                       </span>
                     </a>
@@ -521,7 +536,7 @@ export function AppHeader() {
                         setMenuOpen(false);
                         logout();
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] leading-[1.4] text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] leading-[1.4] text-[var(--hp-danger-fg)] transition hover:bg-[var(--hp-danger-bg)]"
                     >
                       <LogOut className="h-4 w-4" />
                       <span>{t.navSignOut}</span>
@@ -535,40 +550,40 @@ export function AppHeader() {
 
         {/* Compact mobile sub-bar: Workspace Switcher (left, < sm) + scrollable Nav Tabs */}
         {showNav && (
-          <div className="flex items-center gap-2 border-t border-black/[0.05] bg-white/95 px-4 py-1.5 dark:border-white/[0.06] dark:bg-[#09090B]/95 md:hidden">
+          <div className="flex items-center gap-2 border-t border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)]/95 px-4 py-1.5 md:hidden">
             <div ref={wsMobileRef} className="relative shrink-0 sm:hidden">
               <button
                 type="button"
                 aria-label={t.wsSwitchLabel}
                 aria-expanded={wsMenuOpen}
                 onClick={() => setWsMenuOpen((prev) => !prev)}
-                className="inline-flex h-7 max-w-[132px] items-center gap-1 rounded-lg border border-black/[0.08] bg-[#F4F4F5] px-2 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
+                className="inline-flex h-7 max-w-[116px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)]"
               >
-                {activeWorkspace ? (
-                  <Users className="h-3 w-3 shrink-0" />
-                ) : (
-                  <UserIcon className="h-3 w-3 shrink-0 text-[#71717A]" />
-                )}
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    activeWorkspace ? "bg-[var(--hp-accent)]" : "bg-[var(--hp-text-tertiary)]"
+                  }`}
+                />
                 <span className="truncate">
                   {activeWorkspace ? activeWorkspace.name : t.wsPersonal}
                 </span>
-                <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--hp-text-tertiary)]" />
               </button>
               {renderWorkspaceDropdown(false)}
             </div>
             <span
               aria-hidden="true"
-              className="h-4 w-px shrink-0 bg-black/[0.08] sm:hidden dark:bg-white/[0.1]"
+              className="h-4 w-px shrink-0 bg-[var(--hp-border-subtle)] sm:hidden"
             />
             <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {navItems.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] leading-[1.4] ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] leading-[1.4] transition ${
                     item.active
-                      ? "bg-[#09090B] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
-                      : "text-[#71717A] dark:text-[#A1A1AA]"
+                      ? "bg-[var(--hp-bg-subtle)] font-semibold text-[var(--hp-text-primary)]"
+                      : "text-[var(--hp-text-secondary)]"
                   }`}
                 >
                   {item.label}
