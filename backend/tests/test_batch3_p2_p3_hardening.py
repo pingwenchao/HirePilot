@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from app.agent.graph import normalize_role_category
 from app.api.auth import (
     ByokTestRequest,
     LoginRequest,
@@ -42,6 +43,7 @@ from app.api.workspaces import (
 )
 from app.auth.deps import ActiveScope
 from app.auth.security import encrypt_secret, validate_runtime_security
+from app.db.models import ScreeningBatch
 from app.main import SecurityHeadersMiddleware
 from app.worker import ResumeWorker
 
@@ -464,3 +466,9 @@ def test_worker_sweeper_recovers_stuck_mid_stage_task_without_lock():
         assert not any("enqueued:" in k for k in checked_keys)
 
     asyncio.run(_run())
+
+
+def test_ci_regressions_jsonb_none_as_null_and_snake_case_role_norm():
+    assert ScreeningBatch.__table__.c.rubric_json.type.none_as_null is True
+    assert normalize_role_category("agent_p4_ab12") == "agent"
+    assert normalize_role_category("fullstack_engineer") == "fullstack"

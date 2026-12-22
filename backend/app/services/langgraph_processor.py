@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import redis.asyncio as aioredis
-from sqlalchemy import select, update
+from sqlalchemy import Text, cast, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
@@ -166,7 +166,10 @@ class LangGraphResumeProcessor:
                             update(ScreeningBatch)
                             .where(
                                 ScreeningBatch.id == batch.id,
-                                ScreeningBatch.rubric_json.is_(None),
+                                or_(
+                                    ScreeningBatch.rubric_json.is_(None),
+                                    cast(ScreeningBatch.rubric_json, Text) == "null",
+                                ),
                             )
                             .values(rubric_json=rubric)
                         )

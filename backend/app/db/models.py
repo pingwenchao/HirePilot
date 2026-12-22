@@ -287,7 +287,9 @@ class ScreeningBatch(Base):
     )
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
-    rubric_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    rubric_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     billing_mode: Mapped[str] = mapped_column(
         String(24), nullable=False, default="free", server_default=text("'free'")
     )

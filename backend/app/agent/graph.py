@@ -144,7 +144,7 @@ def normalize_role_category(
     cleaned = (raw or "").strip().lower().replace("-", "_").replace(" ", "_")
     if cleaned in CANONICAL_ROLE_CATEGORIES:
         return cleaned
-    inferred = infer_role_category(f"{raw or ''} {job_title}", jd_text)
+    inferred = infer_role_category(f"{cleaned.replace('_', ' ')} {job_title}", jd_text)
     return inferred if inferred in CANONICAL_ROLE_CATEGORIES else "backend"
 
 
@@ -483,13 +483,14 @@ def _detect_inflation_signals(
 ) -> list[dict[str, str]]:
     flags: list[dict[str, str]] = []
     has_metrics = bool(METRIC_EVIDENCE_RE.search(raw_text))
+    tech_count = len({m.lower() for m in HARD_TECH_RE.findall(raw_text)})
 
     for pattern in TUTORIAL_CLONE_PATTERNS:
         for match in pattern.finditer(raw_text):
             if _is_anti_inflation_context(raw_text, match.start()):
                 continue
             matched_txt = match.group(0)
-            severity = "high" if not has_metrics else "medium"
+            severity = "high" if (not has_metrics or tech_count <= 2) else "medium"
             reason = (
                 f"检测到疑似教学/CRUD 模板项目信号：'{matched_txt}'。"
                 if lang == "zh"
@@ -526,7 +527,6 @@ def _detect_inflation_signals(
             )
             break
 
-    tech_count = len({m.lower() for m in HARD_TECH_RE.findall(raw_text)})
     if not has_metrics and len(raw_text) > 120:
         flags.append(
             {
