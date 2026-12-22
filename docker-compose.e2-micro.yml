@@ -41,9 +41,9 @@ services:
       - "--appendonly"
       - "yes"
       - "--maxmemory"
-      - "64mb"
+      - "72mb"
       - "--maxmemory-policy"
-      - "volatile-lru"
+      - "noeviction"
     volumes:
       - redis_data:/data
     mem_limit: 96m

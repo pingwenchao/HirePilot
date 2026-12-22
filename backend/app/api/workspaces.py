@@ -16,7 +16,12 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import build_quota_exceeded_exception, get_current_user, get_user_quota
+from app.auth.deps import (
+    build_quota_exceeded_exception,
+    get_current_user,
+    get_user_quota,
+    is_valid_byok_api_key,
+)
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import SecretDecryptError, decrypt_secret, encrypt_secret, mask_api_key
 from app.config import get_settings
@@ -30,6 +35,7 @@ from app.mcp_tools.ssrf import (
     validate_public_api_base_url_target_async,
 )
 from app.queue.streams import purge_workspace_parse_cache
+from app.router.model_router import _is_reasoning_model
 from app.schemas import (
     ByokTestResponse,
     PublicInvitePreviewOut,
@@ -83,7 +89,7 @@ class WorkspaceInviteCreateRequest(BaseModel):
 
 
 class WorkspaceJoinRequest(BaseModel):
-    code: str = Field(..., min_length=4, max_length=64)
+    code: str = Field(..., min_length=4, max_length=512)
 
 
 def _sanitize_ws_byok(raw: dict[str, Any] | None) -> WorkspaceByokOut:
@@ -313,6 +319,18 @@ async def update_workspace(
         b = payload.byok
         if b.byok_base_url is not None:
             clean_url = b.byok_base_url.strip()
+            saved_url = str(prefs.get("byok_base_url") or "").strip().rstrip("/")
+            has_fresh_key = bool(b.byok_api_key and b.byok_api_key.strip())
+            if (
+                prefs.get("byok_api_key_enc")
+                and not b.clear_byok_key
+                and not has_fresh_key
+                and clean_url.rstrip("/") != saved_url
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Re-enter your API key when changing the Base URL.",
+                )
             if clean_url:
                 try:
                     clean_url = await validate_public_api_base_url_async(clean_url)
@@ -331,6 +349,11 @@ async def update_workspace(
             prefs["byok_enabled"] = False
         elif b.byok_api_key is not None and b.byok_api_key.strip():
             raw_key = b.byok_api_key.strip()
+            if not is_valid_byok_api_key(raw_key):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter a real provider API key (placeholder prefixes like 'your_' are not allowed).",
+                )
             prefs["byok_api_key_enc"] = encrypt_secret(raw_key)
             prefs["byok_key_hint"] = mask_api_key(raw_key)
             if b.byok_enabled is None:
@@ -363,10 +386,26 @@ async def test_workspace_byok(
     ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
 
     prefs = ws.byok_preferences_json if isinstance(ws.byok_preferences_json, dict) else {}
-    base_url = (payload.base_url or str(prefs.get("byok_base_url") or "")).strip() or "https://api.openai.com/v1"
+    saved_base = (
+        str(prefs.get("byok_base_url") or "").strip() or "https://api.openai.com/v1"
+    ).rstrip("/")
+    requested_base = (payload.base_url or "").strip()
+    api_key = (payload.api_key or "").strip()
+
+    if api_key and not is_valid_byok_api_key(api_key):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a real provider API key (placeholder prefixes like 'your_' are not allowed).",
+        )
+    if not api_key and requested_base and requested_base.rstrip("/") != saved_base:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter your API key again when testing a different Base URL.",
+        )
+
+    base_url = requested_base or saved_base
     model = (payload.model or str(prefs.get("byok_model") or "")).strip() or "gpt-4o-mini"
 
-    api_key = (payload.api_key or "").strip()
     if not api_key:
         enc_key = str(prefs.get("byok_api_key_enc") or "").strip()
         if enc_key:
@@ -399,12 +438,14 @@ async def test_workspace_byok(
     )
     started = time.perf_counter()
     try:
-        await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "Reply with OK"}],
-            max_tokens=8,
-            temperature=0,
-        )
+        call_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": "Reply with OK"}],
+            "max_tokens": 8,
+        }
+        if not _is_reasoning_model(model):
+            call_kwargs["temperature"] = 0
+        await client.chat.completions.create(**call_kwargs)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -432,6 +473,7 @@ async def delete_workspace(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
     batch_ids = list(
         (
@@ -462,9 +504,9 @@ async def update_member_role(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
-    ws, actor = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
-    # Serialize owner demotions to guarantee a workspace can never become ownerless
+    # Lock workspace before membership check to prevent TOCTOU RBAC races & ownerless states
     await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
+    ws, actor = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
     target = (
         await db.execute(
             select(WorkspaceMember).where(
@@ -507,13 +549,13 @@ async def remove_member(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     is_self = member_user_id == current_user.id
+    await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     _ws, _actor = await _require_membership(
         db,
         workspace_id,
         current_user.id,
         owner_only=not is_self,
     )
-    await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     target = (
         await db.execute(
             select(WorkspaceMember).where(

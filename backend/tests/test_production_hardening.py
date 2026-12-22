@@ -601,6 +601,8 @@ async def test_hybrid_search_includes_role_category_and_rerun_resets_cleared_byo
         status="COMPLETED",
     )
 
+    batch_id_res = MagicMock()
+    batch_id_res.scalar_one_or_none.return_value = bid
     task_res = MagicMock()
     task_res.scalar_one_or_none.return_value = task
     batch_res = MagicMock()
@@ -611,7 +613,7 @@ async def test_hybrid_search_includes_role_category_and_rerun_resets_cleared_byo
     cnt2.scalar_one.return_value = 0
 
     db = MagicMock()
-    db.execute = AsyncMock(side_effect=[task_res, batch_res, cnt1, cnt2])
+    db.execute = AsyncMock(side_effect=[batch_id_res, batch_res, task_res, cnt1, cnt2])
     db.flush = AsyncMock()
     db.commit = AsyncMock()
 

@@ -11,7 +11,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import PROMPT_INJECTION_GUARD, escape_resume_delimiters, infer_role_category
+from app.agent.graph import (
+    PROMPT_INJECTION_GUARD,
+    escape_resume_delimiters,
+    infer_role_category,
+    normalize_role_category,
+)
 from app.agent.memory import list_task_feedback, store_calibration_feedback
 from app.auth.deps import (
     ActiveScope,
@@ -20,6 +25,7 @@ from app.auth.deps import (
     get_active_scope,
     get_current_user,
     get_user_from_header_or_resource_token,
+    resolve_batch_access,
     resolve_effective_byok_override,
     verify_batch_access,
 )
@@ -58,6 +64,7 @@ logger = logging.getLogger("hirepilot.api.tasks")
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 
 VALID_PIPELINE_STAGES = frozenset({"NEW", "SHORTLISTED", "INTERVIEWING", "OFFER", "REJECTED"})
+ACTIVE_TASK_STATUSES = frozenset({"PENDING", "PARSING", "ANALYZING", "VERIFYING", "REFLECTING"})
 INLINE_MEDIA_TYPES: dict[str, str] = {
     ".pdf": "application/pdf",
     ".txt": "text/plain; charset=utf-8",
@@ -238,8 +245,20 @@ async def get_task_detail(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskDetailResponse:
-    task, _batch, _ws = await _get_accessible_task_and_batch(db, task_id, current_user)
-    return TaskDetailResponse.model_validate(task)
+    row = (
+        await db.execute(
+            select(ResumeTask, ScreeningBatch)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(ResumeTask.id == task_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    task, batch = row
+    _ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    return TaskDetailResponse.model_validate(task).model_copy(
+        update={"workspace_id": batch.workspace_id, "effective_role": effective_role}
+    )
 
 
 @router.get("/{task_id}/file")
@@ -277,6 +296,7 @@ async def get_task_original_file(
         headers={
             "Content-Disposition": f'inline; filename="{ascii_name}"',
             "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
         },
     )
 
@@ -291,6 +311,21 @@ async def rerun_task(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TaskRerunResponse:
+    # Canonical lock order: ScreeningBatch (FOR UPDATE) BEFORE ResumeTask (FOR UPDATE)
+    batch_id = (
+        await db.execute(select(ResumeTask.batch_id).where(ResumeTask.id == task_id))
+    ).scalar_one_or_none()
+    if batch_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    batch_res = await db.execute(
+        select(ScreeningBatch)
+        .where(ScreeningBatch.id == batch_id)
+        .with_for_update()
+    )
+    batch = batch_res.scalar_one_or_none()
+    ws = await verify_batch_access(db, batch, current_user, require_write=True)
+
     task_res = await db.execute(
         select(ResumeTask).where(ResumeTask.id == task_id).with_for_update()
     )
@@ -298,24 +333,33 @@ async def rerun_task(
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
-    batch_res = await db.execute(
-        select(ScreeningBatch)
-        .where(ScreeningBatch.id == task.batch_id)
-        .with_for_update()
-    )
-    batch = batch_res.scalar_one_or_none()
-    ws = await verify_batch_access(db, batch, current_user, require_write=True)
+    if task.status in ACTIVE_TASK_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Task is currently {task.status} and cannot be re-evaluated yet.",
+        )
 
     settings = get_settings()
+    override, byok_src = resolve_effective_byok_override(current_user, ws)
+    if override is not None:
+        effective_billing_mode = "workspace_byok" if byok_src == "workspace" else "personal_byok"
+    else:
+        effective_billing_mode = "free"
+
+    billing_meta = {
+        "billing_mode": effective_billing_mode,
+        "billed_user_id": str(current_user.id),
+    }
     if task.raw_text:
         task.checkpoint_state = {
             "cache_hit": True,
             "completed_stages": ["PARSING"],
             "raw_text": task.raw_text,
             "parsed_sections": dict(task.parsed_sections or {}),
+            **billing_meta,
         }
     else:
-        task.checkpoint_state = None
+        task.checkpoint_state = billing_meta
 
     task.status = "PENDING"
     task.retry_count = 0
@@ -337,11 +381,9 @@ async def rerun_task(
     batch.completed_files = int(completed_q.scalar_one())
     batch.failed_files = int(failed_q.scalar_one())
     batch.status = "RUNNING"
-    override, byok_src = resolve_effective_byok_override(current_user, ws)
-    if override is not None:
-        batch.billing_mode = "workspace_byok" if byok_src == "workspace" else "personal_byok"
-    else:
-        batch.billing_mode = "free"
+    batch_ws_id = getattr(batch, "workspace_id", None)
+    if batch_ws_id is None or batch.owner_id == current_user.id or byok_src == "workspace":
+        batch.billing_mode = effective_billing_mode
     await consume_free_resume_quota(db, current_user, 1, workspace=ws)
     await db.commit()
 
@@ -389,12 +431,15 @@ async def submit_task_feedback(
     task, batch, _ws = await _get_accessible_task_and_batch(
         db, task_id, current_user, require_write=True
     )
-    role_category = payload.role_category
-    if not role_category:
+    raw_role = payload.role_category
+    if not raw_role:
         if isinstance(batch.rubric_json, dict) and batch.rubric_json.get("role_category"):
-            role_category = str(batch.rubric_json["role_category"])
+            raw_role = str(batch.rubric_json["role_category"])
         else:
-            role_category = infer_role_category(batch.job_title, batch.jd_text)
+            raw_role = infer_role_category(batch.job_title, batch.jd_text)
+    role_category = normalize_role_category(
+        raw_role, job_title=batch.job_title, jd_text=batch.jd_text
+    )
 
     try:
         memory = await store_calibration_feedback(

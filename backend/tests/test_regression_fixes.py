@@ -866,8 +866,13 @@ async def test_worker_lease_lock_prevents_concurrent_reentry_and_releases_on_can
         id=tid, batch_id=bid, filename="cancel.pdf", status="PENDING", checkpoint_state=None
     )
     fake_batch = SimpleNamespace(id=bid, status="RUNNING")
+    batch_res = MagicMock()
+    batch_res.scalar_one_or_none.return_value = fake_batch
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = fake_task
     fake_session = AsyncMock()
-    fake_session.get = AsyncMock(side_effect=[fake_task, fake_batch])
+    fake_session.execute = AsyncMock(side_effect=[batch_res, task_res])
+    fake_session.expunge = MagicMock()
 
     class FakeSessionCtx:
         async def __aenter__(self):

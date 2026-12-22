@@ -31,6 +31,7 @@ function PublicTaskReport({
   const questions = Array.isArray(task.interview_questions) ? task.interview_questions : [];
   const github = (task.github_verification || {}) as Record<string, unknown>;
   const cp = (task.checkpoint_state || {}) as Record<string, unknown>;
+  const isDegraded = cp["degraded"] === true;
   const trace = cp.trace as
     | {
         role_category?: string;
@@ -70,6 +71,16 @@ function PublicTaskReport({
           )}
         </div>
       </div>
+
+      {isDegraded && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/70 bg-amber-50/80 p-3.5 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div>
+            <div className="font-semibold">{t.degradedBannerTitle}</div>
+            <div className="mt-0.5 opacity-90">{t.degradedBannerDesc}</div>
+          </div>
+        </div>
+      )}
 
       {task.sub_scores && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

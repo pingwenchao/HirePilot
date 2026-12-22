@@ -2,6 +2,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -63,11 +64,39 @@ GITHUB_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
+RESERVED_GITHUB_PATHS: frozenset[str] = frozenset(
+    {
+        "features",
+        "topics",
+        "orgs",
+        "about",
+        "pricing",
+        "enterprise",
+        "marketplace",
+        "explore",
+        "login",
+        "signup",
+        "settings",
+        "notifications",
+        "pulls",
+        "issues",
+        "sponsors",
+        "security",
+        "blog",
+        "collections",
+        "events",
+        "trending",
+        "apps",
+        "docs",
+    }
+)
+
 SKILL_TOKEN_RE = re.compile(
-    r"\b(?:Python|Java|Go|Golang|Rust|C\+\+|TypeScript|JavaScript|SQL|FastAPI|Spring Boot|"
-    r"Django|Next\.js|React|Vue|PostgreSQL|MySQL|pgvector|Redis|Kafka|Docker|Kubernetes|K8s|"
-    r"LangGraph|LangChain|MCP|RAG|RAGFlow|Dify|Ollama|PyTest|Testcontainers|k6|Prometheus|"
-    r"Git|Linux|AWS|GCP|LLM|BM25|HNSW)\b",
+    r"\b(?:Python|Java|Go|Golang|Rust|C\+\+|C#|Node\.js|TypeScript|JavaScript|SQL|FastAPI|Spring Boot|"
+    r"Django|Next\.js|React|Vue|PostgreSQL|MySQL|ClickHouse|MongoDB|Elasticsearch|pgvector|Redis|"
+    r"Kafka|RabbitMQ|Docker|Kubernetes|K8s|LangGraph|LangChain|MCP|RAG|RAGFlow|Dify|Ollama|"
+    r"PyTorch|TensorFlow|CUDA|vLLM|Spark|Flink|gRPC|GraphQL|Nginx|PyTest|Testcontainers|k6|"
+    r"Prometheus|Grafana|Git|Linux|AWS|GCP|Azure|LLM|BM25|HNSW)\b",
     re.IGNORECASE,
 )
 
@@ -89,16 +118,23 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
                 page_text = (page.extract_text(x_tolerance=2, y_tolerance=2) or "").strip()
                 if page_text:
                     parts.append(page_text)
+                norm_page_text = re.sub(r"\s+", " ", page_text).strip().lower()
                 tables = page.extract_tables() or []
                 for table in tables:
-                    rows = [
-                        " | ".join((cell or "").strip() for cell in row)
+                    raw_rows = [
+                        [(cell or "").strip() for cell in row]
                         for row in table
                         if row and any((cell or "").strip() for cell in row)
                     ]
-                    table_block = "\n".join(rows)
-                    if table_block and table_block not in page_text:
-                        parts.append(table_block)
+                    rows = [" | ".join(r) for r in raw_rows]
+                    missing_rows = [
+                        row_str
+                        for r, row_str in zip(raw_rows, rows, strict=True)
+                        if re.sub(r"\s+", " ", " ".join(c for c in r if c)).strip().lower()
+                        not in norm_page_text
+                    ]
+                    if missing_rows:
+                        parts.append("\n".join(missing_rows))
                 if parts:
                     pages_text.append("\n".join(parts))
     except Exception:  # noqa: BLE001
@@ -129,54 +165,83 @@ def _extract_docx_paragraph_text(p_elem: ET.Element) -> str:
     return "".join(texts).strip()
 
 
-def extract_text_from_docx_bytes(data: bytes) -> str:
-    """Extract text and tables from OOXML .docx bytes using Python stdlib only."""
-    if not data or len(data) < 4 or data[:4] != b"PK\x03\x04":
-        return ""
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            if "word/document.xml" not in zf.namelist():
-                return ""
-            info = zf.getinfo("word/document.xml")
-            if info.file_size > DOCX_MAX_UNCOMPRESSED_BYTES:
-                raise ValueError("DOCX word/document.xml exceeds max safe uncompressed limit.")
-            # Stream-read with a hard byte bound to defeat spoofed ZIP file_size headers (Zip Bombs)
-            with zf.open("word/document.xml") as doc_file:
-                xml_bytes = doc_file.read(DOCX_MAX_UNCOMPRESSED_BYTES + 1)
-            if len(xml_bytes) > DOCX_MAX_UNCOMPRESSED_BYTES:
-                raise ValueError("DOCX word/document.xml exceeds max safe uncompressed limit.")
-    except ValueError:
-        raise
-    except (zipfile.BadZipFile, OSError, KeyError):
-        return ""
-
-    try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
-        return ""
-
-    body = root.find(f"{DOCX_NS}body")
-    container = body if body is not None else root
-
-    blocks: list[str] = []
+def _walk_docx_container(container: ET.Element, blocks: list[str]) -> None:
+    """Recursively collect paragraphs, tables (including nested), SDTs, and text boxes."""
     for child in container:
-        if child.tag == f"{DOCX_NS}p":
+        tag = child.tag
+        if tag == f"{DOCX_NS}p":
             para = _extract_docx_paragraph_text(child)
             if para:
                 blocks.append(para)
-        elif child.tag == f"{DOCX_NS}tbl":
+        elif tag == f"{DOCX_NS}tbl":
             for tr in child.findall(f"{DOCX_NS}tr"):
                 cells: list[str] = []
                 for tc in tr.findall(f"{DOCX_NS}tc"):
-                    cell_parts = [
-                        _extract_docx_paragraph_text(p) for p in tc.findall(f"{DOCX_NS}p")
-                    ]
-                    cell_text = " ".join(p for p in cell_parts if p).strip()
+                    cell_blocks: list[str] = []
+                    _walk_docx_container(tc, cell_blocks)
+                    cell_text = " ".join(b for b in cell_blocks if b).strip()
                     if cell_text:
                         cells.append(cell_text)
                 if cells:
                     blocks.append(" | ".join(cells))
+        elif tag in {f"{DOCX_NS}sdt", f"{DOCX_NS}sdtContent", f"{DOCX_NS}txbxContent"}:
+            _walk_docx_container(child, blocks)
+        else:
+            # Capture text boxes nested inside drawings/shapes without re-walking table paragraphs
+            for txbx in child.findall(f".//{DOCX_NS}txbxContent"):
+                _walk_docx_container(txbx, blocks)
+
+
+def _read_bounded_zip_xml(zf: zipfile.ZipFile, name: str, limit: int) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > limit:
+        raise ValueError(f"DOCX {name} exceeds max safe uncompressed limit.")
+    with zf.open(name) as fp:
+        raw = fp.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"DOCX {name} exceeds max safe uncompressed limit.")
+    return raw
+
+
+def extract_text_from_docx_bytes(data: bytes) -> str:
+    """Extract text, headers/footers, SDTs, text boxes, and tables from OOXML .docx bytes."""
+    if not data or len(data) < 4 or data[:4] != b"PK\x03\x04":
+        return ""
+
+    header_xmls: list[bytes] = []
+    footer_xmls: list[bytes] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            if "word/document.xml" not in names:
+                return ""
+            # Stream-read with a hard byte bound to defeat spoofed ZIP file_size headers (Zip Bombs)
+            xml_bytes = _read_bounded_zip_xml(zf, "word/document.xml", DOCX_MAX_UNCOMPRESSED_BYTES)
+            remaining = max(0, DOCX_MAX_UNCOMPRESSED_BYTES - len(xml_bytes))
+            for name in sorted(names):
+                if remaining <= 0:
+                    break
+                if re.fullmatch(r"word/header\d*\.xml", name):
+                    h_bytes = _read_bounded_zip_xml(zf, name, remaining)
+                    remaining -= len(h_bytes)
+                    header_xmls.append(h_bytes)
+                elif re.fullmatch(r"word/footer\d*\.xml", name):
+                    f_bytes = _read_bounded_zip_xml(zf, name, remaining)
+                    remaining -= len(f_bytes)
+                    footer_xmls.append(f_bytes)
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, KeyError):
+        return ""
+
+    blocks: list[str] = []
+    for raw_part in [*header_xmls, xml_bytes, *footer_xmls]:
+        try:
+            root = ET.fromstring(raw_part)
+        except ET.ParseError:
+            continue
+        body = root.find(f"{DOCX_NS}body")
+        _walk_docx_container(body if body is not None else root, blocks)
     return "\n".join(blocks).strip()
 
 
@@ -196,6 +261,9 @@ def extract_github_urls(text: str) -> list[str]:
     urls: list[str] = []
     for match in GITHUB_URL_RE.finditer(text):
         path = match.group(1).rstrip(".,);:]")
+        first_segment = path.split("/", 1)[0].lower()
+        if first_segment in RESERVED_GITHUB_PATHS:
+            continue
         normalized = f"https://github.com/{path}"
         lower = normalized.lower()
         if lower not in seen:

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import re
@@ -89,6 +90,9 @@ class SlidingWindowCircuitBreaker:
         self._half_open_probe_in_flight = False
 
     def record_success(self) -> None:
+        if self._was_open:
+            # Clear stale pre-cooldown failures so one future blip doesn't instantly re-trip
+            self._outcomes.clear()
         self._outcomes.append(True)
         self._opened_until = 0.0
         self._was_open = False
@@ -112,14 +116,22 @@ class EmptyLLMResponseError(ValueError):
 
 def _extract_json_block(text: str) -> dict[str, Any] | None:
     stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```(?:json)?\s*", "", stripped)
-        stripped = re.sub(r"\s*```$", "", stripped)
     try:
         loaded = json.loads(stripped)
-        return loaded if isinstance(loaded, dict) else None
+        if isinstance(loaded, dict):
+            return loaded
     except json.JSONDecodeError:
         pass
+
+    # Prefer fenced JSON code blocks (last valid dict wins if CoT emitted multiple blocks)
+    fenced_blocks = re.findall(r"```(?:json)?\s*([\s\S]*?)```", stripped, flags=re.IGNORECASE)
+    for block in reversed(fenced_blocks):
+        try:
+            loaded = json.loads(block.strip())
+            if isinstance(loaded, dict):
+                return loaded
+        except json.JSONDecodeError:
+            pass
 
     decoder = json.JSONDecoder()
     pos = 0
@@ -136,6 +148,17 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
         pos = idx + 1
 
 
+def _is_reasoning_model(model: str) -> bool:
+    lower = (model or "").strip().lower()
+    return (
+        lower.startswith(("o1", "o3", "o4", "gpt-5"))
+        or "/o1" in lower
+        or "/o3" in lower
+        or "/o4" in lower
+        or "deepseek-reasoner" in lower
+    )
+
+
 def _estimate_tokens(text: str, *, minimum: int = 40) -> int:
     if not text:
         return minimum
@@ -146,17 +169,31 @@ def _estimate_tokens(text: str, *, minimum: int = 40) -> int:
 
 
 _MODEL_RATE_PREFIXES: tuple[tuple[str, tuple[Decimal, Decimal]], ...] = (
+    ("gpt-4.1-mini", (Decimal("0.40"), Decimal("1.60"))),
+    ("gpt-4.1-nano", (Decimal("0.10"), Decimal("0.40"))),
+    ("gpt-4.1", (Decimal("2.00"), Decimal("8.00"))),
     ("gpt-4o-mini", (Decimal("0.15"), Decimal("0.60"))),
     ("gpt-4o", (Decimal("2.50"), Decimal("10.00"))),
+    ("o4-mini", (Decimal("1.10"), Decimal("4.40"))),
     ("o3", (Decimal("2.00"), Decimal("8.00"))),
+    ("claude-sonnet-4", (Decimal("3.00"), Decimal("15.00"))),
     ("claude-3-5", (Decimal("3.00"), Decimal("15.00"))),
     ("claude-3-7", (Decimal("3.00"), Decimal("15.00"))),
     ("deepseek-reasoner", (Decimal("0.55"), Decimal("2.19"))),
     ("deepseek-chat", (Decimal("0.27"), Decimal("1.10"))),
     ("gemini-3.5-flash-lite", (Decimal("0.10"), Decimal("0.40"))),
     ("gemini-3-flash", (Decimal("0.50"), Decimal("2.00"))),
+    ("gemini-2.5-pro", (Decimal("1.25"), Decimal("10.00"))),
+    ("gemini-2.5-flash", (Decimal("0.15"), Decimal("0.60"))),
+    ("gemini-2.0-flash", (Decimal("0.10"), Decimal("0.40"))),
+    ("qwen-max", (Decimal("1.60"), Decimal("6.40"))),
+    ("qwen-plus", (Decimal("0.40"), Decimal("1.20"))),
+    ("qwen-turbo", (Decimal("0.05"), Decimal("0.20"))),
     ("qwen", (Decimal("0.10"), Decimal("0.30"))),
 )
+
+_MAX_SHARED_BREAKERS = 512
+_SHARED_BREAKERS: dict[tuple[str, str, str, str], SlidingWindowCircuitBreaker] = {}
 
 
 def _estimate_cost(
@@ -199,7 +236,7 @@ class TieredModelRouter:
         settings = get_settings()
         self.settings = settings
         self.byok_override = byok_override
-        if byok_override and byok_override.get("api_key"):
+        if byok_override is not None:
             self.mock_mode = False
         else:
             self.mock_mode = settings.llm_mock_mode if mock_mode is None else mock_mode
@@ -209,19 +246,41 @@ class TieredModelRouter:
         self._clients: dict[tuple[str, str], AsyncOpenAI] = {}
         self._byok_http_clients: list[httpx.AsyncClient] = []
 
-    def get_circuit_breaker(self, tier: str, base_url: str) -> SlidingWindowCircuitBreaker:
-        """Return an isolated breaker per (tier, base_url), or the caller-supplied override."""
+    def get_circuit_breaker(
+        self,
+        tier: str,
+        base_url: str,
+        *,
+        model: str = "",
+        api_key: str = "",
+    ) -> SlidingWindowCircuitBreaker:
+        """Return an isolated breaker per (tier, base_url, model, key_hash), or caller override."""
         if self._shared_breaker is not None:
             return self._shared_breaker
-        key = (tier, base_url.rstrip("/"))
-        breaker = self._breakers.get(key)
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12] if api_key else ""
+        key = (tier, base_url.rstrip("/"), model.lower(), key_hash)
+        # Keep per-instance isolation for tests/callers inspecting _breakers while sharing across requests
+        if key in self._breakers:
+            return self._breakers[key]
+        breaker = _SHARED_BREAKERS.get(key)
         if breaker is None:
+            if len(_SHARED_BREAKERS) >= _MAX_SHARED_BREAKERS:
+                evict_key = next(
+                    (k for k, br in _SHARED_BREAKERS.items() if br.state == "CLOSED"),
+                    next(iter(_SHARED_BREAKERS)),
+                )
+                _SHARED_BREAKERS.pop(evict_key, None)
             breaker = SlidingWindowCircuitBreaker()
-            self._breakers[key] = breaker
+            _SHARED_BREAKERS[key] = breaker
+        self._breakers[key] = breaker
         return breaker
 
     def _has_real_key(self, api_key: str) -> bool:
-        return bool(api_key) and not api_key.startswith("your_")
+        cleaned = (api_key or "").strip()
+        if not cleaned:
+            return False
+        lower = cleaned.lower()
+        return not any(lower.startswith(p) for p in ("your_", "replace_", "changeme", "placeholder"))
 
     def _get_client(
         self,
@@ -283,18 +342,19 @@ class TieredModelRouter:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
+        create_kwargs: dict[str, Any] = {
+            "model": model,
+            "timeout": timeout,
+            "response_format": {"type": "json_object"},
+            "messages": messages,
+        }
+        if not _is_reasoning_model(model):
+            create_kwargs["temperature"] = 0.1
         try:
-            response = await client.chat.completions.create(
-                model=model,
-                temperature=0.1,
-                timeout=timeout,
-                response_format={"type": "json_object"},
-                messages=messages,
-            )
+            response = await client.chat.completions.create(**create_kwargs)
         except BadRequestError:
             response = await client.chat.completions.create(
                 model=model,
-                temperature=0.1,
                 timeout=timeout,
                 messages=messages,
             )
@@ -302,7 +362,11 @@ class TieredModelRouter:
             raise EmptyLLMResponseError(f"Provider returned empty choices for model '{model}'.")
         content = (response.choices[0].message.content or "").strip()
         usage = response.usage
-        p_tok = int(usage.prompt_tokens) if usage else _estimate_tokens(user_prompt, minimum=50)
+        p_tok = (
+            int(usage.prompt_tokens)
+            if usage
+            else _estimate_tokens(f"{system_prompt}\n{user_prompt}", minimum=50)
+        )
         c_tok = int(usage.completion_tokens) if usage else _estimate_tokens(content, minimum=40)
         return content, p_tok, c_tok
 
@@ -331,13 +395,13 @@ class TieredModelRouter:
                 used_fallback=False,
             )
 
-        is_byok = bool(self.byok_override and self._has_real_key(self.byok_override.get("api_key", "")))
+        is_byok = self.byok_override is not None
         if is_byok:
             assert self.byok_override is not None
             primary_url = (
                 self.byok_override.get("base_url") or self.settings.tier1_base_url
             ).strip()
-            primary_key = self.byok_override["api_key"].strip()
+            primary_key = (self.byok_override.get("api_key") or "").strip()
             primary_model = (
                 self.byok_override.get("model")
                 or (self.settings.tier2_model if tier == "frontier" else self.settings.tier1_model)
@@ -355,7 +419,9 @@ class TieredModelRouter:
         fallback_key = self.settings.fallback_api_key
         fallback_model = self.settings.fallback_model
 
-        primary_breaker = self.get_circuit_breaker(tier, primary_url)
+        primary_breaker = self.get_circuit_breaker(
+            tier, primary_url, model=primary_model, api_key=primary_key
+        )
 
         # Try primary only if circuit breaker permits (closed or single half-open probe)
         if self._has_real_key(primary_key) and primary_breaker.try_acquire_half_open_probe():
@@ -403,7 +469,9 @@ class TieredModelRouter:
             fallback_breaker = (
                 None
                 if self._shared_breaker is not None
-                else self.get_circuit_breaker("fallback", fallback_url)
+                else self.get_circuit_breaker(
+                    "fallback", fallback_url, model=fallback_model, api_key=fallback_key
+                )
             )
             if self._has_real_key(fallback_key) and (
                 fallback_breaker is None or fallback_breaker.try_acquire_half_open_probe()

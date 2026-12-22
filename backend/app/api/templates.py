@@ -1,3 +1,4 @@
+import math
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -43,7 +44,7 @@ def _normalize_weights(raw: dict[str, Any] | None) -> dict[str, int] | None:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be numeric.",
             ) from exc
-        if num <= 0:
+        if not math.isfinite(num) or num <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be greater than 0.",

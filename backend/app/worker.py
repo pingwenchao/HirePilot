@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import redis.asyncio as aioredis
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.security import validate_runtime_security
@@ -154,16 +154,20 @@ class ResumeWorker:
         self,
         session: AsyncSession,
         batch_id: UUID,
+        *,
+        locked_batch: ScreeningBatch | None = None,
     ) -> tuple[int, int, int, str]:
         # Lock the ScreeningBatch row (SELECT ... FOR UPDATE) so concurrent task completions
         # serialize status transitions and never overwrite COMPLETED back to RUNNING.
-        batch_res = await session.execute(
-            select(ScreeningBatch)
-            .where(ScreeningBatch.id == batch_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        batch = batch_res.scalar_one_or_none()
+        batch = locked_batch
+        if batch is None:
+            batch_res = await session.execute(
+                select(ScreeningBatch)
+                .where(ScreeningBatch.id == batch_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            batch = batch_res.scalar_one_or_none()
         if batch is None:
             return (0, 0, 0, "FAILED")
 
@@ -211,7 +215,9 @@ class ResumeWorker:
         lock_key: str,
         owner_task: asyncio.Task[Any] | None = None,
     ) -> None:
+        lease_sec = max(1.0, self.task_lock_ms / 1000.0)
         interval = max(0.5, self.task_lock_ms / 3000.0)
+        last_renewed = time.monotonic()
         while True:
             await asyncio.sleep(interval)
             try:
@@ -230,10 +236,19 @@ class ResumeWorker:
                     if owner_task is not None and not owner_task.done():
                         owner_task.cancel()
                     return
+                last_renewed = time.monotonic()
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.debug("Failed to renew Redis task lease %s", lock_key, exc_info=True)
+                logger.warning("Failed to renew Redis task lease %s", lock_key, exc_info=True)
+                if time.monotonic() - last_renewed >= lease_sec:
+                    logger.error(
+                        "Redis lease renewal failed beyond TTL for %s; cancelling in-flight task.",
+                        lock_key,
+                    )
+                    if owner_task is not None and not owner_task.done():
+                        owner_task.cancel()
+                    return
 
     async def process_message(
         self,
@@ -311,180 +326,282 @@ class ResumeWorker:
         current_exec_task = asyncio.current_task()
         renew_task = asyncio.create_task(self._renew_task_lock_loop(lock_key, current_exec_task))
         try:
-            async with self.session_factory() as session:
-                task = await session.get(ResumeTask, task_id)
-                batch = await session.get(ScreeningBatch, batch_id)
+            # Short Session 1 (init): fetch & detach task/batch so NO DB connection is held
+            # IDLE IN TRANSACTION during slow PDF parsing, RAG, or LLM HTTP calls.
+            async with self.session_factory() as init_session:
+                batch = (
+                    await init_session.execute(
+                        select(ScreeningBatch)
+                        .where(ScreeningBatch.id == batch_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one_or_none()
+                task = (
+                    await init_session.execute(
+                        select(ResumeTask)
+                        .where(ResumeTask.id == task_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one_or_none()
                 if task is None or batch is None:
                     await self.redis.xack(self.stream_key, self.group_name, message_id)
                     return
 
-                # Idempotency guard: never re-run or double-bill already succeeded tasks
-                if task.status == "SUCCEEDED":
+                # Idempotency guard: never re-run or double-bill terminal tasks
+                if task.status in ("SUCCEEDED", "FAILED"):
                     await self.redis.xack(self.stream_key, self.group_name, message_id)
                     return
 
                 if batch.status == "PENDING":
-                    await self._recompute_batch_stats(session, batch_id)
-                    await session.commit()
+                    await self._recompute_batch_stats(
+                        init_session, batch_id, locked_batch=batch
+                    )
+                    await init_session.commit()
+                    await init_session.refresh(batch)
+                    await init_session.refresh(task)
 
-                async def on_stage(stage: str, extra: dict[str, Any]) -> None:
+                task_filename = task.filename
+                init_session.expunge(task)
+                init_session.expunge(batch)
+
+            async def on_stage(stage: str, extra: dict[str, Any]) -> None:
+                async with self.session_factory() as stage_session:
+                    stage_batch = (
+                        await stage_session.execute(
+                            select(ScreeningBatch)
+                            .where(ScreeningBatch.id == batch_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if stage_batch is None:
+                        return
+                    stage_task = (
+                        await stage_session.execute(
+                            select(ResumeTask)
+                            .where(ResumeTask.id == task_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if stage_task is None:
+                        return
+                    stage_task.status = stage
                     task.status = stage
                     if "checkpoint" in extra:
+                        stage_task.checkpoint_state = extra["checkpoint"]
                         task.checkpoint_state = extra["checkpoint"]
-                    await session.flush()
+                    await stage_session.flush()
                     completed, failed, total, batch_status = await self._recompute_batch_stats(
-                        session, batch_id
+                        stage_session, batch_id, locked_batch=stage_batch
                     )
-                    await session.commit()
+                    await stage_session.commit()
+                await publish_batch_event(
+                    self.redis,
+                    str(batch_id),
+                    {
+                        "task_id": str(task_id),
+                        "batch_id": str(batch_id),
+                        "filename": task_filename,
+                        "stage": stage,
+                        "status": stage,
+                        "score": None,
+                        "completed": completed,
+                        "failed": failed,
+                        "total": total,
+                        "batch_status": batch_status,
+                        "cached": bool(extra.get("cached", False)),
+                    },
+                )
+                if self.stage_hook is not None:
+                    await self.stage_hook(task_id, stage)
+
+            try:
+                result = await self.processor.process(
+                    task=task,
+                    batch=batch,
+                    file_path=file_path,
+                    redis=self.redis,
+                    on_stage=on_stage,
+                )
+
+                # Short completion session using canonical lock order: Batch -> Task
+                async with self.session_factory() as done_session:
+                    done_batch = (
+                        await done_session.execute(
+                            select(ScreeningBatch)
+                            .where(ScreeningBatch.id == batch_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    done_task = (
+                        await done_session.execute(
+                            select(ResumeTask)
+                            .where(ResumeTask.id == task_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if done_batch is None or done_task is None:
+                        await self.redis.xack(self.stream_key, self.group_name, message_id)
+                        try:
+                            await self.redis.delete(enqueued_dedup_key(str(task_id)))
+                        except Exception:  # noqa: BLE001
+                            logger.debug("Ignoring error clearing dedup key for deleted task %s", task_id)
+                        return
+
+                    done_task.raw_text = result.raw_text
+                    done_task.parsed_sections = result.parsed_sections
+                    done_task.github_verification = result.github_verification
+                    if done_task.ai_original_score is None:
+                        done_task.ai_original_score = result.final_score
+                    done_task.final_score = result.final_score
+                    done_task.sub_scores = result.sub_scores
+                    done_task.evidence_quotes = result.evidence_quotes
+                    done_task.inflation_flags = result.inflation_flags
+                    done_task.interview_questions = result.interview_questions
+                    done_task.model_tier_used = result.model_tier_used
+                    done_task.token_usage = result.token_usage
+                    done_task.estimated_cost = result.estimated_cost
+                    done_task.latency_ms = result.latency_ms
+                    # Prune duplicate raw_text/parsed_sections from checkpoint_state once persisted in dedicated columns
+                    pruned_cp = dict(result.checkpoint_state or {})
+                    pruned_cp.pop("raw_text", None)
+                    pruned_cp.pop("parsed_sections", None)
+                    done_task.checkpoint_state = pruned_cp
+                    done_task.error_message = None
+                    done_task.status = "SUCCEEDED"
+
+                    # Flush task updates, then recompute batch stats (including SUM(estimated_cost))
+                    # under SELECT ... FOR UPDATE so re-runs can never double-bill.
+                    await done_session.flush()
+                    completed, failed, total, batch_status = await self._recompute_batch_stats(
+                        done_session, batch_id, locked_batch=done_batch
+                    )
+                    await done_session.commit()
+
+                await publish_batch_event(
+                    self.redis,
+                    str(batch_id),
+                    {
+                        "task_id": str(task_id),
+                        "batch_id": str(batch_id),
+                        "filename": task_filename,
+                        "stage": "SUCCEEDED",
+                        "status": "SUCCEEDED",
+                        "score": float(result.final_score),
+                        "completed": completed,
+                        "failed": failed,
+                        "total": total,
+                        "batch_status": batch_status,
+                        "cached": bool(result.checkpoint_state.get("cache_hit", False)),
+                    },
+                )
+                await self.redis.xack(self.stream_key, self.group_name, message_id)
+                try:
+                    await self.redis.delete(enqueued_dedup_key(str(task_id)))
+                except Exception:  # noqa: BLE001
+                    logger.debug("Ignoring error clearing dedup key for task %s", task_id)
+            except Exception as exc:
+                # Note: BaseException (CancelledError, KeyboardInterrupt, SystemExit) is
+                # intentionally NOT caught so aborted tasks stay unacknowledged in PEL
+                # for XAUTOCLAIM recovery (while the finally block releases the Redis lease).
+                error_msg = _sanitize_worker_error(exc)
+                logger.warning("Task %s processing exception (%s)", task_id, exc.__class__.__name__, exc_info=True)
+
+                reached_max_retries = False
+                completed = failed = total = 0
+                batch_status = "RUNNING"
+                err_filename = task_filename
+                async with self.session_factory() as err_session:
+                    err_batch = (
+                        await err_session.execute(
+                            select(ScreeningBatch)
+                            .where(ScreeningBatch.id == batch_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    err_task = (
+                        await err_session.execute(
+                            select(ResumeTask)
+                            .where(ResumeTask.id == task_id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if err_task is None or err_batch is None:
+                        await self.redis.xack(self.stream_key, self.group_name, message_id)
+                        try:
+                            await self.redis.delete(enqueued_dedup_key(str(task_id)))
+                        except Exception:  # noqa: BLE001
+                            logger.debug("Ignoring error clearing dedup key for deleted task %s", task_id)
+                        return
+
+                    err_filename = err_task.filename
+                    err_task.retry_count = (err_task.retry_count or 0) + 1
+                    err_task.error_message = error_msg
+
+                    if err_task.retry_count >= self.max_retries:
+                        reached_max_retries = True
+                        err_task.status = "FAILED"
+                        await err_session.flush()
+                        (
+                            completed,
+                            failed,
+                            total,
+                            batch_status,
+                        ) = await self._recompute_batch_stats(
+                            err_session, batch_id, locked_batch=err_batch
+                        )
+                        await err_session.commit()
+                    else:
+                        # Leave message unacknowledged in PEL so XAUTOCLAIM retries it safely
+                        await err_session.commit()
+                        logger.warning(
+                            "Task %s failed attempt %d/%d; left in PEL for XAUTOCLAIM: %s",
+                            task_id,
+                            err_task.retry_count,
+                            self.max_retries,
+                            error_msg,
+                        )
+
+                if reached_max_retries:
+                    await send_to_dlq(
+                        self.redis,
+                        self.dlq_key,
+                        task_id=str(task_id),
+                        batch_id=str(batch_id),
+                        error=error_msg,
+                        original_message_id=message_id,
+                    )
                     await publish_batch_event(
                         self.redis,
                         str(batch_id),
                         {
                             "task_id": str(task_id),
                             "batch_id": str(batch_id),
-                            "filename": task.filename,
-                            "stage": stage,
-                            "status": stage,
+                            "filename": err_filename,
+                            "stage": "FAILED",
+                            "status": "FAILED",
                             "score": None,
                             "completed": completed,
                             "failed": failed,
                             "total": total,
                             "batch_status": batch_status,
-                            "cached": bool(extra.get("cached", False)),
-                        },
-                    )
-                    if self.stage_hook is not None:
-                        await self.stage_hook(task_id, stage)
-
-                try:
-                    result = await self.processor.process(
-                        task=task,
-                        batch=batch,
-                        file_path=file_path,
-                        redis=self.redis,
-                        on_stage=on_stage,
-                    )
-                    task.raw_text = result.raw_text
-                    task.parsed_sections = result.parsed_sections
-                    task.github_verification = result.github_verification
-                    if task.ai_original_score is None:
-                        task.ai_original_score = result.final_score
-                    task.final_score = result.final_score
-                    task.sub_scores = result.sub_scores
-                    task.evidence_quotes = result.evidence_quotes
-                    task.inflation_flags = result.inflation_flags
-                    task.interview_questions = result.interview_questions
-                    task.model_tier_used = result.model_tier_used
-                    task.token_usage = result.token_usage
-                    task.estimated_cost = result.estimated_cost
-                    task.latency_ms = result.latency_ms
-                    # Prune duplicate raw_text/parsed_sections from checkpoint_state once persisted in dedicated columns
-                    pruned_cp = dict(result.checkpoint_state or {})
-                    pruned_cp.pop("raw_text", None)
-                    pruned_cp.pop("parsed_sections", None)
-                    task.checkpoint_state = pruned_cp
-                    task.error_message = None
-                    task.status = "SUCCEEDED"
-
-                    # Flush task updates, then recompute batch stats (including SUM(estimated_cost))
-                    # under SELECT ... FOR UPDATE so re-runs can never double-bill.
-                    await session.flush()
-                    completed, failed, total, batch_status = await self._recompute_batch_stats(
-                        session, batch_id
-                    )
-                    await session.commit()
-
-                    await publish_batch_event(
-                        self.redis,
-                        str(batch_id),
-                        {
-                            "task_id": str(task_id),
-                            "batch_id": str(batch_id),
-                            "filename": task.filename,
-                            "stage": "SUCCEEDED",
-                            "status": "SUCCEEDED",
-                            "score": float(result.final_score),
-                            "completed": completed,
-                            "failed": failed,
-                            "total": total,
-                            "batch_status": batch_status,
-                            "cached": bool(result.checkpoint_state.get("cache_hit", False)),
+                            "error": error_msg,
                         },
                     )
                     await self.redis.xack(self.stream_key, self.group_name, message_id)
                     try:
                         await self.redis.delete(enqueued_dedup_key(str(task_id)))
                     except Exception:  # noqa: BLE001
-                        logger.debug("Ignoring error clearing dedup key for task %s", task_id)
-                except Exception as exc:
-                    # Note: BaseException (CancelledError, KeyboardInterrupt, SystemExit) is
-                    # intentionally NOT caught so aborted tasks stay unacknowledged in PEL
-                    # for XAUTOCLAIM recovery (while the finally block releases the Redis lease).
-                    error_msg = _sanitize_worker_error(exc)
-                    logger.warning("Task %s processing exception (%s)", task_id, exc.__class__.__name__, exc_info=True)
-                    await session.rollback()
-
-                    async with self.session_factory() as err_session:
-                        err_task = await err_session.get(ResumeTask, task_id)
-                        if err_task is None:
-                            return
-                        err_task.retry_count = (err_task.retry_count or 0) + 1
-                        err_task.error_message = error_msg
-
-                        if err_task.retry_count >= self.max_retries:
-                            err_task.status = "FAILED"
-                            await err_session.flush()
-                            (
-                                completed,
-                                failed,
-                                total,
-                                batch_status,
-                            ) = await self._recompute_batch_stats(err_session, batch_id)
-                            await err_session.commit()
-
-                            await send_to_dlq(
-                                self.redis,
-                                self.dlq_key,
-                                task_id=str(task_id),
-                                batch_id=str(batch_id),
-                                error=error_msg,
-                                original_message_id=message_id,
-                            )
-                            await publish_batch_event(
-                                self.redis,
-                                str(batch_id),
-                                {
-                                    "task_id": str(task_id),
-                                    "batch_id": str(batch_id),
-                                    "filename": err_task.filename,
-                                    "stage": "FAILED",
-                                    "status": "FAILED",
-                                    "score": None,
-                                    "completed": completed,
-                                    "failed": failed,
-                                    "total": total,
-                                    "batch_status": batch_status,
-                                    "error": error_msg,
-                                },
-                            )
-                            await self.redis.xack(self.stream_key, self.group_name, message_id)
-                            try:
-                                await self.redis.delete(enqueued_dedup_key(str(task_id)))
-                            except Exception:  # noqa: BLE001
-                                logger.debug(
-                                    "Ignoring error clearing dedup key for failed task %s",
-                                    task_id,
-                                )
-                        else:
-                            # Leave message unacknowledged in PEL so XAUTOCLAIM retries it safely
-                            await err_session.commit()
-                            logger.warning(
-                                "Task %s failed attempt %d/%d; left in PEL for XAUTOCLAIM: %s",
-                                task_id,
-                                err_task.retry_count,
-                                self.max_retries,
-                                error_msg,
-                            )
+                        logger.debug(
+                            "Ignoring error clearing dedup key for failed task %s",
+                            task_id,
+                        )
         finally:
             renew_task.cancel()
             await asyncio.gather(renew_task, return_exceptions=True)
@@ -504,18 +621,34 @@ class ResumeWorker:
         min_age_seconds: float | None = None,
         limit: int = 50,
     ) -> int:
-        """Re-enqueue DB-committed PENDING tasks that were orphaned before Redis XADD."""
+        """Re-enqueue DB-committed PENDING or stuck mid-stage tasks without an active lease."""
         await self.ensure_group()
         age = self.orphan_min_age_seconds if min_age_seconds is None else min_age_seconds
-        cutoff = datetime.now(UTC) - timedelta(seconds=max(0.0, age))
+        stuck_age = (
+            max(age, self.task_lock_ms / 1000.0 + 30.0)
+            if min_age_seconds is None
+            else age
+        )
+        now = datetime.now(UTC)
+        pending_cutoff = now - timedelta(seconds=max(0.0, age))
+        stuck_cutoff = now - timedelta(seconds=max(0.0, stuck_age))
         settings = get_settings()
+        mid_stages = ("PARSING", "ANALYZING", "VERIFYING", "REFLECTING")
 
         async with self.session_factory() as session:
             result = await session.execute(
                 select(ResumeTask)
                 .where(
-                    ResumeTask.status == "PENDING",
-                    ResumeTask.updated_at < cutoff,
+                    or_(
+                        and_(
+                            ResumeTask.status == "PENDING",
+                            ResumeTask.updated_at < pending_cutoff,
+                        ),
+                        and_(
+                            ResumeTask.status.in_(mid_stages),
+                            ResumeTask.updated_at < stuck_cutoff,
+                        ),
+                    )
                 )
                 .order_by(ResumeTask.updated_at.asc())
                 .limit(limit)
@@ -527,7 +660,7 @@ class ResumeWorker:
             tid = str(task.id)
             if tid in self._in_flight_task_ids:
                 continue
-            if await self.redis.exists(enqueued_dedup_key(tid)):
+            if task.status == "PENDING" and await self.redis.exists(enqueued_dedup_key(tid)):
                 continue
             if await self.redis.exists(task_lock_key(tid)):
                 continue
@@ -545,7 +678,15 @@ class ResumeWorker:
                 file_path=str(expected_path),
             )
             requeued += 1
-            logger.warning("Re-enqueued orphaned PENDING task %s (batch=%s)", tid, task.batch_id)
+            if task.status == "PENDING":
+                logger.warning("Re-enqueued orphaned PENDING task %s (batch=%s)", tid, task.batch_id)
+            else:
+                logger.warning(
+                    "Re-enqueued stuck %s task %s without active lease (batch=%s)",
+                    task.status,
+                    tid,
+                    task.batch_id,
+                )
 
         return requeued
 

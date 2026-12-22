@@ -84,6 +84,7 @@ export function WorkspaceModal({
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [invites, setInvites] = useState<WorkspaceInviteItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   // Invite creation
   const [inviteRole, setInviteRole] = useState<"member" | "viewer">("member");
@@ -108,6 +109,8 @@ export function WorkspaceModal({
 
   const loadSettingsData = useCallback(async () => {
     if (!activeWorkspaceId) return;
+    setDetail(null);
+    setDetailError(null);
     setLoadingDetail(true);
     try {
       const ws = await getWorkspaceDetail(activeWorkspaceId);
@@ -125,7 +128,9 @@ export function WorkspaceModal({
         setInvites([]);
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load workspace.");
+      const msg = err instanceof Error ? err.message : "Failed to load workspace.";
+      setDetailError(msg);
+      toast.error(msg);
     } finally {
       setLoadingDetail(false);
     }
@@ -572,9 +577,22 @@ export function WorkspaceModal({
             </div>
 
             <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
-              {loadingDetail || !detail ? (
+              {loadingDetail ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+                </div>
+              ) : detailError || !detail ? (
+                <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/70 p-5 text-center dark:border-rose-900/50 dark:bg-rose-950/25">
+                  <p className="text-[14px] text-rose-700 dark:text-rose-200">
+                    {detailError || t.loadErrorRetryTitle}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadSettingsData}
+                    className="inline-flex h-8 items-center rounded-lg bg-[#09090B] px-4 text-[12px] font-medium text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  >
+                    {t.retryBtn}
+                  </button>
                 </div>
               ) : (
                 <>

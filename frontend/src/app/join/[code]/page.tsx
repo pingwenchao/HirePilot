@@ -134,7 +134,11 @@ function JoinWorkspaceView({ code }: { code: string }) {
           </span>
         </div>
 
-        {!authLoading && !isAuthenticated ? (
+        {authLoading ? (
+          <div className="flex justify-center py-4">
+            <Loader2 className="h-5 w-5 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+          </div>
+        ) : !isAuthenticated ? (
           <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 dark:border-white/[0.1] dark:bg-[#18181B]">
             <p className="text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
               {t.joinSignInPrompt}

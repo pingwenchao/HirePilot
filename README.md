@@ -13,7 +13,7 @@
 ```mermaid
 flowchart LR
     UI["Next.js 15 Frontend\nBatch Upload · Live SSE · Radar Compare · Calibration Drawer"] -->|"POST /api/v1/batches\nGET /api/v1/batches/{id}/events"| API["FastAPI Gateway"]
-    API -->|"SHA-256 Lookup"| RCache["Redis L1 Parse Cache\nparse:v1:{sha256}"]
+    API -->|"SHA-256 Lookup"| RCache["Redis L1 Parse Cache\nparse:v2:{owner_id}:{sha256}\nparse:v2:ws:{workspace_id}:{sha256}"]
     API -->|"XADD Task"| RStream["Redis Streams\nConsumer Group · PEL · DLQ"]
     API -->|"Persist Metadata & Memory"| PG["PostgreSQL 16\npgvector(1024) HNSW + tsvector GIN"]
 
@@ -40,7 +40,7 @@ flowchart LR
 ## Key Engineering Highlights
 
 - **Zero-Task-Loss Async Pipeline (`Redis Streams`)**: Consumer Group + continuous `asyncio.Semaphore(5)` scheduling (zero head-of-line batch stalls), periodic `XAUTOCLAIM` takeover guarded by Redis task lease locks + heartbeat renewal + atomic Lua release, orphan `PENDING` task sweeper, stage-level DB checkpoint resume (`PARSING` / `ANALYZING` / `VERIFYING`), idempotent `SUM(resume_tasks.estimated_cost)` aggregation & `SELECT ... FOR UPDATE` batch stats, DLQ (`hirepilot:dlq`) after 3 failures, and `POST /api/v1/batches/{id}/retry-failed`.
-- **SHA-256 L1 Parse Cache**: Identical resume uploads reuse cached section-parsed JSON (`parse:v1:{sha256}`), skipping redundant PDF parsing and cutting token usage.
+- **SHA-256 L1 Parse Cache**: Identical resume uploads within the same personal or workspace scope reuse cached section-parsed JSON (`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`), skipping redundant PDF parsing and cutting token usage.
 - **Code-Level Hybrid RAG (`PostgreSQL 16`)**: Section-aware English/Chinese PDF parsing (`pdfplumber` + `pypdf` via `asyncio.to_thread`, preserving inline `Skills:` lines and Chinese heading suffixes without mid-entry truncation) + OR-keyword `tsvector` GIN BM25 + `pgvector(1024)` HNSW cosine search fused with **Reciprocal Rank Fusion (`k=60`)** and **Cross-Encoder Reranking** (`BAAI/bge-reranker-v2-m3`) — fail-fast HTTP 503 on live embedding writes and automatic BM25-only degrade on read outages, with SHA-256 idempotent benchmark deduplication.
 - **4-Node LangGraph Multi-Agent Orchestration**:
   - `Planner`: Single-flight locked (`asyncio.Lock` + Redis lock + conditional SQL update) so it runs strictly once per batch (`screening_batches.rubric_json`) to decompose JD weights & red flags.
@@ -50,7 +50,7 @@ flowchart LR
 - **Tiered Router & Sliding-Window Circuit Breaker**: OpenAI-compatible routing (`Tier-1` light / `Tier-2` frontier / `Fallback` provider including SiliconFlow or local Ollama) with per-`(tier, base_url)` isolated circuit breakers, 60s cooldown at `>= 40%` error rate, and single-probe `HALF_OPEN` gating to prevent thundering-herd retries.
 - **Multi-Tenant Isolation, Team Workspaces (3-Tier RBAC), Free Quota & BYOK Unlock**: Zero-dependency `scrypt` password auth + HS256 JWT + short-lived resource-scoped tokens (`SSE` & inline PDF `<iframe>` previews), 1-click **Guest Sandbox** (`role="guest"`) with seamless in-place email upgrade preserving all data, strict DB/API/Worker/RAG `owner_id` & `X-Workspace-ID` isolation, scoped Redis L1 cache (`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`), cumulative tamper-proof **Free Tier Quotas** (`guest`: 8 resumes / 5 AI calls / 3 batches; `user`: 20 resumes / 15 AI calls / 10 batches), **Team Workspaces** (`owner` / `member` / `viewer`, shareable `/join/[code]` invite links, collaborative review comments on `CandidateDrawer`, shared **Team BYOK** prioritizing `Workspace BYOK > Personal BYOK > Free Quota`, free registered users up to `3` owned workspaces & BYOK-unlocked up to `20`, guests prompt-gated to upgrade), **JD Templates**, expiring/revocable **Read-Only Share Links** (`/share/[token]`), and encrypted **BYOK** (OpenAI / Gemini / SiliconFlow / DeepSeek / OpenRouter presets, SSRF-hardened Base URL check, live `/byok/test` probe) that unlocks unlimited resumes, unlimited AI Copilot/Compare calls, and up to 200 batches / 50 resumes per batch.
 - **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) preserve `ai_original_score`, embed into `calibration_memory` scoped by `owner_id`, and retrieve semantically matched hints (`similarity >= 0.30`) into future evaluations.
-- **Pre-Commercial Security & Reliability Hardening**: Production fail-fast `AUTH_SECRET_KEY` (>= 32 chars) & dedicated `BYOK_ENCRYPTION_KEY` (`enc2$` with `enc1$` fallback), `token_version` global session revocation (`POST /api/v1/auth/logout-all`), `TRUSTED_PROXY_CIDRS`-gated rate limiting, runtime IP-pinned BYOK SSRF defense with zero platform-key leakage, CJK `pg_trgm` + `tsvector` hybrid recall, pure-SQL `/system/metrics`, PII-stripped public share responses, SSE exponential-backoff reconnect, anti-FOUC theme bootstrap, and Next.js/FastAPI HTTP security headers.
+- **Pre-Commercial Security & Reliability Hardening**: Production fail-fast `AUTH_SECRET_KEY` (>= 32 chars) & optional dedicated `BYOK_ENCRYPTION_KEY` (>= 32 chars when set; `enc2$` with `enc1$` fallback), `token_version` global session revocation (`POST /api/v1/auth/logout-all`), `TRUSTED_PROXY_CIDRS`-gated rate limiting, runtime IP-pinned BYOK SSRF defense with zero platform-key leakage, CJK `pg_trgm` + `tsvector` hybrid recall, pure-SQL `/system/metrics`, PII-stripped public share responses, SSE exponential-backoff reconnect, anti-FOUC theme bootstrap, and Next.js/FastAPI HTTP security headers.
 
 ---
 
@@ -136,7 +136,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (114 unit/security/multi-tenant/workspace tests + 11 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (145 unit/security/multi-tenant/workspace/hardening tests + 15 live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -171,9 +171,9 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
-│   ├── alembic/                  # Async Alembic migrations (0001..0007: users/token_version, templates, share_links, isolation, quota/billing_mode, workspaces, pg_trgm & composite indexes)
+│   ├── alembic/                  # Async Alembic migrations (0001..0008: users/token_version, templates, share_links, isolation, quota/billing_mode, workspaces, pg_trgm & composite indexes, preserve workspace assets trigger)
 │   ├── app/
-│   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK AES/CTR+HMAC encryption, workspace RBAC & Redis rate limiter
+│   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK SHA-256 CTR + HMAC-SHA256 encryption, workspace RBAC & Redis rate limiter
 │   │   ├── api/                  # auth, workspaces (+ invites/join/Team BYOK), batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot/comments), templates, shares, benchmarks & memory
 │   │   ├── agent/                # LangGraph 4-node state machine & tenant-isolated pgvector calibration memory
 │   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
@@ -181,7 +181,7 @@ HirePilot/
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router (+ BYOK override) & sliding-window circuit breaker
 │   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 125 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
+│   └── tests/                    # 160 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token], /join/[code])
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```

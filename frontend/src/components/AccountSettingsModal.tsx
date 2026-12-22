@@ -26,6 +26,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 const DEFAULT_WEIGHTS: CustomWeights = {
   experience: 30,
@@ -70,6 +71,7 @@ interface Props {
 
 export function AccountSettingsModal({ open, initialTab = "profile", onClose }: Props) {
   const { user, upgradeGuest, refreshUser, logout } = useAuth();
+  const { canWrite, workspaceVersion } = useWorkspace();
   const { t, formatDimension } = useI18n();
   const { toast } = useToast();
   const [confirmClearByok, setConfirmClearByok] = useState(false);
@@ -125,7 +127,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
       .then(setShares)
       .catch(() => {})
       .finally(() => setLoadingShares(false));
-  }, [open, tab]);
+  }, [open, tab, workspaceVersion]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,16 +184,29 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
     e.preventDefault();
     setSaving(true);
     try {
+      const savedUrl = user?.preferences.byok_base_url || "";
+      const hasExistingKey = Boolean(user?.preferences.byok_has_key);
+      const wantsByokFields =
+        byokEnabled ||
+        Boolean(byokApiKey.trim()) ||
+        hasExistingKey ||
+        (Boolean(savedUrl) && byokBaseUrl.trim() !== savedUrl);
+
       await authUpdateMe({
         preferences: isGuest
           ? { default_weights: weights }
-          : {
-              byok_enabled: byokEnabled,
-              byok_base_url: byokBaseUrl.trim(),
-              byok_model: byokModel.trim(),
-              ...(byokApiKey.trim() ? { byok_api_key: byokApiKey.trim() } : {}),
-              default_weights: weights,
-            },
+          : wantsByokFields
+            ? {
+                byok_enabled: byokEnabled,
+                byok_base_url: byokBaseUrl.trim(),
+                byok_model: byokModel.trim(),
+                ...(byokApiKey.trim() ? { byok_api_key: byokApiKey.trim() } : {}),
+                default_weights: weights,
+              }
+            : {
+                byok_enabled: false,
+                default_weights: weights,
+              },
       });
       await refreshUser();
       setByokApiKey("");
@@ -833,14 +848,16 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                             <Copy className="h-3 w-3" />
                             <span>{t.copyBtn}</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeShare(s.id)}
-                            aria-label={t.shareRevokeBtn}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#71717A] hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canWrite && (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeShare(s.id)}
+                              aria-label={t.shareRevokeBtn}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#71717A] hover:bg-rose-50 hover:text-rose-600 dark:text-[#A1A1AA] dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}

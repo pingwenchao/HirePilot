@@ -1,3 +1,4 @@
+import math
 import re
 import time
 from typing import Annotated, Any, Literal
@@ -10,7 +11,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import get_current_user, get_user_quota, verify_batch_access
+from app.auth.deps import (
+    get_current_user,
+    get_user_quota,
+    is_valid_byok_api_key,
+    verify_batch_access,
+)
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import (
     SecretDecryptError,
@@ -32,6 +38,7 @@ from app.mcp_tools.ssrf import (
     validate_public_api_base_url_async,
     validate_public_api_base_url_target_async,
 )
+from app.router.model_router import _is_reasoning_model
 from app.schemas import (
     AuthTokenResponse,
     ByokTestResponse,
@@ -116,7 +123,7 @@ def _normalize_default_weights(raw: dict[str, int]) -> dict[str, int]:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be a positive number.",
             ) from exc
-        if num <= 0:
+        if not math.isfinite(num) or num <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be greater than 0.",
@@ -251,7 +258,11 @@ async def login(
     user = (
         await db.execute(select(User).where(User.email == clean_email))
     ).scalar_one_or_none()
-    if user is None or not verify_password_constant_time(payload.password, user.password_hash):
+    password_ok = verify_password_constant_time(
+        payload.password,
+        user.password_hash if user is not None else None,
+    )
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
@@ -320,6 +331,7 @@ async def upgrade_guest_account(
     current_user.email = clean_email
     current_user.password_hash = hash_password(payload.password)
     current_user.role = "user"
+    current_user.token_version = int(getattr(current_user, "token_version", None) or 1) + 1
     if payload.name and payload.name.strip():
         current_user.name = payload.name.strip()
 
@@ -415,6 +427,18 @@ async def update_me(
 
         if p.byok_base_url is not None:
             clean_url = p.byok_base_url.strip()
+            saved_url = str(prefs.get("byok_base_url") or "").strip().rstrip("/")
+            has_fresh_key = bool(p.byok_api_key and p.byok_api_key.strip())
+            if (
+                prefs.get("byok_api_key_enc")
+                and not p.clear_byok_key
+                and not has_fresh_key
+                and clean_url.rstrip("/") != saved_url
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Re-enter your API key when changing the Base URL.",
+                )
             if clean_url:
                 try:
                     clean_url = await validate_public_api_base_url_async(clean_url)
@@ -433,6 +457,11 @@ async def update_me(
             prefs["byok_enabled"] = False
         elif p.byok_api_key is not None and p.byok_api_key.strip():
             raw_key = p.byok_api_key.strip()
+            if not is_valid_byok_api_key(raw_key):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter a real provider API key (placeholder prefixes like 'your_' are not allowed).",
+                )
             prefs["byok_api_key_enc"] = encrypt_secret(raw_key)
             prefs["byok_key_hint"] = mask_api_key(raw_key)
             if p.byok_enabled is None:
@@ -514,10 +543,26 @@ async def test_byok_connection(
         )
 
     prefs = current_user.preferences_json if isinstance(current_user.preferences_json, dict) else {}
-    base_url = (payload.base_url or str(prefs.get("byok_base_url") or "")).strip() or "https://api.openai.com/v1"
+    saved_base = (
+        str(prefs.get("byok_base_url") or "").strip() or "https://api.openai.com/v1"
+    ).rstrip("/")
+    requested_base = (payload.base_url or "").strip()
+    api_key = (payload.api_key or "").strip()
+
+    if api_key and not is_valid_byok_api_key(api_key):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a real provider API key (placeholder prefixes like 'your_' are not allowed).",
+        )
+    if not api_key and requested_base and requested_base.rstrip("/") != saved_base:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter your API key again when testing a different Base URL.",
+        )
+
+    base_url = requested_base or saved_base
     model = (payload.model or str(prefs.get("byok_model") or "")).strip() or "gpt-4o-mini"
 
-    api_key = (payload.api_key or "").strip()
     if not api_key:
         enc_key = str(prefs.get("byok_api_key_enc") or "").strip()
         if enc_key:
@@ -550,12 +595,14 @@ async def test_byok_connection(
     )
     started = time.perf_counter()
     try:
-        await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "Reply with OK"}],
-            max_tokens=8,
-            temperature=0,
-        )
+        call_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": "Reply with OK"}],
+            "max_tokens": 8,
+        }
+        if not _is_reasoning_model(model):
+            call_kwargs["temperature"] = 0
+        await client.chat.completions.create(**call_kwargs)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

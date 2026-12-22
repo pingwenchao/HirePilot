@@ -13,7 +13,7 @@
 ```mermaid
 flowchart LR
     UI["Next.js 15 双语前端 (EN / 中文)\n批量上传 · SSE 实时流 · 雷达对比 · 校准抽屉"] -->|"POST /api/v1/batches\nGET /api/v1/batches/{id}/events"| API["FastAPI 网关"]
-    API -->|"SHA-256 查询"| RCache["Redis L1 解析缓存\nparse:v1:{sha256}"]
+    API -->|"SHA-256 查询"| RCache["Redis L1 解析缓存\nparse:v2:{owner_id}:{sha256}\nparse:v2:ws:{workspace_id}:{sha256}"]
     API -->|"XADD 投递任务"| RStream["Redis Streams\n消费组 · PEL · 死信队列 DLQ"]
     API -->|"持久化元数据与校准记忆"| PG["PostgreSQL 16\npgvector(1024) HNSW + tsvector GIN"]
 
@@ -40,7 +40,7 @@ flowchart LR
 ## 核心工程亮点
 
 - **零任务丢失异步调度链路（`Redis Streams`）**：消费组 + `asyncio.Semaphore(5)` 持续调度（无批次队头阻塞），定期 `XAUTOCLAIM` 接管配合 Redis 任务租约锁、心跳续期与 Lua 原子释放，搭配孤儿 `PENDING` 定时补偿扫描、阶段级数据库检查点续跑（`PARSING` / `ANALYZING` / `VERIFYING`）、幂等 `SUM(resume_tasks.estimated_cost)` 聚合与 `SELECT ... FOR UPDATE` 批次统计，失败 3 次入死信队列（`hirepilot:dlq`）并支持 `POST /api/v1/batches/{id}/retry-failed` 重投。
-- **SHA-256 内容哈希 L1 解析缓存**：重复上传相同简历时直接复用缓存的章节解析结果（`parse:v1:{sha256}`），跳过冗余 PDF 解析，显著节省耗时与 Token。
+- **SHA-256 内容哈希 L1 解析缓存**：同一个人空间或工作组内重复上传相同简历时直接复用缓存的章节解析结果（`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`），跳过冗余 PDF 解析，显著节省耗时与 Token。
 - **代码级混合检索 RAG（`PostgreSQL 16`）**：中英文分节 PDF 解析（`pdfplumber` + `pypdf` 结合 `asyncio.to_thread`，保留内联 `Skills:` 行与中文带后缀标题不漏切）+ OR 关键词 `tsvector` GIN BM25 + `pgvector(1024)` HNSW 余弦检索，经 **倒数排序融合 (`RRF, k=60`)** 与 **交叉编码器重排 (`BAAI/bge-reranker-v2-m3`)**；云端 Embedding 写入失败立即抛错返回 HTTP 503（严禁伪向量污染索引），查询路径异常则自动降级为纯 BM25 检索，且基准导入支持 SHA-256 幂等去重。
 - **LangGraph 四节点多 Agent 编排**：
   - `Planner`：通过 `asyncio.Lock` + Redis 锁 + SQL 条件更新实现单飞锁（Single-Flight），保证每批次仅生成一次 JD 权重与红线规则（`screening_batches.rubric_json`）。
@@ -51,7 +51,7 @@ flowchart LR
 - **多租户隔离、团队工作组（三档 RBAC）、免费额度与 BYOK 无限解锁**：零三方依赖 `scrypt` 密码哈希 + HS256 JWT + 短时资源作用域 Token（用于 `SSE` 与内嵌 PDF 预览），支持 **1 键创建独立游客沙盒**及随时绑定邮箱**无损转正**；全链路校验 `owner_id` 与 `X-Workspace-ID` 防越权（IDOR），Redis L1 缓存按个人/工作组双轨隔离（`parse:v2:{owner_id}:{sha256}` / `parse:v2:ws:{workspace_id}:{sha256}`）；提供防删库绕过的累计**免费体验额度**（游客 8 份简历 / 5 次 AI 追问对比 / 3 批次；注册用户 20 份简历 / 15 次 AI 追问对比 / 10 批次）；支持完整**团队工作组**（`owner` / `member` / `viewer` 三档权限、可配置权限与上限的 `/join/[code]` 邀请链接、候选人抽屉协作评审批注、遵循 `工作组 BYOK > 个人 BYOK > 平台免费额度` 的**团队共享 BYOK**，注册用户免费可建 `3` 个工作组、绑定 BYOK 扩容至 `20` 个，游客需先转正），以及 **JD 模板库**、有效期可控/可撤销的**只读分享链接（`/share/[token]`）**和静态加密 **BYOK 自带模型 API Key**（内置 OpenAI / Gemini / 硅基流动 / DeepSeek / OpenRouter 预设、防 SSRF 地址校验及 `/byok/test` 在线连通测试），绑定后立即解锁**无限简历与 AI 调用**并扩容至 **200 批次 / 单批 50 份**。
 - **Calibration Memory（`pgvector` HNSW 人工校准记忆）**：面试官调整候选人分数与原因（`POST /api/v1/tasks/{id}/feedback`）时会保留 `ai_original_score`，并将规则按 `owner_id` 隔离写入 `calibration_memory`，在后续同类岗位评估中按相似度（`>= 0.30`）自动召回注入。
 - **中英双语前端控制台（`EN / 中文` 实时切换）**：Next.js 15 前端内置轻量化 `LanguageProvider`（支持导航栏一键切换、示例 JD 智能联动以及 `localStorage` + 浏览器语言自动记忆）。
-- **准商业级安全与高可用加固**：生产环境启动强校验 `AUTH_SECRET_KEY`（>= 32 字符）与独立 `BYOK_ENCRYPTION_KEY`（`enc2$` 向下兼容 `enc1$`）、支持 `token_version` 全端吊销会话（`POST /api/v1/auth/logout-all`）、基于 `TRUSTED_PROXY_CIDRS` 的 Lua 原子限流、BYOK 运行时 IP 固定防 SSRF 且严禁降级串用平台密钥、中文 `pg_trgm` + `tsvector` 混合召回、纯 SQL `/system/metrics` 聚合、只读分享链接严格脱敏（剥离原始简历与页眉 PII）、SSE 指数退避自动重连、防主题闪烁初始化脚本及前后端安全响应头。
+- **准商业级安全与高可用加固**：生产环境启动强校验 `AUTH_SECRET_KEY`（>= 32 字符）及可选独立 `BYOK_ENCRYPTION_KEY`（配置时 >= 32 字符；`enc2$` 向下兼容 `enc1$`）、支持 `token_version` 全端吊销会话（`POST /api/v1/auth/logout-all`）、基于 `TRUSTED_PROXY_CIDRS` 的 Lua 原子限流、BYOK 运行时 IP 固定防 SSRF 且严禁降级串用平台密钥、中文 `pg_trgm` + `tsvector` 混合召回、纯 SQL `/system/metrics` 聚合、只读分享链接严格脱敏（剥离原始简历与页眉 PII）、SSE 指数退避自动重连、防主题闪烁初始化脚本及前后端安全响应头。
 
 ---
 
@@ -137,7 +137,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 PyTest 测试（114 项单元/安全/多租户/工作组测试 + 11 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（145 项单元/安全/多租户/工作组/加固测试 + 15 项 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -172,9 +172,9 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # 免费层级 Google AI Studio + 硅基流动 (+ Ollama) 配置模板
 ├── backend/
-│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0007：用户与会话吊销版本、模板、分享链接、多租户隔离、额度/计费快照、团队工作组、中文 trigram 与复合索引）
+│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0008：用户与会话吊销版本、模板、分享链接、多租户隔离、额度/计费快照、团队工作组、中文 trigram 与复合索引、工作组资产保留触发器）
 │   ├── app/
-│   │   ├── auth/                 # 零依赖 scrypt + HS256 JWT、资源作用域 Token、BYOK 加密、工作组 RBAC 与 Redis IP 限流
+│   │   ├── auth/                 # 零依赖 scrypt + HS256 JWT、资源作用域 Token、BYOK SHA-256 CTR + HMAC-SHA256 加密、工作组 RBAC 与 Redis IP 限流
 │   │   ├── api/                  # auth、workspaces (+ 邀请/加入/团队 BYOK)、batches (+ demo/compare/bulk-stage)、tasks (+ file/rerun/copilot/comments)、templates、shares、benchmarks 与 memory
 │   │   ├── agent/                # LangGraph 四节点状态机与租户隔离 pgvector 校准记忆
 │   │   ├── mcp_tools/            # FastMCP GitHub 核验器与 IP 绑定级 SSRF 防护
@@ -182,7 +182,7 @@ HirePilot/
 │   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由（支持 BYOK 覆盖）+ 滑动窗口单探针熔断器
 │   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 125 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、加固回归与真容器集成测试
+│   └── tests/                    # 160 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、加固回归与真容器集成测试
 ├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/share/[token]、/join/[code]）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

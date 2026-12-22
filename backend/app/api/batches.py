@@ -1,9 +1,14 @@
 import asyncio
+import codecs
+import hashlib
 import io
 import json
 import logging
+import math
 import shutil
+import time
 import zipfile
+import zlib
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -23,6 +28,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +43,7 @@ from app.auth.deps import (
     get_user_from_header_or_resource_token,
     get_user_quota,
     require_scope_write,
+    resolve_batch_access,
     resolve_effective_byok_override,
     verify_batch_access,
 )
@@ -64,10 +71,11 @@ from app.schemas import (
     TaskSummary,
 )
 from app.services.storage import (
+    StagedUpload,
     compute_sha256,
+    move_staged_file,
     remove_uploaded_files,
     sanitize_filename,
-    save_uploaded_file,
 )
 
 logger = logging.getLogger("hirepilot.api.batches")
@@ -272,10 +280,10 @@ def _validate_upload_content(filename: str, raw_bytes: bytes, max_bytes: int) ->
                         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                         detail=f"DOCX '{filename}' uncompressed XML exceeds safe size limit.",
                     )
-        except zipfile.BadZipFile as exc:
+        except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File '{filename}' is a corrupted DOCX archive.",
+                detail=f"File '{filename}' is a corrupted or encrypted DOCX archive.",
             ) from exc
     else:
         if b"\x00" in raw_bytes:
@@ -385,7 +393,7 @@ def _parse_custom_weights(weights_json: str | None) -> dict[str, Any] | None:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be numeric.",
             ) from exc
-        if num <= 0:
+        if not math.isfinite(num) or num <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Weight '{key}' must be greater than 0.",
@@ -408,6 +416,114 @@ def _parse_custom_weights(weights_json: str | None) -> dict[str, Any] | None:
     }
 
 
+async def _stream_and_validate_upload(
+    upload: UploadFile,
+    filename: str,
+    staging_dir: Path,
+    max_bytes: int,
+) -> StagedUpload:
+    """Stream an upload to disk while hashing & validating so large batches never blow up RAM."""
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Unsupported file type '{ext or 'none'}' for '{filename}'. "
+                "Allowed: .pdf, .docx, .txt, .md."
+            ),
+        )
+
+    temp_path = staging_dir / f"{uuid4().hex}_{sanitize_filename(filename)}"
+    hasher = hashlib.sha256()
+    total = 0
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")() if ext in {".txt", ".md"} else None
+
+    try:
+        with temp_path.open("wb") as out_f:
+            while True:
+                chunk = await upload.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"Uploaded file '{filename}' exceeds max allowed size of {max_bytes // (1024 * 1024)}MB.",
+                    )
+                if utf8_decoder is not None:
+                    if b"\x00" in chunk:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"File '{filename}' contains binary null bytes.",
+                        )
+                    try:
+                        utf8_decoder.decode(chunk, final=False)
+                    except UnicodeDecodeError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"File '{filename}' is not valid UTF-8 text.",
+                        ) from exc
+                hasher.update(chunk)
+                out_f.write(chunk)
+
+        if total == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Uploaded file '{filename}' is empty.",
+            )
+        if utf8_decoder is not None:
+            try:
+                utf8_decoder.decode(b"", final=True)
+            except UnicodeDecodeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"File '{filename}' is not valid UTF-8 text.",
+                ) from exc
+
+        if ext == ".pdf":
+            with temp_path.open("rb") as pf:
+                head = pf.read(64)
+            if not head.lstrip().startswith(b"%PDF-"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"File '{filename}' is not a valid PDF (missing %PDF- header).",
+                )
+        elif ext == ".docx":
+            with temp_path.open("rb") as df:
+                head = df.read(4)
+            if len(head) < 4 or head != b"PK\x03\x04":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"File '{filename}' is not a valid DOCX archive.",
+                )
+            try:
+                with zipfile.ZipFile(temp_path) as zf:
+                    if "word/document.xml" not in zf.namelist():
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"File '{filename}' is missing word/document.xml.",
+                        )
+                    with zf.open("word/document.xml") as doc_file:
+                        xml_bytes = doc_file.read(max_bytes + 1)
+                    if zf.getinfo("word/document.xml").file_size > max_bytes or len(xml_bytes) > max_bytes:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            detail=f"DOCX '{filename}' uncompressed XML exceeds safe size limit.",
+                        )
+            except HTTPException:
+                raise
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"File '{filename}' is a corrupted or encrypted DOCX archive.",
+                ) from exc
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+    return StagedUpload(filename=filename, file_sha256=hasher.hexdigest(), temp_path=temp_path)
+
+
 async def _persist_and_enqueue_batch(
     db: AsyncSession,
     *,
@@ -415,7 +531,7 @@ async def _persist_and_enqueue_batch(
     workspace: Workspace | None = None,
     clean_title: str,
     clean_jd: str,
-    staged_uploads: list[tuple[str, bytes]],
+    staged_uploads: list[StagedUpload | tuple[str, bytes]],
     initial_rubric: dict[str, Any] | None = None,
 ) -> BatchCreateResponse:
     quota = get_user_quota(owner, workspace)
@@ -490,17 +606,26 @@ async def _persist_and_enqueue_batch(
     workspace_id_str = str(workspace_id) if workspace_id is not None else None
 
     try:
-        for filename, raw_bytes in staged_uploads:
-            file_sha256 = compute_sha256(raw_bytes)
+        for entry in staged_uploads:
+            if isinstance(entry, StagedUpload):
+                staged = entry
+            else:
+                fname, rbytes = entry
+                staged = StagedUpload(
+                    filename=fname,
+                    file_sha256=compute_sha256(rbytes),
+                    raw_bytes=rbytes,
+                )
+            filename = staged.filename
+            file_sha256 = staged.file_sha256
             task_id = uuid4()
 
             saved_path = await asyncio.to_thread(
-                save_uploaded_file,
+                move_staged_file,
                 settings.upload_dir,
                 batch_id,
                 task_id,
-                filename,
-                raw_bytes,
+                staged,
             )
             saved_paths.append(saved_path)
 
@@ -564,6 +689,7 @@ async def _persist_and_enqueue_batch(
     return BatchCreateResponse(
         batch_id=batch_id,
         job_title=batch.job_title,
+        billing_mode=getattr(batch, "billing_mode", "free") or "free",
         status=batch.status,
         total_files=len(staged_uploads),
         cached_files=cached_files,
@@ -642,33 +768,39 @@ async def create_batch(
                 ),
             )
 
-    staged_uploads: list[tuple[str, bytes]] = []
-    for upload in files:
-        raw_name = (upload.filename or "resume.pdf").strip()
-        if not raw_name or len(raw_name) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded filename must be between 1 and 255 characters.",
+    staging_dir = Path(settings.upload_dir) / "_staging" / uuid4().hex
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged_uploads: list[StagedUpload] = []
+    try:
+        for upload in files:
+            raw_name = (upload.filename or "resume.pdf").strip()
+            if not raw_name or len(raw_name) > 255:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded filename must be between 1 and 255 characters.",
+                )
+            filename = Path(raw_name).name.strip() or "resume.pdf"
+            if len(filename) > 255:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded filename must not exceed 255 characters.",
+                )
+            staged = await _stream_and_validate_upload(
+                upload, filename, staging_dir, settings.max_upload_file_bytes
             )
-        filename = Path(raw_name).name.strip() or "resume.pdf"
-        if len(filename) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded filename must not exceed 255 characters.",
-            )
-        raw_bytes = await upload.read(settings.max_upload_file_bytes + 1)
-        _validate_upload_content(filename, raw_bytes, settings.max_upload_file_bytes)
-        staged_uploads.append((filename, raw_bytes))
+            staged_uploads.append(staged)
 
-    return await _persist_and_enqueue_batch(
-        db,
-        owner=scope.user,
-        workspace=scope.workspace,
-        clean_title=clean_title,
-        clean_jd=clean_jd,
-        staged_uploads=staged_uploads,
-        initial_rubric=initial_rubric,
-    )
+        return await _persist_and_enqueue_batch(
+            db,
+            owner=scope.user,
+            workspace=scope.workspace,
+            clean_title=clean_title,
+            clean_jd=clean_jd,
+            staged_uploads=staged_uploads,
+            initial_rubric=initial_rubric,
+        )
+    finally:
+        await asyncio.to_thread(shutil.rmtree, staging_dir, True)
 
 
 @router.post(
@@ -959,7 +1091,7 @@ async def get_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchDetailResponse:
     batch = await db.get(ScreeningBatch, batch_id)
-    await verify_batch_access(db, batch, current_user)
+    _ws, effective_role = await resolve_batch_access(db, batch, current_user)
 
     result = await db.execute(
         select(ResumeTask)
@@ -974,6 +1106,8 @@ async def get_batch(
 
     return BatchDetailResponse(
         id=batch.id,
+        workspace_id=batch.workspace_id,
+        effective_role=effective_role,
         job_title=batch.job_title,
         jd_text=batch.jd_text,
         rubric_json=batch.rubric_json,
@@ -998,6 +1132,9 @@ async def stream_batch_events(
     request: Request,
     token: Annotated[str | None, Query()] = None,
 ) -> StreamingResponse:
+    SSE_MAX_LIFETIME_SEC = 1800.0
+    SSE_AUTH_RECHECK_INTERVAL_SEC = 10.0
+
     session_factory = get_session_factory()
     async with session_factory() as auth_db:
         current_user = await get_user_from_header_or_resource_token(
@@ -1007,84 +1144,111 @@ async def stream_batch_events(
             token_query=token,
             db=auth_db,
         )
+        expected_token_version = int(getattr(current_user, "token_version", None) or 1)
+        batch = await auth_db.get(ScreeningBatch, batch_id)
+        await verify_batch_access(auth_db, batch, current_user)
+        initial_snapshot = {
+            "batch_id": str(batch.id),
+            "status": batch.status,
+            "batch_status": batch.status,
+            "completed": batch.completed_files,
+            "failed": batch.failed_files,
+            "total": batch.total_files,
+        }
+        already_done = batch.status in TERMINAL_BATCH_STATUSES
 
     channel = batch_events_channel(str(batch_id))
-
-    # Subscribe to Redis Pub/Sub BEFORE taking the initial DB snapshot to prevent race conditions
-    # where a batch completes between snapshot read and subscribe.
-    redis = get_redis()
-    pubsub = redis.pubsub()
-    await pubsub.subscribe(channel)
-
-    try:
-        async with session_factory() as db:
-            batch = await db.get(ScreeningBatch, batch_id)
-            await verify_batch_access(db, batch, current_user)
-
-            initial_snapshot = {
-                "batch_id": str(batch.id),
-                "status": batch.status,
-                "batch_status": batch.status,
-                "completed": batch.completed_files,
-                "failed": batch.failed_files,
-                "total": batch.total_files,
-            }
-            already_done = batch.status in TERMINAL_BATCH_STATUSES
-    except Exception:
-        await _safe_close_pubsub(pubsub, channel)
-        raise
-
-    if already_done:
-        await _safe_close_pubsub(pubsub, channel)
+    pubsub = None
+    if not already_done:
+        redis = get_redis()
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(channel)
+        # Re-read DB snapshot after subscribing so no terminal event is missed in the race window.
+        try:
+            async with session_factory() as db:
+                latest_batch = await db.get(ScreeningBatch, batch_id)
+                await verify_batch_access(db, latest_batch, current_user)
+                initial_snapshot = {
+                    "batch_id": str(latest_batch.id),
+                    "status": latest_batch.status,
+                    "batch_status": latest_batch.status,
+                    "completed": latest_batch.completed_files,
+                    "failed": latest_batch.failed_files,
+                    "total": latest_batch.total_files,
+                }
+                already_done = latest_batch.status in TERMINAL_BATCH_STATUSES
+        except Exception:
+            await _safe_close_pubsub(pubsub, channel)
+            raise
+        if already_done:
+            await _safe_close_pubsub(pubsub, channel)
+            pubsub = None
 
     async def event_generator() -> AsyncIterator[str]:
         try:
             yield f"event: snapshot\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
-            if already_done:
+            if already_done or pubsub is None:
                 yield f"event: done\ndata: {json.dumps(initial_snapshot, ensure_ascii=False)}\n\n"
                 return
 
-            idle_ticks = 0
+            started_at = time.monotonic()
+            last_auth_check = started_at
             while True:
                 if await request.is_disconnected():
                     break
+                now = time.monotonic()
+                if now - started_at >= SSE_MAX_LIFETIME_SEC:
+                    break
+                if now - last_auth_check >= SSE_AUTH_RECHECK_INTERVAL_SEC:
+                    last_auth_check = now
+                    async with session_factory() as db:
+                        latest_user = await db.get(User, current_user.id)
+                        if (
+                            latest_user is None
+                            or int(getattr(latest_user, "token_version", None) or 1)
+                            != expected_token_version
+                        ):
+                            break
+                        latest = await db.get(ScreeningBatch, batch_id)
+                        if latest is None:
+                            break
+                        if getattr(latest, "workspace_id", None) is not None:
+                            mem = (
+                                await db.execute(
+                                    select(WorkspaceMember.id).where(
+                                        WorkspaceMember.workspace_id == latest.workspace_id,
+                                        WorkspaceMember.user_id == current_user.id,
+                                    )
+                                )
+                            ).scalar_one_or_none()
+                            if mem is None:
+                                break
+                        elif latest.owner_id != current_user.id:
+                            break
+                    if latest.status in TERMINAL_BATCH_STATUSES:
+                        final_payload = {
+                            "batch_id": str(latest.id),
+                            "status": latest.status,
+                            "batch_status": latest.status,
+                            "completed": latest.completed_files,
+                            "failed": latest.failed_files,
+                            "total": latest.total_files,
+                        }
+                        yield f"event: done\ndata: {json.dumps(final_payload, ensure_ascii=False)}\n\n"
+                        break
 
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True,
-                    timeout=1.0,
-                )
+                try:
+                    message = await pubsub.get_message(
+                        ignore_subscribe_messages=True,
+                        timeout=1.0,
+                    )
+                except (RedisError, OSError):
+                    logger.warning("SSE Redis Pub/Sub disconnected for batch %s", batch_id)
+                    break
+
                 if message is None:
                     if await request.is_disconnected():
                         break
-                    idle_ticks += 1
-                    if idle_ticks % 5 == 0:
-                        # Periodically re-verify workspace membership and DB terminal status
-                        async with session_factory() as db:
-                            latest = await db.get(ScreeningBatch, batch_id)
-                            if latest is None:
-                                break
-                            if getattr(latest, "workspace_id", None) is not None:
-                                mem = (
-                                    await db.execute(
-                                        select(WorkspaceMember.id).where(
-                                            WorkspaceMember.workspace_id == latest.workspace_id,
-                                            WorkspaceMember.user_id == current_user.id,
-                                        )
-                                    )
-                                ).scalar_one_or_none()
-                                if mem is None:
-                                    break
-                        if latest.status in TERMINAL_BATCH_STATUSES:
-                            final_payload = {
-                                "batch_id": str(latest.id),
-                                "status": latest.status,
-                                "batch_status": latest.status,
-                                "completed": latest.completed_files,
-                                "failed": latest.failed_files,
-                                "total": latest.total_files,
-                            }
-                            yield f"event: done\ndata: {json.dumps(final_payload, ensure_ascii=False)}\n\n"
-                            break
                     yield ": keepalive\n\n"
                     await asyncio.sleep(0.05)
                     continue
@@ -1102,7 +1266,7 @@ async def stream_batch_events(
                 except json.JSONDecodeError:
                     pass
         finally:
-            if not already_done:
+            if pubsub is not None:
                 await _safe_close_pubsub(pubsub, channel)
 
     return StreamingResponse(
@@ -1128,7 +1292,7 @@ async def retry_failed_tasks(
         .with_for_update()
     )
     batch = batch_res.scalar_one_or_none()
-    await verify_batch_access(db, batch, current_user, require_write=True)
+    ws = await verify_batch_access(db, batch, current_user, require_write=True)
 
     result = await db.execute(
         select(ResumeTask)
@@ -1136,11 +1300,26 @@ async def retry_failed_tasks(
             ResumeTask.batch_id == batch_id,
             ResumeTask.status == "FAILED",
         )
+        .order_by(ResumeTask.id.asc())
         .with_for_update()
     )
     failed_tasks = list(result.scalars().all())
     if not failed_tasks:
         return RetryFailedResponse(batch_id=batch_id, requeued_count=0, task_ids=[])
+
+    # Prevent teammate retry from silently billing the batch creator's private personal BYOK key
+    retry_billing_meta: dict[str, str] | None = None
+    if ws is not None and batch.billing_mode == "personal_byok" and batch.owner_id != current_user.id:
+        override, byok_src = resolve_effective_byok_override(current_user, ws)
+        if override is not None:
+            retry_mode = "workspace_byok" if byok_src == "workspace" else "personal_byok"
+        else:
+            retry_mode = "free"
+            await consume_free_resume_quota(db, current_user, len(failed_tasks), workspace=ws)
+        retry_billing_meta = {
+            "billing_mode": retry_mode,
+            "billed_user_id": str(current_user.id),
+        }
 
     settings = get_settings()
     redis = get_redis()
@@ -1158,6 +1337,10 @@ async def retry_failed_tasks(
         task.status = "PENDING"
         task.retry_count = 0
         task.error_message = None
+        if retry_billing_meta is not None:
+            cp = dict(task.checkpoint_state) if isinstance(task.checkpoint_state, dict) else {}
+            cp.update(retry_billing_meta)
+            task.checkpoint_state = cp
         requeued_ids.append(task.id)
 
     await db.flush()

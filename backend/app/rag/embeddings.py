@@ -12,6 +12,8 @@ logger = logging.getLogger("hirepilot.rag.embeddings")
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9_+#.]+|[\u4e00-\u9fff]{1,2}")
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+MAX_EMBED_BATCH_SIZE = 32
+MAX_EMBED_INPUT_CHARS = 8000
 
 
 class EmbeddingServiceError(RuntimeError):
@@ -75,57 +77,62 @@ class EmbeddingClient:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        payload: dict[str, object] = {
-            "model": self.model,
-            "input": texts,
-        }
         max_attempts = 3
-        data: dict[str, object] | None = None
-        last_exc: Exception | None = None
+        vectors: list[list[float]] = []
 
         async with httpx.AsyncClient(timeout=15.0) as client:
-            for attempt in range(max_attempts):
-                try:
-                    resp = await client.post(url, headers=headers, json=payload)
-                    if resp.status_code in RETRYABLE_STATUS_CODES:
+            for start in range(0, len(texts), MAX_EMBED_BATCH_SIZE):
+                chunk = [t[:MAX_EMBED_INPUT_CHARS] for t in texts[start : start + MAX_EMBED_BATCH_SIZE]]
+                payload: dict[str, object] = {
+                    "model": self.model,
+                    "input": chunk,
+                }
+                data: dict[str, object] | None = None
+                last_exc: Exception | None = None
+
+                for attempt in range(max_attempts):
+                    try:
+                        resp = await client.post(url, headers=headers, json=payload)
                         resp.raise_for_status()
-                    resp.raise_for_status()
-                    data = resp.json()
-                    break
-                except (httpx.HTTPStatusError, httpx.TransportError, TimeoutError, ValueError) as exc:
-                    last_exc = exc
-                    is_retryable_status = (
-                        isinstance(exc, httpx.HTTPStatusError)
-                        and exc.response.status_code in RETRYABLE_STATUS_CODES
+                        data = resp.json()
+                        break
+                    except (httpx.HTTPStatusError, httpx.TransportError, TimeoutError, ValueError) as exc:
+                        last_exc = exc
+                        is_retryable_status = (
+                            isinstance(exc, httpx.HTTPStatusError)
+                            and exc.response.status_code in RETRYABLE_STATUS_CODES
+                        )
+                        is_transport = isinstance(exc, (httpx.TransportError, TimeoutError))
+                        if attempt < max_attempts - 1 and (is_retryable_status or is_transport):
+                            await asyncio.sleep(0.5 * (2**attempt))
+                            continue
+                        break
+
+                if (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("data"), list)
+                    or len(data["data"]) != len(chunk)
+                ):
+                    logger.error(
+                        "Embedding API call failed after %d attempt(s) in live mode: %s",
+                        max_attempts,
+                        last_exc,
                     )
-                    is_transport = isinstance(exc, (httpx.TransportError, TimeoutError))
-                    if attempt < max_attempts - 1 and (is_retryable_status or is_transport):
-                        await asyncio.sleep(0.5 * (2**attempt))
-                        continue
-                    break
+                    raise EmbeddingServiceError(
+                        f"Remote embedding service unavailable after {max_attempts} attempt(s): {last_exc}"
+                    ) from last_exc
 
-        if (
-            not isinstance(data, dict)
-            or not isinstance(data.get("data"), list)
-            or len(data["data"]) != len(texts)
-        ):
-            logger.error(
-                "Embedding API call failed after %d attempt(s) in live mode: %s",
-                max_attempts,
-                last_exc,
-            )
-            raise EmbeddingServiceError(
-                f"Remote embedding service unavailable after {max_attempts} attempt(s): {last_exc}"
-            ) from last_exc
-
-        ordered = sorted(data["data"], key=lambda item: item["index"])
-        vectors: list[list[float]] = []
-        for item in ordered:
-            emb = [float(x) for x in item["embedding"]]
-            if len(emb) != self.dim:
-                # Truncate or zero-pad only if provider returns MRL/non-default dimension
-                emb = (emb + [0.0] * self.dim)[: self.dim]
-            vectors.append(emb)
+                ordered = sorted(data["data"], key=lambda item: item["index"])
+                for item in ordered:
+                    emb = [float(x) for x in item["embedding"]]
+                    if len(emb) != self.dim:
+                        # Truncate or zero-pad only if provider returns MRL/non-default dimension,
+                        # then re-normalize to unit L2 length for cosine similarity correctness.
+                        emb = (emb + [0.0] * self.dim)[: self.dim]
+                        norm = math.sqrt(sum(v * v for v in emb))
+                        if norm > 0.0:
+                            emb = [v / norm for v in emb]
+                    vectors.append(emb)
         return vectors
 
     async def embed_text(self, text: str) -> list[float]:

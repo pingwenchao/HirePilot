@@ -1,10 +1,20 @@
 import hashlib
 import re
+import shutil
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
 SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+")
+
+
+@dataclass(slots=True)
+class StagedUpload:
+    filename: str
+    file_sha256: str
+    temp_path: Path | None = None
+    raw_bytes: bytes | None = None
 
 
 def compute_sha256(data: bytes) -> str:
@@ -34,6 +44,24 @@ def save_uploaded_file(
     safe_name = sanitize_filename(filename)
     dest = batch_dir / f"{task_id}_{safe_name}"
     dest.write_bytes(content)
+    return dest
+
+
+def move_staged_file(
+    upload_root: str | Path,
+    batch_id: UUID,
+    task_id: UUID,
+    staged: StagedUpload,
+) -> Path:
+    """Persist a staged upload into its final batch path without buffering extra copies in RAM."""
+    batch_dir = Path(upload_root) / str(batch_id)
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = sanitize_filename(staged.filename)
+    dest = batch_dir / f"{task_id}_{safe_name}"
+    if staged.temp_path is not None:
+        shutil.move(str(staged.temp_path), str(dest))
+        return dest
+    dest.write_bytes(staged.raw_bytes or b"")
     return dest
 
 

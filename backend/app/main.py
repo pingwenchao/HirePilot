@@ -77,9 +77,21 @@ class RequestIDMiddleware:
 class SecurityHeadersMiddleware:
     """Pure ASGI middleware injecting defensive HTTP security headers without buffering SSE."""
 
-    def __init__(self, app: ASGIApp, *, is_production: bool = False) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        is_production: bool = False,
+        frame_ancestors: list[str] | None = None,
+    ) -> None:
         self.app = app
         self.is_production = is_production
+        deduped_ancestors: list[str] = ["'self'"]
+        for origin in frame_ancestors or []:
+            clean = origin.strip().rstrip("/")
+            if clean and clean not in deduped_ancestors:
+                deduped_ancestors.append(clean)
+        self._frame_ancestors_csp = f"frame-ancestors {' '.join(deduped_ancestors)}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -99,6 +111,8 @@ class SecurityHeadersMiddleware:
                 )
                 if not allow_iframe:
                     headers.append((b"x-frame-options", b"DENY"))
+                else:
+                    headers.append((b"content-security-policy", self._frame_ancestors_csp))
                 if self.is_production:
                     headers.append(
                         (
@@ -143,7 +157,11 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.add_middleware(SecurityHeadersMiddleware, is_production=is_prod)
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        is_production=is_prod,
+        frame_ancestors=settings.cors_origins_list,
+    )
     app.add_middleware(RequestIDMiddleware)
 
     app.include_router(auth_router)

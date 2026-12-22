@@ -266,7 +266,7 @@ function HomeWorkspace() {
           </div>
           <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
             {metrics
-              ? `${t.analyticsCacheHitRate}: ${Math.round((metrics.insights?.cache_hit_rate ?? 0) * 100)}%`
+              ? `${t.analyticsCacheHitRate}: ${(metrics.insights?.cache_hit_rate ?? 0).toFixed(1)}%`
               : "—"}
           </div>
         </div>
@@ -280,7 +280,7 @@ function HomeWorkspace() {
           </div>
           <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
             {metrics
-              ? `${t.analyticsTopPickRate}: ${Math.round((metrics.insights?.top_pick_rate ?? 0) * 100)}%`
+              ? `${t.analyticsTopPickRate}: ${(metrics.insights?.top_pick_rate ?? 0).toFixed(1)}%`
               : "—"}
           </div>
         </div>
@@ -302,7 +302,7 @@ function HomeWorkspace() {
           </div>
           <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
             {metrics
-              ? `${t.analyticsInflationRate}: ${Math.round((metrics.insights?.inflation_rate ?? 0) * 100)}%`
+              ? `${t.analyticsInflationRate}: ${(metrics.insights?.inflation_rate ?? 0).toFixed(1)}%`
               : "—"}
           </div>
         </Link>

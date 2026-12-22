@@ -27,6 +27,7 @@ import { ShareModal } from "@/components/ShareModal";
 import { KpiRowSkeleton, TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
+  ApiError,
   BatchDetail,
   CustomWeights,
   PipelineStage,
@@ -106,15 +107,17 @@ export default function BatchDetailPage() {
 function BatchDetailWorkspace() {
   const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
     useI18n();
-  const { canWrite, workspaceVersion } = useWorkspace();
+  const { canWrite: workspaceCanWrite, workspaceVersion } = useWorkspace();
   const { toast } = useToast();
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const batchId = params.id;
 
   const [batch, setBatch] = useState<BatchDetail | null>(null);
+  const canWrite = batch?.effective_role ? batch.effective_role !== "viewer" : workspaceCanWrite;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [terminalLoadError, setTerminalLoadError] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
   const [liveEventText, setLiveEventText] = useState<string | null>(null);
@@ -164,8 +167,12 @@ function BatchDetailWorkspace() {
     try {
       setError(null);
       const data = await getBatch(batchId);
+      setTerminalLoadError(false);
       setBatch(data);
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setTerminalLoadError(true);
+      }
       setError(err instanceof Error ? err.message : loadDefaultErrorRef.current);
     } finally {
       setLoading(false);
@@ -173,6 +180,7 @@ function BatchDetailWorkspace() {
   }, [batchId]);
 
   useEffect(() => {
+    setTerminalLoadError(false);
     setLoading(true);
     loadBatch();
   }, [loadBatch]);
@@ -200,9 +208,10 @@ function BatchDetailWorkspace() {
     }
   }, [baseWeights, simActive]);
 
-  const batchStatus = batch?.status;
+  const isActiveBatch =
+    (batch?.status === "PENDING" || batch?.status === "RUNNING") && !terminalLoadError;
   useEffect(() => {
-    if (batchStatus !== "PENDING" && batchStatus !== "RUNNING") {
+    if (!isActiveBatch) {
       setLiveEventText(null);
       setSseReconnecting(false);
       return;
@@ -259,8 +268,13 @@ function BatchDetailWorkspace() {
             reconnectTimer = setTimeout(connectSse, delayMs);
           };
         })
-        .catch(() => {
+        .catch((err) => {
           if (cancelled) return;
+          if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+            setTerminalLoadError(true);
+            setSseReconnecting(false);
+            return;
+          }
           setSseReconnecting(true);
           const delayMs = Math.min(16000, 2000 * 2 ** retryCount);
           retryCount = Math.min(4, retryCount + 1);
@@ -278,7 +292,7 @@ function BatchDetailWorkspace() {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
     };
-  }, [batchId, batchStatus, loadBatch]);
+  }, [batchId, isActiveBatch, loadBatch]);
 
   const handleRetryFailed = async () => {
     setRetrying(true);
@@ -742,7 +756,12 @@ function BatchDetailWorkspace() {
               {t.rubricMustHave}
             </h3>
             <div className="flex flex-wrap gap-1.5">
-              {(rubric.must_haves || rubric.must_have_skills || []).map((skill, idx) => (
+              {(Array.isArray(rubric.must_haves)
+                ? rubric.must_haves
+                : Array.isArray(rubric.must_have_skills)
+                  ? rubric.must_have_skills
+                  : []
+              ).map((skill, idx) => (
                 <span
                   key={idx}
                   className="rounded-md bg-[#F4F4F5] px-3 py-1 text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
@@ -758,7 +777,7 @@ function BatchDetailWorkspace() {
               {t.rubricRedFlags}
             </h3>
             <ul className="space-y-1.5 text-[14px] leading-[1.5] text-rose-700 dark:text-rose-300">
-              {(rubric.red_flags || []).map((flag, idx) => (
+              {(Array.isArray(rubric.red_flags) ? rubric.red_flags : []).map((flag, idx) => (
                 <li key={idx}>• {flag}</li>
               ))}
             </ul>
@@ -772,6 +791,7 @@ function BatchDetailWorkspace() {
           batchId={batch.id}
           candidates={selectedCandidates}
           weights={rubric?.weights ?? null}
+          canWrite={canWrite}
           onClose={() => setShowRadar(false)}
         />
       )}

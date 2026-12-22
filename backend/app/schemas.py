@@ -20,6 +20,8 @@ class TaskSummary(BaseModel):
 
     id: UUID
     batch_id: UUID
+    workspace_id: UUID | None = None
+    effective_role: str = "owner"
     filename: str
     file_sha256: str
     status: str
@@ -39,6 +41,8 @@ class TaskSummary(BaseModel):
 
 class BatchDetailResponse(BaseModel):
     id: UUID
+    workspace_id: UUID | None = None
+    effective_role: str = "owner"
     job_title: str
     jd_text: str
     rubric_json: dict[str, Any] | None = None
@@ -61,6 +65,8 @@ class TaskDetailResponse(BaseModel):
 
     id: UUID
     batch_id: UUID
+    workspace_id: UUID | None = None
+    effective_role: str = "owner"
     filename: str
     file_sha256: str
     raw_text: str | None = None
@@ -392,7 +398,7 @@ class WorkspaceSummaryOut(BaseModel):
     role: str
     member_count: int = 1
     byok_enabled: bool = False
-    created_by: UUID
+    created_by: UUID | None = None
     created_at: datetime
 
 
@@ -414,7 +420,7 @@ class WorkspaceDetailOut(BaseModel):
     name: str
     description: str | None = None
     role: str
-    created_by: UUID
+    created_by: UUID | None = None
     byok: WorkspaceByokOut
     members: list[WorkspaceMemberOut]
     created_at: datetime

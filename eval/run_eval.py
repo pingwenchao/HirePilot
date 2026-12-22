@@ -340,7 +340,7 @@ async def run_live_hirepilot_full(
 ) -> dict[str, Any]:
     """Live HirePilot Full: Hybrid RAG + LangGraph 4-Node + Tiered Router + Anti-Inflation Guardrails."""
     session_factory = get_session_factory() if use_postgres_rag else None
-    reranker = RerankClient(mock_mode=True)
+    reranker = RerankClient()
     graph = build_screening_graph(router, github_live_enabled=False)
 
     started = time.perf_counter()
@@ -467,7 +467,13 @@ def _render_offline_report(
         (baseline["total_tokens"] - hirepilot["total_tokens"]) / baseline["total_tokens"] * 100.0
     )
 
+    hp_flag_delta = (
+        f"Flagged {hp_inflated_flagged}/{len(inflated_set)} (Top-10 diff: {hp_inflated_in_top10 - base_inflated_in_top10:+d})"
+    )
+
     return f"""# HirePilot Evaluation Report
+
+> **Methodology Notice**: The offline harness below runs in `LLM_MOCK_MODE=true` using synthetic PDFs, simulated sleeps, and synthetic baseline hallucination injection to verify pipeline wiring and deterministic regression guardrails. **It is NOT a real LLM quality, latency, or cost benchmark.** Refer to the Live Cloud LLM Comparison section for actual cloud model measurements.
 
 ## Deterministic Offline Regression Harness (`LLM_MOCK_MODE=true`)
 
@@ -476,14 +482,14 @@ def _render_offline_report(
 - **Data Leakage Prevention**: Non-overlapping benchmark corpus (`benchmarks_seed.json`) stored in PostgreSQL `pgvector` HNSW + `tsvector` GIN (`role_category={eval_role}`)
 - **Role Category Inferred**: `{infer_role_category(gt['job_title'], gt['jd_text'])}`
 
-| Metric | Baseline (Serial Single-LLM Simulation) | HirePilot Full (Async + Hybrid RAG + LangGraph + Tiered Router) | Improvement |
+| Metric | Baseline (Simulated Serial Rule Script) | HirePilot Full (Offline Deterministic Pipeline) | Delta (Simulated) |
 | :--- | :---: | :---: | :---: |
 | **Top-10 Golden Recall** | {base_recall:.1f}% ({len(base_top10 & golden_top10)}/10) | **{hp_recall:.1f}% ({len(hp_top10 & golden_top10)}/10)** | **+{hp_recall - base_recall:.1f} pp** |
 | **Unsupported Hallucination Rate** | {baseline['hallucination_rate'] * 100:.1f}% | **{hirepilot['hallucination_rate'] * 100:.1f}%** | **-{(baseline['hallucination_rate'] - hirepilot['hallucination_rate']) * 100:.1f} pp** |
-| **Inflated CRUD Negatives in Top-10** | {base_inflated_in_top10} / 8 | **{hp_inflated_in_top10} / 8** (Flagged: {hp_inflated_flagged}/8) | **100% Blocked** |
-| **50-Resume Batch Latency** | {baseline['elapsed_sec']:.2f}s | **{hirepilot['elapsed_sec']:.2f}s** | **-{latency_drop:.1f}%** |
-| **Total Tokens (50 Resumes)** | {baseline['total_tokens']:,} | **{hirepilot['total_tokens']:,}** | **-{token_drop:.1f}%** |
-| **Estimated Batch Cost (USD)** | ${baseline['total_cost']:.4f} | **${hirepilot['total_cost']:.4f}** | **-{cost_drop:.1f}%** |
+| **Inflated CRUD Negatives in Top-10** | {base_inflated_in_top10} / 8 | **{hp_inflated_in_top10} / 8** (Flagged: {hp_inflated_flagged}/8) | **{hp_flag_delta}** |
+| **50-Resume Batch Latency (sim)** | {baseline['elapsed_sec']:.2f}s | **{hirepilot['elapsed_sec']:.2f}s** | **-{latency_drop:.1f}%** |
+| **Total Tokens (est. sim)** | {baseline['total_tokens']:,} | **{hirepilot['total_tokens']:,}** | **-{token_drop:.1f}%** |
+| **Estimated Batch Cost (USD, sim)** | ${baseline['total_cost']:.4f} | **${hirepilot['total_cost']:.4f}** | **-{cost_drop:.1f}%** |
 
 ### Tiered Routing Breakdown (Deterministic Offline Harness)
 - **Tier-1 Light Only**: {hirepilot['light_only_count']} / 50 resumes
@@ -543,11 +549,12 @@ def _render_live_section(
 | :--- | :---: | :---: | :---: |
 | **Top-{top_k} Golden Recall** | {base_recall:.1f}% ({len(base_topk & golden_ids)}/{len(golden_ids)}) | **{hp_recall:.1f}% ({len(hp_topk & golden_ids)}/{len(golden_ids)})** | **{hp_recall - base_recall:+.1f} pp** |
 | **Unsupported Hallucination Rate** | {baseline['hallucination_rate'] * 100:.1f}% ({baseline['ungrounded_quotes']}/{baseline['total_quotes']}) | **{hirepilot['hallucination_rate'] * 100:.1f}% ({hirepilot['ungrounded_quotes']}/{hirepilot['total_quotes']})** | **{(hirepilot['hallucination_rate'] - baseline['hallucination_rate']) * 100:+.1f} pp** |
-| **Inflated Negatives in Top-{top_k}** | {base_inflated_topk} / {len(inflated_ids)} | **{hp_inflated_topk} / {len(inflated_ids)}** (Flagged: {hp_inflated_flagged}/{len(inflated_ids)}) | **Guardrails Active** |
+| **Inflated Negatives in Top-{top_k}** | {base_inflated_topk} / {len(inflated_ids)} | **{hp_inflated_topk} / {len(inflated_ids)}** (Flagged: {hp_inflated_flagged}/{len(inflated_ids)}) | **Top-{top_k} diff: {hp_inflated_topk - base_inflated_topk:+d}** |
 | **Mean Score on Inflated Negatives** | {base_avg_inflated:.1f} | **{hp_avg_inflated:.1f}** | **{hp_avg_inflated - base_avg_inflated:+.1f} pts** |
 | **Wall-Clock Latency ({sample_size} Resumes)** | {baseline['elapsed_sec']:.2f}s | **{hirepilot['elapsed_sec']:.2f}s** | **{latency_delta:+.1f}%** |
 | **Total Tokens** | {baseline['total_tokens']:,} | **{hirepilot['total_tokens']:,}** | — |
 | **Estimated Cost (USD)** | ${baseline['total_cost']:.5f} | **${hirepilot['total_cost']:.5f}** | — |
+| **Fallback Provider Used** | 0 | **{hirepilot['fallback_count']} / {sample_size}** | — |
 | **Degraded Fallback Calls** | {baseline['degraded_count']} | **{hirepilot['degraded_count']}** | — |
 
 ### Live Tiered Routing Breakdown

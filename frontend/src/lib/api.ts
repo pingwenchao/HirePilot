@@ -88,6 +88,8 @@ export interface TalentPoolItem {
 
 export interface BatchDetail {
   id: string;
+  workspace_id?: string | null;
+  effective_role?: string;
   job_title: string;
   jd_text: string;
   rubric_json: Record<string, unknown> | null;
@@ -106,6 +108,8 @@ export interface BatchDetail {
 }
 
 export interface TaskDetail extends TaskSummary {
+  workspace_id?: string | null;
+  effective_role?: string;
   raw_text: string | null;
   parsed_sections: Record<string, unknown> | null;
   checkpoint_state: Record<string, unknown> | null;

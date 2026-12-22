@@ -125,8 +125,8 @@ def build_bm25_or_tsquery(query_text: str, max_terms: int = 16) -> str:
     return " | ".join(tokens)
 
 
-def build_cjk_trgm_query(query_text: str, max_chars: int = 80) -> str:
-    """Extract contiguous CJK terms for pg_trgm Chinese lexical matching."""
+def build_cjk_trgm_query(query_text: str, max_chars: int = 24) -> str:
+    """Extract concise distinct CJK terms for GIN-indexed pg_trgm Chinese lexical matching."""
     if not query_text:
         return ""
     cjk_runs = re.findall(r"[\u4e00-\u9fff]{2,}", query_text)
@@ -135,9 +135,11 @@ def build_cjk_trgm_query(query_text: str, max_chars: int = 80) -> str:
     seen: set[str] = set()
     uniq: list[str] = []
     for run in cjk_runs:
-        if run not in seen:
-            seen.add(run)
-            uniq.append(run)
+        # Keep concise phrases (<=6 chars) so word_similarity & <% match real Chinese chunks
+        term = run[:6]
+        if term not in seen:
+            seen.add(term)
+            uniq.append(term)
     return " ".join(uniq)[:max_chars].strip()
 
 
@@ -160,7 +162,13 @@ HYBRID_RRF_SQL = text(
           )
           AND (
               (CAST(:bm25_query AS text) <> '' AND tsv @@ to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), '')))
-              OR (CAST(:trgm_query AS text) <> '' AND word_similarity(CAST(:trgm_query AS text), content) >= 0.18)
+              OR (
+                  CAST(:trgm_query AS text) <> ''
+                  AND (
+                      CAST(:trgm_query AS text) <% content
+                      OR word_similarity(CAST(:trgm_query AS text), content) >= 0.18
+                  )
+              )
           )
         ORDER BY r_bm25 ASC
         LIMIT 20
@@ -218,7 +226,13 @@ BM25_ONLY_SQL = text(
           )
           AND (
               (CAST(:bm25_query AS text) <> '' AND tsv @@ to_tsquery('simple', NULLIF(CAST(:bm25_query AS text), '')))
-              OR (CAST(:trgm_query AS text) <> '' AND word_similarity(CAST(:trgm_query AS text), content) >= 0.18)
+              OR (
+                  CAST(:trgm_query AS text) <> ''
+                  AND (
+                      CAST(:trgm_query AS text) <% content
+                      OR word_similarity(CAST(:trgm_query AS text), content) >= 0.18
+                  )
+              )
           )
         ORDER BY r_bm25 ASC
         LIMIT :rrf_limit
@@ -382,6 +396,9 @@ async def hybrid_search_benchmarks(
     top_k: int = 3,
     embedding_client: EmbeddingClient | None = None,
     rerank_client: RerankClient | None = None,
+    precomputed_vector: list[float] | None = None,
+    skip_embedding: bool = False,
+    apply_rerank: bool = True,
 ) -> list[dict[str, Any]]:
     """Run BM25 + pgvector HNSW RRF (k=60) retrieval followed by Cross-Encoder reranking."""
     embedder = embedding_client or EmbeddingClient()
@@ -392,15 +409,19 @@ async def hybrid_search_benchmarks(
     workspace_param = str(workspace_id) if workspace_id is not None else None
 
     bm25_only = False
-    try:
-        query_vec = await embedder.embed_text(query_text)
-    except EmbeddingServiceError as exc:
-        logger.warning(
-            "Embedding service unavailable (%s); degrading hybrid search to BM25-only.",
-            exc,
-        )
+    query_vec: list[float] | None = precomputed_vector
+    if query_vec is None and not skip_embedding:
+        try:
+            query_vec = await embedder.embed_text(query_text)
+        except EmbeddingServiceError as exc:
+            logger.warning(
+                "Embedding service unavailable (%s); degrading hybrid search to BM25-only.",
+                exc,
+            )
+            bm25_only = True
+            query_vec = None
+    elif query_vec is None:
         bm25_only = True
-        query_vec = None
 
     if bm25_only or query_vec is None:
         if not bm25_query and not trgm_query:
@@ -446,4 +467,6 @@ async def hybrid_search_benchmarks(
     ]
     if not candidates:
         return []
+    if not apply_rerank:
+        return candidates
     return await reranker.rerank(query=query_text, candidates=candidates, top_n=top_k)

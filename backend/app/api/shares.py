@@ -45,8 +45,41 @@ def _to_public_task(task: ResumeTask) -> PublicShareTaskOut:
     safe_checkpoint: dict[str, object] | None = None
     if isinstance(task.checkpoint_state, dict):
         cp_out: dict[str, object] = {}
-        if "trace" in task.checkpoint_state:
-            cp_out["trace"] = task.checkpoint_state["trace"]
+        raw_trace = task.checkpoint_state.get("trace")
+        if isinstance(raw_trace, dict):
+            safe_trace: dict[str, object] = {}
+            for key in (
+                "role_category",
+                "execution_mode",
+                "planner_cached",
+                "cache_hit",
+                "github_status",
+                "reflection_loops",
+                "timings_ms",
+            ):
+                if key in raw_trace:
+                    safe_trace[key] = raw_trace[key]
+            raw_hits = raw_trace.get("rag_hits")
+            if isinstance(raw_hits, list):
+                safe_hits: list[dict[str, object]] = []
+                for hit in raw_hits:
+                    if not isinstance(hit, dict):
+                        continue
+                    safe_hit: dict[str, object] = {}
+                    for hkey in (
+                        "tier_label",
+                        "role_category",
+                        "section_type",
+                        "rrf_score",
+                        "rerank_score",
+                    ):
+                        if hkey in hit:
+                            safe_hit[hkey] = hit[hkey]
+                    if safe_hit:
+                        safe_hits.append(safe_hit)
+                safe_trace["rag_hits"] = safe_hits
+            if safe_trace:
+                cp_out["trace"] = safe_trace
         if "cache_hit" in task.checkpoint_state:
             cp_out["cache_hit"] = bool(task.checkpoint_state["cache_hit"])
         if "degraded" in task.checkpoint_state:
@@ -244,6 +277,7 @@ async def resolve_public_share(
                 job_title=batch.job_title,
                 jd_text=batch.jd_text,
                 rubric_json=batch.rubric_json,
+                billing_mode=getattr(batch, "billing_mode", "free") or "free",
                 status=batch.status,
                 total_files=batch.total_files,
                 completed_files=batch.completed_files,
@@ -270,6 +304,7 @@ async def resolve_public_share(
             job_title=batch.job_title,
             jd_text=batch.jd_text,
             rubric_json=batch.rubric_json,
+            billing_mode=getattr(batch, "billing_mode", "free") or "free",
             status=batch.status,
             total_files=batch.total_files,
             completed_files=batch.completed_files,

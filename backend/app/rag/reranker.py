@@ -1,3 +1,4 @@
+import logging
 import re
 from typing import Any
 
@@ -5,13 +6,29 @@ import httpx
 
 from app.config import get_settings
 
+logger = logging.getLogger("hirepilot.rag.reranker")
+
 WORD_RE = re.compile(r"[A-Za-z0-9_+#.]+|[\u4e00-\u9fff]+")
 
 
+def _tokenize_for_local_rerank(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for tok in WORD_RE.findall(text.lower()):
+        if tok.isascii():
+            if len(tok) >= 2:
+                tokens.add(tok)
+        elif len(tok) == 1:
+            tokens.add(tok)
+        else:
+            for idx in range(len(tok) - 1):
+                tokens.add(tok[idx : idx + 2])
+    return tokens
+
+
 def _local_cross_score(query: str, document: str, base_rrf: float) -> float:
-    """Fast lexical-overlap + RRF fallback scorer when remote reranker is disabled/unavailable."""
-    q_tokens = {t.lower() for t in WORD_RE.findall(query) if len(t) >= 2}
-    d_tokens = {t.lower() for t in WORD_RE.findall(document) if len(t) >= 2}
+    """Fast lexical-overlap (ASCII + CJK bigrams) + RRF fallback scorer."""
+    q_tokens = _tokenize_for_local_rerank(query)
+    d_tokens = _tokenize_for_local_rerank(document)
     if not q_tokens or not d_tokens:
         return base_rrf
     overlap = len(q_tokens & d_tokens) / len(q_tokens)
@@ -98,7 +115,8 @@ class RerankClient:
                 return self._local_rerank(query, candidates, top_n)
             reranked.sort(key=lambda x: x["rerank_score"], reverse=True)
             return reranked[:top_n]
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            logger.warning("Remote reranker failed (%s); falling back to local rerank.", exc)
             return self._local_rerank(query, candidates, top_n)
 
     @staticmethod

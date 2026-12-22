@@ -255,10 +255,12 @@ export function CandidateDrawer({
 }: Props) {
   const { locale, t, formatDimension, formatTier, formatPipelineStage, formatStage } = useI18n();
   const { user, refreshUser } = useAuth();
-  const { canWrite, activeRole } = useWorkspace();
+  const { canWrite: workspaceCanWrite, activeRole: workspaceActiveRole } = useWorkspace();
   const { toast } = useToast();
 
   const [task, setTask] = useState<TaskDetail | null>(null);
+  const activeRole = task?.effective_role ?? workspaceActiveRole;
+  const canWrite = task?.effective_role ? task.effective_role !== "viewer" : workspaceCanWrite;
   const [feedbackHistory, setFeedbackHistory] = useState<TaskFeedbackItem[]>([]);
   const [comments, setComments] = useState<TaskCommentItem[]>([]);
   const [commentInput, setCommentInput] = useState("");
@@ -285,10 +287,12 @@ export function CandidateDrawer({
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotQuestions, setCopilotQuestions] = useState<CopilotQuestion[]>([]);
+  const [copilotDegraded, setCopilotDegraded] = useState(false);
   const [copilotQuotaError, setCopilotQuotaError] = useState<string | null>(null);
 
   const [outreachMode, setOutreachMode] = useState<"invite" | "reject">("invite");
   const [outreachDraft, setOutreachDraft] = useState("");
+  const outreachSeedKeyRef = useRef<string>("");
 
   const [adjustedScore, setAdjustedScore] = useState("");
   const [reason, setReason] = useState("");
@@ -320,6 +324,7 @@ export function CandidateDrawer({
     setShowRawGithub(false);
     setCopilotFocus("");
     setCopilotQuestions([]);
+    setCopilotDegraded(false);
     setCopilotQuotaError(null);
     setReason("");
     setCommentInput("");
@@ -341,6 +346,7 @@ export function CandidateDrawer({
       setReviewerNotes(detail.reviewer_notes || "");
       const defaultMode = stage === "REJECTED" ? "reject" : "invite";
       setOutreachMode(defaultMode);
+      outreachSeedKeyRef.current = `${detail.id}:${defaultMode}:${localeRef.current}`;
       setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, localeRef.current));
       const isPdf = detail.filename.toLowerCase().endsWith(".pdf");
       setResumeTab(isPdf ? "pdf" : "full");
@@ -381,13 +387,17 @@ export function CandidateDrawer({
   }, [loadTaskAndFeedback]);
 
   useEffect(() => {
-    if (task) {
+    if (!task) return;
+    const seedKey = `${task.id}:${outreachMode}:${locale}`;
+    if (outreachSeedKeyRef.current !== seedKey) {
+      outreachSeedKeyRef.current = seedKey;
       setOutreachDraft(buildOutreachEmailDraft(task, outreachMode, locale));
     }
   }, [task, outreachMode, locale]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showShareModal) return;
       if (e.key === "Escape") {
         onClose();
         return;
@@ -406,7 +416,7 @@ export function CandidateDrawer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, onPrev, onNext]);
+  }, [onClose, onPrev, onNext, showShareModal]);
 
   useEffect(() => {
     if (activeQuote && resumeTab === "full") {
@@ -448,6 +458,9 @@ export function CandidateDrawer({
             if (latest.status === "SUCCEEDED") {
               toast.success(t.rerunDoneMsg);
               onFeedbackSaved();
+            } else if (latest.status === "FAILED") {
+              toast.error(latest.error_message || t.rerunFailedMsg);
+              onFeedbackSaved();
             } else if (attempts >= 40) {
               toast.info(t.rerunTimeoutMsg);
             } else {
@@ -473,60 +486,72 @@ export function CandidateDrawer({
 
   const handleStageSelect = async (nextStage: PipelineStage) => {
     if (!task) return;
+    const targetId = task.id;
     const prevStage = pipelineStage;
     setPipelineStage(nextStage);
     setSavingStage(true);
     try {
-      await updateTaskStage(task.id, { pipeline_stage: nextStage, reviewer_notes: reviewerNotes });
+      await updateTaskStage(targetId, { pipeline_stage: nextStage, reviewer_notes: reviewerNotes });
+      if (activeTaskIdRef.current !== targetId) return;
       setTask((prev) => (prev ? { ...prev, pipeline_stage: nextStage } : prev));
       toast.success(t.stageUpdatedMsg);
       onFeedbackSaved();
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       setPipelineStage(prevStage);
       toast.error(err instanceof Error ? err.message : "Failed to update stage.");
     } finally {
-      setSavingStage(false);
+      if (activeTaskIdRef.current === targetId) setSavingStage(false);
     }
   };
 
   const handleSaveNotes = async () => {
     if (!task) return;
+    const targetId = task.id;
     setSavingStage(true);
     try {
-      await updateTaskStage(task.id, { pipeline_stage: pipelineStage, reviewer_notes: reviewerNotes });
+      await updateTaskStage(targetId, { pipeline_stage: pipelineStage, reviewer_notes: reviewerNotes });
+      if (activeTaskIdRef.current !== targetId) return;
       setTask((prev) => (prev ? { ...prev, reviewer_notes: reviewerNotes } : prev));
       toast.success(t.stageUpdatedMsg);
       onFeedbackSaved();
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       toast.error(err instanceof Error ? err.message : "Failed to save notes.");
     } finally {
-      setSavingStage(false);
+      if (activeTaskIdRef.current === targetId) setSavingStage(false);
     }
   };
 
   const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!task || !commentInput.trim() || postingComment) return;
+    const targetId = task.id;
     setPostingComment(true);
     try {
-      const created = await createTaskComment(task.id, commentInput.trim());
+      const created = await createTaskComment(targetId, commentInput.trim());
+      if (activeTaskIdRef.current !== targetId) return;
       setComments((prev) => [...prev, created]);
       setCommentInput("");
       toast.success(t.commentsPostedMsg);
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       toast.error(err instanceof Error ? err.message : "Failed to post comment.");
     } finally {
-      setPostingComment(false);
+      if (activeTaskIdRef.current === targetId) setPostingComment(false);
     }
   };
 
   const handleDeleteComment = async (commentId: string) => {
     if (!task) return;
+    const targetId = task.id;
     try {
-      await deleteTaskComment(task.id, commentId);
+      await deleteTaskComment(targetId, commentId);
+      if (activeTaskIdRef.current !== targetId) return;
       setComments((prev) => prev.filter((c) => c.id !== commentId));
       toast.success(t.commentsDeletedMsg);
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       toast.error(err instanceof Error ? err.message : "Failed to delete comment.");
     }
   };
@@ -577,29 +602,35 @@ export function CandidateDrawer({
 
   const handleAskCopilot = async (topicOverride?: string) => {
     if (!task) return;
+    const targetId = task.id;
     const focus = (topicOverride ?? copilotFocus).trim();
     if (focus.length < 2) return;
     if (topicOverride) setCopilotFocus(topicOverride);
     setCopilotLoading(true);
     setCopilotQuotaError(null);
+    setCopilotDegraded(false);
     try {
-      const res = await askTaskCopilot(task.id, focus, locale);
+      const res = await askTaskCopilot(targetId, focus, locale);
+      if (activeTaskIdRef.current !== targetId) return;
       setCopilotQuestions(res.questions || []);
+      setCopilotDegraded(Boolean(res.degraded));
       refreshUser().catch(() => {});
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       const msg = err instanceof Error ? err.message : "Copilot request failed.";
       toast.error(msg);
       if (isQuotaExceededError(err)) {
         setCopilotQuotaError(msg);
       }
     } finally {
-      setCopilotLoading(false);
+      if (activeTaskIdRef.current === targetId) setCopilotLoading(false);
     }
   };
 
   const handleSaveFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!task) return;
+    const targetId = task.id;
     const trimmedScore = adjustedScore.trim();
     const scoreNum = Number(trimmedScore);
     if (
@@ -614,20 +645,23 @@ export function CandidateDrawer({
     }
     setSavingFeedback(true);
     try {
-      await submitTaskFeedback(task.id, scoreNum, reason.trim());
+      await submitTaskFeedback(targetId, scoreNum, reason.trim());
+      if (activeTaskIdRef.current !== targetId) return;
       toast.success(t.feedbackSavedMsg);
       setReason("");
       onFeedbackSaved();
       const [updated, history] = await Promise.all([
-        getTaskDetail(task.id),
-        getTaskFeedback(task.id).catch(() => [] as TaskFeedbackItem[]),
+        getTaskDetail(targetId),
+        getTaskFeedback(targetId).catch(() => [] as TaskFeedbackItem[]),
       ]);
+      if (activeTaskIdRef.current !== targetId) return;
       setTask(updated);
       setFeedbackHistory(history);
     } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
       toast.error(err instanceof Error ? err.message : "Failed to save calibration.");
     } finally {
-      setSavingFeedback(false);
+      if (activeTaskIdRef.current === targetId) setSavingFeedback(false);
     }
   };
 
@@ -1374,7 +1408,7 @@ export function CandidateDrawer({
                         <div className="space-y-2">
                           {comments.map((c) => {
                             const canDeleteComment =
-                              c.author_id === user?.id || activeRole === "owner";
+                              canWrite && (c.author_id === user?.id || activeRole === "owner");
                             return (
                               <div
                                 key={c.id}
@@ -1749,6 +1783,16 @@ export function CandidateDrawer({
                               {user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}
                             </span>
                           </button>
+                        </div>
+                      )}
+
+                      {copilotDegraded && copilotQuestions.length > 0 && (
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <div>
+                            <span className="font-semibold">{t.degradedBannerTitle}: </span>
+                            <span>{t.degradedBannerDesc}</span>
+                          </div>
                         </div>
                       )}
 

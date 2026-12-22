@@ -196,10 +196,10 @@ class JobTemplate(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
-    owner_id: Mapped[UUID] = mapped_column(
+    owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     workspace_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -232,10 +232,10 @@ class ShareLink(Base):
         server_default=text("gen_random_uuid()"),
     )
     token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    owner_id: Mapped[UUID] = mapped_column(
+    owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     workspace_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -275,10 +275,10 @@ class ScreeningBatch(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
-    owner_id: Mapped[UUID] = mapped_column(
+    owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     workspace_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -452,7 +452,7 @@ class BenchmarkChunk(Base):
     )
     owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
     workspace_id: Mapped[UUID | None] = mapped_column(
@@ -499,10 +499,10 @@ class CalibrationMemory(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
-    owner_id: Mapped[UUID] = mapped_column(
+    owner_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     workspace_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

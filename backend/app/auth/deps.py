@@ -161,6 +161,18 @@ def get_task_access_dependency():
     return _dep
 
 
+_PLACEHOLDER_KEY_PREFIXES = ("your_", "replace_", "changeme", "placeholder")
+
+
+def is_valid_byok_api_key(api_key: str | None) -> bool:
+    """Reject empty or documentation-placeholder API keys."""
+    cleaned = (api_key or "").strip()
+    if not cleaned:
+        return False
+    lower = cleaned.lower()
+    return not any(lower.startswith(prefix) for prefix in _PLACEHOLDER_KEY_PREFIXES)
+
+
 def _extract_byok_from_prefs(prefs: dict[str, Any] | None) -> dict[str, str] | None:
     if not isinstance(prefs, dict):
         return None
@@ -173,7 +185,7 @@ def _extract_byok_from_prefs(prefs: dict[str, Any] | None) -> dict[str, str] | N
         api_key = decrypt_secret(enc_key)
     except SecretDecryptError:
         return None
-    if not api_key.strip():
+    if not is_valid_byok_api_key(api_key):
         return None
     return {
         "base_url": str(prefs.get("byok_base_url") or "").strip(),
@@ -258,13 +270,13 @@ def require_scope_write(scope: ActiveScope) -> None:
         )
 
 
-async def verify_batch_access(
+async def resolve_batch_access(
     db: AsyncSession,
     batch: ScreeningBatch | None,
     user: User,
     *,
     require_write: bool = False,
-) -> Workspace | None:
+) -> tuple[Workspace | None, str]:
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
 
@@ -272,7 +284,7 @@ async def verify_batch_access(
     if ws_id is None:
         if batch.owner_id != user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
-        return None
+        return None, "owner"
 
     row = (
         await db.execute(
@@ -287,11 +299,23 @@ async def verify_batch_access(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
 
     ws, member = row
-    if require_write and member.role == "viewer":
+    role = str(member.role or "member")
+    if require_write and role == "viewer":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Viewers have read-only access in this workspace.",
         )
+    return ws, role
+
+
+async def verify_batch_access(
+    db: AsyncSession,
+    batch: ScreeningBatch | None,
+    user: User,
+    *,
+    require_write: bool = False,
+) -> Workspace | None:
+    ws, _role = await resolve_batch_access(db, batch, user, require_write=require_write)
     return ws
 
 

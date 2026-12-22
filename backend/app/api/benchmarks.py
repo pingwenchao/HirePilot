@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, desc, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, get_current_user, require_scope_write
@@ -17,6 +17,9 @@ from app.schemas import BenchmarkItemOut, BenchmarkListResponse
 
 logger = logging.getLogger("hirepilot.api.benchmarks")
 router = APIRouter(prefix="/api/v1/benchmarks", tags=["benchmarks"])
+
+MAX_BENCHMARKS_PERSONAL = 200
+MAX_BENCHMARKS_WORKSPACE = 500
 
 
 class BenchmarkItemIn(BaseModel):
@@ -49,11 +52,36 @@ async def import_benchmarks(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BenchmarkImportResponse:
     require_scope_write(scope)
+    if scope.user.role == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "GUEST_UPGRADE_REQUIRED",
+                "message": "Upgrade your Guest Sandbox to a registered account before importing custom RAG benchmarks.",
+            },
+        )
     await enforce_rate_limit(request, bucket="embedding_write", max_requests=20, window_seconds=600)
     if not payload.items:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one benchmark item is required.",
+        )
+    cap = MAX_BENCHMARKS_WORKSPACE if scope.workspace_id is not None else MAX_BENCHMARKS_PERSONAL
+    count_cond = (
+        BenchmarkChunk.workspace_id == scope.workspace_id
+        if scope.workspace_id is not None
+        else and_(
+            BenchmarkChunk.workspace_id.is_(None),
+            BenchmarkChunk.owner_id == scope.user.id,
+        )
+    )
+    existing_count = int(
+        (await db.execute(select(func.count(BenchmarkChunk.id)).where(count_cond))).scalar_one()
+    )
+    if existing_count + len(payload.items) > cap:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Benchmark chunk limit exceeded ({existing_count}/{cap}). Remove unused chunks before importing more.",
         )
     try:
         ids = await import_benchmark_chunks(

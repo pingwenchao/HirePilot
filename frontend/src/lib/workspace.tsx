@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ACTIVE_WORKSPACE_STORAGE_KEY,
   WorkspaceSummary,
@@ -25,12 +33,18 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, loading: authLoading } = useAuth();
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [activeWorkspaceId, setActiveIdState] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
+  const prevUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const refreshWorkspaces = useCallback(async (): Promise<WorkspaceSummary[]> => {
     if (!isAuthenticated) {
@@ -65,7 +79,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (isAuthenticated && user?.id) {
+    // Wait until initial /auth/me check completes so refresh/new-tab never wipes localStorage!
+    if (authLoading) return;
+    const nextUserId = isAuthenticated && user?.id ? user.id : null;
+    if (prevUserIdRef.current !== null && prevUserIdRef.current !== nextUserId) {
+      setWorkspaceVersion((v) => v + 1);
+    }
+    prevUserIdRef.current = nextUserId;
+    if (nextUserId) {
       setReady(false);
       refreshWorkspaces();
     } else {
@@ -74,7 +95,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setActiveWorkspaceId(null);
       setReady(true);
     }
-  }, [isAuthenticated, user?.id, refreshWorkspaces]);
+  }, [authLoading, isAuthenticated, user?.id, refreshWorkspaces]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -103,7 +124,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeRole = activeWorkspace ? activeWorkspace.role : "owner";
-  const pendingWorkspaceResolution = !ready && Boolean(getActiveWorkspaceId());
+  const pendingWorkspaceResolution =
+    mounted && (authLoading || (!ready && Boolean(getActiveWorkspaceId())));
   const canWrite =
     !pendingWorkspaceResolution &&
     (!activeWorkspace || activeRole === "owner" || activeRole === "member");

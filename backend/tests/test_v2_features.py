@@ -696,8 +696,9 @@ async def test_task_rerun_resets_checkpoint_and_enqueues(
             return self._scalar_val
 
     exec_results = [
-        _ExecResult(fake_task),
+        _ExecResult(batch_id),
         _ExecResult(fake_batch),
+        _ExecResult(fake_task),
         _ExecResult(0),
         _ExecResult(0),
         _ExecResult(1),

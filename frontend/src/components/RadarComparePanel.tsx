@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { KeyRound, Loader2, Sparkles, Trophy } from "lucide-react";
+import { AlertTriangle, KeyRound, Loader2, Sparkles, Trophy } from "lucide-react";
 import {
   Legend,
   PolarAngleAxis,
@@ -36,6 +36,7 @@ interface Props {
   batchId: string;
   candidates: TaskSummary[];
   weights?: Record<string, number> | null;
+  canWrite?: boolean;
   onClose: () => void;
 }
 
@@ -48,10 +49,11 @@ function resolveWeight(
   return Number.isFinite(val) && val > 0 ? val : fallback;
 }
 
-export function RadarComparePanel({ batchId, candidates, weights, onClose }: Props) {
+export function RadarComparePanel({ batchId, candidates, weights, canWrite: canWriteProp, onClose }: Props) {
   const { locale, t, formatDimension, formatPipelineStage, formatTier } = useI18n();
   const { user, refreshUser } = useAuth();
-  const { canWrite } = useWorkspace();
+  const { canWrite: workspaceCanWrite } = useWorkspace();
+  const canWrite = canWriteProp ?? workspaceCanWrite;
   const { theme } = useTheme();
   const { toast } = useToast();
   const isDark = theme === "dark";
@@ -189,6 +191,15 @@ export function RadarComparePanel({ batchId, candidates, weights, onClose }: Pro
 
       {verdict && (
         <div className="space-y-4 rounded-xl border border-black/[0.08] bg-[#FAFAFA] p-4 sm:p-5 dark:border-white/[0.1] dark:bg-black/40">
+          {verdict.degraded && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-300/70 bg-amber-50/80 px-3 py-2 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <span className="font-semibold">{t.degradedBannerTitle}: </span>
+                <span>{t.degradedBannerDesc}</span>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
               <Trophy className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />

@@ -41,6 +41,16 @@ def validate_runtime_security() -> None:
             raise RuntimeError(
                 "AUTH_SECRET_KEY must be configured with at least 32 characters in production."
             )
+        raw_byok_key = settings.byok_encryption_key.strip()
+        if raw_byok_key:
+            if len(raw_byok_key) < 32:
+                raise RuntimeError(
+                    "BYOK_ENCRYPTION_KEY must be configured with at least 32 characters in production."
+                )
+        else:
+            logger.warning(
+                "BYOK_ENCRYPTION_KEY is not set in production; deriving BYOK encryption key from AUTH_SECRET_KEY."
+            )
 
 
 def _get_signing_secret() -> bytes:
@@ -49,7 +59,7 @@ def _get_signing_secret() -> bytes:
     raw = settings.auth_secret_key.strip()
     if raw:
         return raw.encode("utf-8")
-    if settings.app_env == "production":
+    if settings.app_env.strip().lower() == "production":
         raise RuntimeError(
             "AUTH_SECRET_KEY is required in production and cannot fall back to DATABASE_URL."
         )

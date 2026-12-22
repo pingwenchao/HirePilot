@@ -76,6 +76,21 @@ def _is_forbidden_ip(ip_str: str) -> bool:
     return (not ip_obj.is_global) or ip_obj.is_multicast
 
 
+def _normalize_host_idna(host: str) -> str:
+    raw = (host or "").strip().lower().rstrip(".")
+    if not raw:
+        return ""
+    try:
+        ipaddress.ip_address(raw)
+        return raw
+    except ValueError:
+        pass
+    try:
+        return raw.encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError as exc:
+        raise SSRFBlockedError(f"Invalid IDNA hostname: '{host}'.") from exc
+
+
 def _validate_url_syntax_and_host(
     url: str,
     allowed_hosts: frozenset[str],
@@ -94,7 +109,7 @@ def _validate_url_syntax_and_host(
     if parsed.port is not None and parsed.port != 443:
         raise SSRFBlockedError(f"Blocked non-443 port: {parsed.port}.")
 
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = _normalize_host_idna(parsed.hostname or "")
     if not host:
         raise SSRFBlockedError("Missing hostname in URL.")
 
@@ -141,7 +156,7 @@ def validate_public_api_base_url_syntax(url: str) -> str:
     if parsed.port is not None and parsed.port != 443:
         raise SSRFBlockedError(f"Blocked non-443 port in API Base URL: {parsed.port}.")
 
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = _normalize_host_idna(parsed.hostname or "")
     if not host:
         raise SSRFBlockedError("Missing hostname in API Base URL.")
 
@@ -170,7 +185,7 @@ async def validate_public_api_base_url_target_async(
     """Validate BYOK API Base URL syntax and return ValidatedTarget with DNS-resolved public IPs."""
     cleaned = validate_public_api_base_url_syntax(url)
     parsed = urlparse(cleaned)
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = _normalize_host_idna(parsed.hostname or "")
     port = parsed.port or 443
 
     try:
@@ -239,7 +254,7 @@ class PinnedIPAnyIOBackend(AnyIOBackend):
 
     def __init__(self, *, pinned_host: str, pinned_ip: str) -> None:
         super().__init__()
-        self.pinned_host = pinned_host.lower().rstrip(".")
+        self.pinned_host = _normalize_host_idna(pinned_host)
         self.pinned_ip = pinned_ip
 
     async def connect_tcp(
@@ -250,9 +265,13 @@ class PinnedIPAnyIOBackend(AnyIOBackend):
         local_address: str | None = None,
         socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
-        dial_host = self.pinned_ip if host.lower().rstrip(".") == self.pinned_host else host
+        req_host = _normalize_host_idna(host)
+        if req_host != self.pinned_host:
+            raise SSRFBlockedError(
+                f"Blocked unpinned TCP connection to '{host}' (expected '{self.pinned_host}')."
+            )
         return await super().connect_tcp(
-            dial_host,
+            self.pinned_ip,
             port,
             timeout=timeout,
             local_address=local_address,
@@ -280,6 +299,7 @@ def build_ssrf_safe_httpx_client(
     """Create a redirect-disabled httpx client pinned to pre-validated public IPs."""
     return httpx.AsyncClient(
         follow_redirects=False,
+        trust_env=False,
         timeout=timeout,
         transport=build_pinned_transport(target),
     )
@@ -309,6 +329,7 @@ async def safe_github_get_json(
     async with (
         httpx.AsyncClient(
             follow_redirects=False,
+            trust_env=False,
             timeout=timeout,
             transport=effective_transport,
         ) as client,

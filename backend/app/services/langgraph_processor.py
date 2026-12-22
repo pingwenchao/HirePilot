@@ -3,7 +3,7 @@ import logging
 import time
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import redis.asyncio as aioredis
 from sqlalchemy import select, update
@@ -11,10 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
 from app.agent.memory import retrieve_calibration_hints
-from app.auth.deps import resolve_effective_byok_override
+from app.auth.deps import extract_user_byok_override, extract_workspace_byok_override
 from app.db.models import ResumeTask, ScreeningBatch, User, Workspace, WorkspaceMember
 from app.queue.streams import get_parse_cache, set_parse_cache
-from app.rag.embeddings import EmbeddingClient
+from app.rag.embeddings import EmbeddingClient, EmbeddingServiceError
 from app.rag.parser import extract_text_from_file, parse_resume_sections
 from app.rag.reranker import RerankClient
 from app.rag.retriever import hybrid_search_benchmarks
@@ -95,7 +95,7 @@ class LangGraphResumeProcessor:
                 return (dict(existing), 0, Decimal(0), False, False)
 
             acquired = False
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + 35.0
             while time.monotonic() < deadline:
                 try:
                     acquired = bool(
@@ -142,12 +142,23 @@ class LangGraphResumeProcessor:
                         "custom_weights": True,
                     }
 
+                # Never permanently cache a degraded fallback rubric on the batch
+                if degraded:
+                    logger.warning(
+                        "Planner degraded for batch %s; skipping DB persistence so subsequent tasks retry.",
+                        batch.id,
+                    )
+                    return (rubric, tok, cost, used_fallback, True)
+
                 # Conditional UPDATE ... WHERE rubric_json IS NULL or needs_planner=true so concurrent writers never clobber
                 async with self.session_factory() as db_session:
                     if needs_planner_fill:
                         await db_session.execute(
                             update(ScreeningBatch)
-                            .where(ScreeningBatch.id == batch.id)
+                            .where(
+                                ScreeningBatch.id == batch.id,
+                                ScreeningBatch.rubric_json["needs_planner"].astext == "true",
+                            )
                             .values(rubric_json=rubric)
                         )
                     else:
@@ -233,6 +244,41 @@ class LangGraphResumeProcessor:
             await on_stage("PARSING", {"cached": cache_hit, "checkpoint": dict(checkpoint)})
         parse_ms = max(0, int((time.perf_counter() - parse_started) * 1000))
 
+        # Fail-fast on scanned / image-only PDFs or empty documents instead of fabricating a score
+        if len(raw_text.strip()) < 10:
+            total_ms = max(1, int((time.perf_counter() - started) * 1000))
+            checkpoint.update(
+                {
+                    "cache_hit": cache_hit,
+                    "completed_stages": ["PARSING"],
+                    "degraded": True,
+                    "unparseable": True,
+                    "low_confidence": True,
+                }
+            )
+            return ProcessingResult(
+                raw_text=raw_text,
+                parsed_sections=parsed_sections,
+                github_verification={"verified": False, "status": "skipped_unparseable", "profiles": [], "repos": []},
+                final_score=Decimal("0.00"),
+                sub_scores={"experience": 0.0, "project_depth": 0.0, "impact": 0.0, "originality": 0.0},
+                evidence_quotes=[],
+                inflation_flags=[
+                    {
+                        "type": "unparseable_document",
+                        "matched": "empty_text",
+                        "severity": "high",
+                        "reason": "No extractable text found (likely a scanned image-only PDF; OCR required).",
+                    }
+                ],
+                interview_questions=[],
+                model_tier_used="unparseable",
+                token_usage=0,
+                estimated_cost=Decimal("0.000000"),
+                latency_ms=total_ms,
+                checkpoint_state=checkpoint,
+            )
+
         # Step 2: Retrieve Hybrid RAG benchmarks + Calibration Memory hints from PostgreSQL
         rag_started = time.perf_counter()
         role_category = infer_role_category(batch.job_title, batch.jd_text)
@@ -244,31 +290,73 @@ class LangGraphResumeProcessor:
         if not query_text.strip():
             query_text = raw_text[:800]
 
+        # Determine per-task billing mode & billing user (prevents teammate reruns from hijacking private BYOK)
+        cp_billing_mode = checkpoint.get("billing_mode")
+        effective_billing_mode = str(
+            cp_billing_mode or getattr(batch, "billing_mode", "free") or "free"
+        )
+        raw_billed_uid = checkpoint.get("billed_user_id")
+        billing_user_id = owner_id
+        if raw_billed_uid:
+            try:
+                billing_user_id = UUID(str(raw_billed_uid))
+            except ValueError:
+                billing_user_id = owner_id
+
+        # Short Session A (DB-only, no outbound HTTP): resolve BYOK override
         byok_override: dict[str, str] | None = None
-        async with self.session_factory() as db_session:
-            owner_user = await db_session.get(User, owner_id) if owner_id is not None else None
-            ws_obj = await db_session.get(Workspace, workspace_id) if workspace_id is not None else None
-            # Security: if batch belongs to a workspace without Team BYOK, do not bill an offboarded creator's personal key
-            if ws_obj is not None and owner_user is not None:
-                ws_prefs = ws_obj.byok_preferences_json or {}
-                ws_has_byok = bool(ws_prefs.get("byok_enabled") and ws_prefs.get("byok_api_key_enc"))
-                if not ws_has_byok:
-                    membership = (
-                        await db_session.execute(
-                            select(WorkspaceMember.id).where(
-                                WorkspaceMember.workspace_id == workspace_id,
-                                WorkspaceMember.user_id == owner_id,
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    if membership is None:
-                        owner_user = None
-            byok_override, _byok_src = resolve_effective_byok_override(owner_user, ws_obj)
-            batch_billing_mode = str(getattr(batch, "billing_mode", "free") or "free")
-            if batch_billing_mode in ("personal_byok", "workspace_byok") and not byok_override:
-                raise RuntimeError(
-                    "BYOK credentials required for this batch were removed; reconnect BYOK to resume."
+        if effective_billing_mode in ("personal_byok", "workspace_byok"):
+            async with self.session_factory() as db_session:
+                ws_obj = (
+                    await db_session.get(Workspace, workspace_id)
+                    if workspace_id is not None
+                    else None
                 )
+                if effective_billing_mode == "workspace_byok":
+                    byok_override = extract_workspace_byok_override(ws_obj)
+                    if byok_override is None:
+                        raise RuntimeError(
+                            "Workspace Shared BYOK credentials required for this batch were removed; reconnect BYOK to resume."
+                        )
+                else:
+                    ws_override = extract_workspace_byok_override(ws_obj)
+                    if ws_override is not None:
+                        byok_override = ws_override
+                    else:
+                        billing_user = (
+                            await db_session.get(User, billing_user_id)
+                            if billing_user_id is not None
+                            else None
+                        )
+                        if ws_obj is not None and billing_user is not None:
+                            membership = (
+                                await db_session.execute(
+                                    select(WorkspaceMember.id).where(
+                                        WorkspaceMember.workspace_id == workspace_id,
+                                        WorkspaceMember.user_id == billing_user.id,
+                                    )
+                                )
+                            ).scalar_one_or_none()
+                            if membership is None:
+                                billing_user = None
+                        byok_override = extract_user_byok_override(billing_user)
+                        if byok_override is None:
+                            raise RuntimeError(
+                                "BYOK credentials required for this task were removed; reconnect BYOK to resume."
+                            )
+
+        # Compute query embedding OUTSIDE any DB session to avoid IDLE IN TRANSACTION
+        query_vec: list[float] | None = None
+        try:
+            query_vec = await self.embedding_client.embed_text(query_text)
+        except EmbeddingServiceError as exc:
+            logger.warning(
+                "Embedding service unavailable (%s); degrading RAG to lexical-only and skipping memory hints.",
+                exc,
+            )
+
+        # Short Session B (SQL-only, zero outbound HTTP)
+        async with self.session_factory() as db_session:
             rag_benchmarks = await hybrid_search_benchmarks(
                 db_session,
                 query_text=query_text,
@@ -279,6 +367,9 @@ class LangGraphResumeProcessor:
                 top_k=3,
                 embedding_client=self.embedding_client,
                 rerank_client=self.rerank_client,
+                precomputed_vector=query_vec,
+                skip_embedding=True,
+                apply_rerank=False,
             )
             memory_records = await retrieve_calibration_hints(
                 db_session,
@@ -288,6 +379,18 @@ class LangGraphResumeProcessor:
                 workspace_id=workspace_id,
                 top_k=3,
                 embedding_client=self.embedding_client,
+                precomputed_vector=query_vec,
+                skip_embedding=True,
+            )
+
+        # Execute external reranker OUTSIDE any DB session (skip if already reranked)
+        if rag_benchmarks and any(
+            isinstance(item, dict) and item.get("rerank_score") is None for item in rag_benchmarks
+        ):
+            rag_benchmarks = await self.rerank_client.rerank(
+                query=query_text,
+                candidates=rag_benchmarks,
+                top_n=3,
             )
         memory_hints = [m["prompt_hint"] for m in memory_records]
         rag_ms = max(0, int((time.perf_counter() - rag_started) * 1000))
@@ -375,7 +478,11 @@ class LangGraphResumeProcessor:
                 await task_router.aclose()
 
         # Persist batch rubric on first run so subsequent resumes in same batch skip Planner!
-        if not batch.rubric_json and final_state.get("rubric"):
+        if (
+            not batch.rubric_json
+            and final_state.get("rubric")
+            and not final_state.get("degraded", False)
+        ):
             batch.rubric_json = final_state["rubric"]
 
         final_out = final_state["final_output"]
@@ -429,6 +536,7 @@ class LangGraphResumeProcessor:
                 "reflection_loops": final_out.get("reflection_loops", 0),
                 "low_confidence": final_out.get("low_confidence", False),
                 "degraded": bool(final_out.get("degraded", False)),
+                "resume_truncated": bool(final_out.get("resume_truncated", False)),
                 "trace": trace_payload,
             }
         )
