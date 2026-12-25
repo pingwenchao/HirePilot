@@ -828,6 +828,207 @@ async def create_demo_batch(
     )
 
 
+class FromTalentPoolRequest(BaseModel):
+    job_title: str = Field(min_length=1, max_length=128)
+    jd_text: str = Field(min_length=1, max_length=20000)
+    source_task_ids: list[UUID] = Field(min_length=1, max_length=50)
+    weights_json: str | None = None
+
+
+@router.post(
+    "/from-talent-pool",
+    response_model=BatchCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_batch_from_talent_pool(
+    payload: FromTalentPoolRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BatchCreateResponse:
+    require_scope_write(scope)
+    initial_rubric = _parse_custom_weights(payload.weights_json)
+    clean_title = payload.job_title.strip()
+    clean_jd = payload.jd_text.strip()
+    if not clean_title or not clean_jd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="job_title and jd_text must not be empty.",
+        )
+
+    requested_ids = list(dict.fromkeys(payload.source_task_ids))
+    # Fetch source tasks strictly within the caller's active workspace/personal scope (no IDOR)
+    scope_stmt = (
+        select(ResumeTask)
+        .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+        .where(ResumeTask.id.in_(requested_ids))
+    )
+    if scope.workspace_id is not None:
+        scope_stmt = scope_stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
+    else:
+        scope_stmt = scope_stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    source_rows = (await db.execute(scope_stmt)).scalars().all()
+    if len(source_rows) != len(requested_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or more selected candidates were not found in this workspace.",
+        )
+
+    # Deduplicate by file_sha256 preserving caller order
+    by_id = {row.id: row for row in source_rows}
+    seen_sha: set[str] = set()
+    unique_sources: list[ResumeTask] = []
+    for req_id in requested_ids:
+        src = by_id[req_id]
+        if not src.raw_text or not src.raw_text.strip():
+            continue
+        sha_key = str(src.file_sha256 or "").strip().lower()
+        if sha_key and sha_key in seen_sha:
+            continue
+        if sha_key:
+            seen_sha.add(sha_key)
+        unique_sources.append(src)
+
+    if not unique_sources:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="None of the selected candidates have parsed resume text available for re-matching.",
+        )
+
+    quota = get_user_quota(scope.user, scope.workspace)
+    max_allowed_files = int(quota["max_files_per_batch"])
+    if len(unique_sources) > max_allowed_files:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_403_FORBIDDEN,
+            quota_type="max_files_per_batch",
+            used=len(unique_sources),
+            limit=max_allowed_files,
+            requested=len(unique_sources),
+            message=(
+                f"Your plan allows up to {max_allowed_files} candidates per batch. "
+                "Connect your own API key to unlock up to 50 candidates per batch."
+            ),
+        )
+    if not quota["byok_unlocked"] and quota["free_resumes_limit"] is not None:
+        resumes_limit = int(quota["free_resumes_limit"])
+        resumes_used = int(quota["free_resumes_used"])
+        if resumes_used + len(unique_sources) > resumes_limit:
+            raise build_quota_exceeded_exception(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                quota_type="free_resumes",
+                used=resumes_used,
+                limit=resumes_limit,
+                requested=len(unique_sources),
+                message=(
+                    f"Free resume quota insufficient ({resumes_used}/{resumes_limit} used, "
+                    f"requested {len(unique_sources)}). Connect your own API key to unlock unlimited screening."
+                ),
+            )
+
+    count_stmt = select(func.count(ScreeningBatch.id))
+    if scope.workspace is not None:
+        count_stmt = count_stmt.where(ScreeningBatch.workspace_id == scope.workspace.id)
+    else:
+        count_stmt = count_stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    existing_batches = int((await db.execute(count_stmt)).scalar_one())
+    if existing_batches >= quota["max_batches"]:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_403_FORBIDDEN,
+            quota_type="max_batches",
+            used=existing_batches,
+            limit=int(quota["max_batches"]),
+            requested=1,
+            message=(
+                f"Batch limit ({quota['max_batches']}) reached for your plan. "
+                "Delete an old batch or connect your own API key to expand limits."
+            ),
+        )
+
+    settings = get_settings()
+    redis = get_redis()
+    await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
+
+    batch_id = uuid4()
+    workspace_id = scope.workspace.id if scope.workspace is not None else None
+    byok_source = str(quota.get("byok_source", "none"))
+    billing_mode = (
+        "workspace_byok"
+        if byok_source == "workspace"
+        else ("personal_byok" if byok_source == "user" else "free")
+    )
+    batch = ScreeningBatch(
+        id=batch_id,
+        owner_id=scope.user.id,
+        workspace_id=workspace_id,
+        job_title=clean_title,
+        jd_text=clean_jd,
+        rubric_json=initial_rubric,
+        billing_mode=billing_mode,
+        status="PENDING",
+        total_files=len(unique_sources),
+    )
+    db.add(batch)
+
+    created_task_ids: list[UUID] = []
+    for src in unique_sources:
+        new_tid = uuid4()
+        new_task = ResumeTask(
+            id=new_tid,
+            batch_id=batch_id,
+            filename=src.filename,
+            file_sha256=src.file_sha256,
+            raw_text=src.raw_text,
+            parsed_sections=src.parsed_sections,
+            summary_embedding=getattr(src, "summary_embedding", None),
+            status="PENDING",
+            checkpoint_state={
+                "cache_hit": True,
+                "completed_stages": ["PARSING"],
+                "raw_text": src.raw_text,
+                "parsed_sections": src.parsed_sections,
+                "re_matched_from_task_id": str(src.id),
+                "billing_mode": billing_mode,
+                "billed_user_id": str(scope.user.id),
+            },
+        )
+        db.add(new_task)
+        created_task_ids.append(new_tid)
+
+    await consume_free_resume_quota(db, scope.user, len(unique_sources), workspace=scope.workspace)
+    await db.commit()
+
+    for tid in created_task_ids:
+        try:
+            await enqueue_task(
+                redis,
+                stream_key=settings.redis_stream_key,
+                task_id=str(tid),
+                batch_id=str(batch_id),
+                file_path="",
+            )
+        except Exception:
+            logger.exception(
+                "Failed to enqueue re-matched task %s for batch %s; left PENDING for recovery.",
+                tid,
+                batch_id,
+            )
+
+    return BatchCreateResponse(
+        batch_id=batch_id,
+        job_title=batch.job_title,
+        billing_mode=billing_mode,
+        status=batch.status,
+        total_files=len(created_task_ids),
+        cached_files=len(created_task_ids),
+        task_ids=created_task_ids,
+    )
+
+
 @router.delete("/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_batch(
     batch_id: UUID,

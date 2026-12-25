@@ -454,6 +454,8 @@ class ResumeWorker:
 
                     done_task.raw_text = result.raw_text
                     done_task.parsed_sections = result.parsed_sections
+                    if result.summary_embedding is not None:
+                        done_task.summary_embedding = result.summary_embedding
                     done_task.github_verification = result.github_verification
                     if done_task.ai_original_score is None:
                         done_task.ai_original_score = result.final_score

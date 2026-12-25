@@ -558,4 +558,5 @@ class LangGraphResumeProcessor:
             estimated_cost=Decimal(final_state.get("estimated_cost", "0")),
             latency_ms=latency_ms,
             checkpoint_state=checkpoint,
+            summary_embedding=query_vec,
         )

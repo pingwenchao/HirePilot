@@ -30,6 +30,7 @@ class ProcessingResult:
     estimated_cost: Decimal
     latency_ms: int
     checkpoint_state: dict[str, Any]
+    summary_embedding: list[float] | None = None
 
 
 class ResumeProcessor(Protocol):

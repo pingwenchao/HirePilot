@@ -1462,3 +1462,83 @@ export async function submitPublicInterviewScorecard(
   if (!res.ok) throw await buildApiError(res, "Failed to submit interview scorecard");
   return res.json();
 }
+
+export interface SemanticCandidateHit {
+  id: string;
+  batch_id: string;
+  job_title: string;
+  filename: string;
+  file_sha256: string;
+  status: string;
+  final_score: number | null;
+  pipeline_stage: PipelineStage | string;
+  skills: string[];
+  inflation_flags: InflationFlag[] | null;
+  match_score: number;
+  matched_snippet: string;
+  cross_role_count: number;
+  created_at: string;
+}
+
+export interface SemanticSearchResponse {
+  query: string;
+  mode: "hybrid" | "lexical" | string;
+  count: number;
+  items: SemanticCandidateHit[];
+}
+
+export interface CandidateCrossRoleItem {
+  task_id: string;
+  batch_id: string;
+  job_title: string;
+  final_score: number | null;
+  pipeline_stage: PipelineStage | string;
+  status: string;
+  created_at: string;
+}
+
+export interface CandidateHistoryResponse {
+  file_sha256: string;
+  count: number;
+  items: CandidateCrossRoleItem[];
+}
+
+export async function semanticSearchCandidates(payload: {
+  query: string;
+  min_score?: number;
+  pipeline_stage?: string;
+  exclude_rejected?: boolean;
+  flagged_only?: boolean;
+  limit?: number;
+}): Promise<SemanticSearchResponse> {
+  const res = await apiFetch("/api/v1/candidates/semantic-search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Semantic search failed");
+  return res.json();
+}
+
+export async function getCandidateHistory(
+  fileSha256: string
+): Promise<CandidateHistoryResponse> {
+  const res = await apiFetch(`/api/v1/candidates/${encodeURIComponent(fileSha256)}/history`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load cross-role history");
+  return res.json();
+}
+
+export async function createBatchFromTalentPool(payload: {
+  job_title: string;
+  jd_text: string;
+  source_task_ids: string[];
+  weights_json?: string;
+}): Promise<BatchCreateResponse> {
+  const res = await apiFetch("/api/v1/batches/from-talent-pool", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to create re-match batch");
+  return res.json();
+}

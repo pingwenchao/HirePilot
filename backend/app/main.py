@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api.auth import router as auth_router
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
+from app.api.candidates import router as candidates_router
 from app.api.memory import router as memory_router
 from app.api.scorecards import public_router as public_interviews_router
 from app.api.scorecards import router as scorecards_router
@@ -175,6 +176,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(batches_router)
     app.include_router(benchmarks_router)
+    app.include_router(candidates_router)
     app.include_router(memory_router)
     app.include_router(tasks_router)
     app.include_router(templates_router)

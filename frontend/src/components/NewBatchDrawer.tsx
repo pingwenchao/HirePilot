@@ -3,13 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BookmarkPlus,
+  Check,
   ChevronDown,
   ChevronUp,
   FileText,
   KeyRound,
   Loader2,
+  Search,
   SlidersHorizontal,
+  Sparkles,
   UploadCloud,
+  Users,
   X,
 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
@@ -17,11 +21,13 @@ import {
   CustomWeights,
   JobTemplateItem,
   createBatch,
+  createBatchFromTalentPool,
   createJobTemplate,
   deleteJobTemplate,
   isQuotaExceededError,
   listJobTemplates,
   openAccountSettingsModal,
+  semanticSearchCandidates,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
@@ -63,14 +69,29 @@ function normalizeWeightsTo100(raw: CustomWeights): CustomWeights {
   return scaled;
 }
 
+export interface PoolCandidateOption {
+  id: string;
+  filename: string;
+  job_title: string;
+  final_score: number | null;
+  match_score?: number;
+}
+
 interface Props {
   open: boolean;
   initialPreset?: JdPresetKey | null;
+  initialPoolCandidates?: PoolCandidateOption[];
   onClose: () => void;
   onBatchCreated: (batchId: string) => void;
 }
 
-export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCreated }: Props) {
+export function NewBatchDrawer({
+  open,
+  initialPreset = null,
+  initialPoolCandidates,
+  onClose,
+  onBatchCreated,
+}: Props) {
   const { user, refreshUser } = useAuth();
   const { activeWorkspace, canWrite } = useWorkspace();
   const { locale, t, formatDimension } = useI18n();
@@ -90,7 +111,11 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
   const [weightsModified, setWeightsModified] = useState(false);
   const [weights, setWeights] = useState<CustomWeights>(DEFAULT_WEIGHTS);
 
-  const [inputMode, setInputMode] = useState<"files" | "paste">("files");
+  const [inputMode, setInputMode] = useState<"files" | "paste" | "pool">("files");
+  const [poolQuery, setPoolQuery] = useState("");
+  const [poolSearching, setPoolSearching] = useState(false);
+  const [poolResults, setPoolResults] = useState<PoolCandidateOption[]>([]);
+  const [selectedPoolIds, setSelectedPoolIds] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [pasteFilename, setPasteFilename] = useState("candidate_resume.txt");
@@ -121,6 +146,11 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
       setJobTitle(JD_PRESETS[locale][initialPreset].title);
       setJdText(JD_PRESETS[locale][initialPreset].jd);
     }
+    if (initialPoolCandidates && initialPoolCandidates.length > 0) {
+      setInputMode("pool");
+      setPoolResults(initialPoolCandidates);
+      setSelectedPoolIds(initialPoolCandidates.map((c) => c.id));
+    }
     listJobTemplates().then(setSavedTemplates).catch(() => {});
     if (user?.preferences.default_weights) {
       setWeights(user.preferences.default_weights);
@@ -131,7 +161,7 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, initialPreset, locale, user?.preferences.default_weights]);
+  }, [open, initialPreset, initialPoolCandidates, locale, user?.preferences.default_weights]);
 
   if (!open || !canWrite) return null;
 
@@ -233,11 +263,88 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
     });
   };
 
+  const handlePoolSearch = async (queryOverride?: string) => {
+    const q = (queryOverride ?? poolQuery).trim();
+    if (q.length < 2) return;
+    setPoolSearching(true);
+    try {
+      const res = await semanticSearchCandidates({
+        query: q,
+        exclude_rejected: true,
+        limit: queryOverride ? 5 : 15,
+      });
+      const mapped: PoolCandidateOption[] = res.items.map((item) => ({
+        id: item.id,
+        filename: item.filename,
+        job_title: item.job_title,
+        final_score: item.final_score,
+        match_score: item.match_score,
+      }));
+      setPoolResults((prev) => {
+        const map = new Map<string, PoolCandidateOption>();
+        for (const p of prev) {
+          if (selectedPoolIds.includes(p.id)) map.set(p.id, p);
+        }
+        for (const m of mapped) map.set(m.id, m);
+        return Array.from(map.values());
+      });
+      if (queryOverride) {
+        setSelectedPoolIds(mapped.map((m) => m.id));
+      }
+      if (mapped.length === 0) {
+        toast.info(locale === "zh" ? "人才库中暂未匹配到相关候选人" : "No matching candidates found in Talent Pool.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Semantic recall failed.");
+    } finally {
+      setPoolSearching(false);
+    }
+  };
+
+  const togglePoolId = (id: string) => {
+    setSelectedPoolIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!jobTitle.trim() || !jdText.trim()) {
       setError(t.submitMissingFields);
+      return;
+    }
+
+    if (inputMode === "pool") {
+      if (selectedPoolIds.length === 0) {
+        setError(
+          locale === "zh"
+            ? "请至少选择一位人才库候选人进行复筛。"
+            : "Select at least one Talent Pool candidate to re-match."
+        );
+        return;
+      }
+      setSubmitting(true);
+      setQuotaBlocked(false);
+      try {
+        const normalized = weightsModified ? normalizeWeightsTo100(weights) : null;
+        const res = await createBatchFromTalentPool({
+          job_title: jobTitle.trim(),
+          jd_text: jdText.trim(),
+          source_task_ids: selectedPoolIds,
+          weights_json: normalized ? JSON.stringify(normalized) : undefined,
+        });
+        setSelectedPoolIds([]);
+        refreshUser().catch(() => {});
+        onBatchCreated(res.batch_id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to re-match candidates.";
+        setError(msg);
+        if (isQuotaExceededError(err)) setQuotaBlocked(true);
+        toast.error(msg);
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -586,6 +693,18 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
                 >
                   {t.tabPasteText}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode("pool")}
+                  className={`inline-flex items-center gap-1 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    inputMode === "pool"
+                      ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                      : "text-[#71717A] dark:text-[#A1A1AA]"
+                  }`}
+                >
+                  <Users className="h-3 w-3" />
+                  <span>{locale === "zh" ? "人才库复筛" : "Talent Pool"}</span>
+                </button>
               </div>
             </div>
 
@@ -666,7 +785,7 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
                   </div>
                 )}
               </div>
-            ) : (
+            ) : inputMode === "paste" ? (
               <div className="space-y-3">
                 <div>
                   <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
@@ -692,6 +811,122 @@ export function NewBatchDrawer({ open, initialPreset = null, onClose, onBatchCre
                     className="w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
                   />
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--hp-text-tertiary)]" />
+                    <input
+                      type="text"
+                      value={poolQuery}
+                      onChange={(e) => setPoolQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handlePoolSearch();
+                        }
+                      }}
+                      placeholder={
+                        locale === "zh"
+                          ? "语义搜索历史简历，如：做过 LangGraph、有压测指标"
+                          : "Semantic search past resumes (e.g. LangGraph, pgvector)"
+                      }
+                      className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] pl-9 pr-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={poolSearching || poolQuery.trim().length < 2}
+                    onClick={() => handlePoolSearch()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-3 text-[12px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+                  >
+                    {poolSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                    <span>{locale === "zh" ? "检索" : "Search"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={poolSearching || !jobTitle.trim()}
+                    onClick={() => handlePoolSearch(`${jobTitle} ${jdText.slice(0, 260)}`)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-accent-soft)] px-3 text-[12px] font-medium text-[var(--hp-accent)] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{locale === "zh" ? "自动召回 Top 5" : "Auto-Recall Top 5"}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[12px] text-[var(--hp-text-secondary)]">
+                  <span>
+                    {locale === "zh"
+                      ? `已选 ${selectedPoolIds.length} 人（跳过重复 PDF 解析，直接按新 JD 复筛）`
+                      : `${selectedPoolIds.length} selected (skips PDF re-parsing)`}
+                  </span>
+                  {selectedPoolIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPoolIds([])}
+                      className="font-medium text-[var(--hp-danger-fg)] hover:underline"
+                    >
+                      {t.clearBtn}
+                    </button>
+                  )}
+                </div>
+
+                {poolResults.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--hp-border-strong)] bg-[var(--hp-bg-canvas)] px-4 py-8 text-center text-[13px] text-[var(--hp-text-secondary)]">
+                    {locale === "zh"
+                      ? "点击「自动召回 Top 5」或输入自然语言描述，从历史人才库筛选老简历复筛。"
+                      : "Click Auto-Recall Top 5 or run a semantic query to pick past candidates."}
+                  </div>
+                ) : (
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {poolResults.map((cand) => {
+                      const active = selectedPoolIds.includes(cand.id);
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => togglePoolId(cand.id)}
+                          className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                            active
+                              ? "border-[var(--hp-accent)] bg-[var(--hp-accent-soft)]/70"
+                              : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] hover:bg-[var(--hp-bg-subtle)]"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                active
+                                  ? "border-[var(--hp-accent)] bg-[var(--hp-accent)] text-white"
+                                  : "border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)]"
+                              }`}
+                            >
+                              {active && <Check className="h-3 w-3" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-[13px] font-medium text-[var(--hp-text-primary)]">
+                                {cand.filename}
+                              </div>
+                              <div className="truncate text-[11px] text-[var(--hp-text-tertiary)]">
+                                {cand.job_title}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                            {cand.match_score !== undefined && (
+                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[var(--hp-accent)]">
+                                {cand.match_score.toFixed(0)}% match
+                              </span>
+                            )}
+                            <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-semibold text-[var(--hp-text-primary)]">
+                              {cand.final_score !== null ? cand.final_score.toFixed(1) : "-"}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>

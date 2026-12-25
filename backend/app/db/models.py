@@ -332,6 +332,14 @@ class ResumeTask(Base):
         Index("idx_resume_tasks_status_updated", "status", "updated_at"),
         Index("idx_resume_tasks_batch_status", "batch_id", "status"),
         Index("idx_resume_tasks_batch_score", "batch_id", "final_score"),
+        Index("idx_resume_tasks_search_tsv", "search_tsv", postgresql_using="gin"),
+        Index(
+            "idx_resume_tasks_summary_vec",
+            "summary_embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"summary_embedding": "vector_cosine_ops"},
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -383,6 +391,15 @@ class ResumeTask(Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    search_tsv: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', coalesce(filename, '') || ' ' || coalesce(raw_text, ''))",
+            persisted=True,
+        ),
+        nullable=True,
+    )
+    summary_embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -534,3 +534,43 @@ class PublicScorecardResponse(BaseModel):
     summary_notes: str | None = None
     expires_at: datetime | None = None
     submitted_at: datetime | None = None
+
+
+class CandidateCrossRoleItem(BaseModel):
+    task_id: UUID
+    batch_id: UUID
+    job_title: str
+    final_score: float | None = None
+    pipeline_stage: str = "NEW"
+    status: str
+    created_at: datetime
+
+
+class SemanticCandidateHit(BaseModel):
+    id: UUID
+    batch_id: UUID
+    job_title: str
+    filename: str
+    file_sha256: str
+    status: str
+    final_score: float | None = None
+    pipeline_stage: str = "NEW"
+    skills: list[str] = []
+    inflation_flags: list[Any] | dict[str, Any] | None = None
+    match_score: float = 0.0
+    matched_snippet: str = ""
+    cross_role_count: int = 1
+    created_at: datetime
+
+
+class SemanticSearchResponse(BaseModel):
+    query: str
+    mode: str  # "hybrid" | "lexical"
+    count: int
+    items: list[SemanticCandidateHit]
+
+
+class CandidateHistoryResponse(BaseModel):
+    file_sha256: str
+    count: int
+    items: list[CandidateCrossRoleItem]
