@@ -293,6 +293,12 @@ class ScreeningBatch(Base):
     billing_mode: Mapped[str] = mapped_column(
         String(24), nullable=False, default="free", server_default=text("'free'")
     )
+    blind_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    blind_revealed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="PENDING", server_default=text("'PENDING'")
     )

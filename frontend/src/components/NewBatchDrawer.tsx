@@ -110,6 +110,7 @@ export function NewBatchDrawer({
   const [showCustomWeights, setShowCustomWeights] = useState(false);
   const [weightsModified, setWeightsModified] = useState(false);
   const [weights, setWeights] = useState<CustomWeights>(DEFAULT_WEIGHTS);
+  const [blindMode, setBlindMode] = useState(false);
 
   const [inputMode, setInputMode] = useState<"files" | "paste" | "pool">("files");
   const [poolQuery, setPoolQuery] = useState("");
@@ -333,6 +334,7 @@ export function NewBatchDrawer({
           jd_text: jdText.trim(),
           source_task_ids: selectedPoolIds,
           weights_json: normalized ? JSON.stringify(normalized) : undefined,
+          blind_mode: blindMode,
         });
         setSelectedPoolIds([]);
         refreshUser().catch(() => {});
@@ -380,7 +382,7 @@ export function NewBatchDrawer({
     setQuotaBlocked(false);
     try {
       const normalized = weightsModified ? normalizeWeightsTo100(weights) : null;
-      const res = await createBatch(jobTitle.trim(), jdText.trim(), uploadFiles, normalized);
+      const res = await createBatch(jobTitle.trim(), jdText.trim(), uploadFiles, normalized, blindMode);
       setFiles([]);
       setPasteContent("");
       refreshUser().catch(() => {});
@@ -637,6 +639,24 @@ export function NewBatchDrawer({
 
           {/* Candidate Input */}
           <div className="space-y-4 border-t border-black/[0.07] pt-5 dark:border-white/[0.1]">
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3.5 py-2.5 transition hover:border-[var(--hp-accent)]/40">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                  {locale === "zh" ? "匿名盲审模式（Blind Mode）" : "Anonymous Blind Screening"}
+                </div>
+                <div className="text-[11px] leading-[1.45] text-[var(--hp-text-secondary)]">
+                  {locale === "zh"
+                    ? "评估前自动脱敏姓名、邮箱、电话、院校、性别与年龄；榜单展示 Candidate #01，决策后可由 Owner 一键揭盲。"
+                    : "Redacts name, email, phone, school, gender & age before scoring; shows Candidate #01 until Owner reveals."}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={blindMode}
+                onChange={(e) => setBlindMode(e.target.checked)}
+                className="mt-1 h-4 w-4 shrink-0 rounded border-[var(--hp-border-strong)] accent-[var(--hp-accent)]"
+              />
+            </label>
             {user?.quota && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#111113]">
                 <span className="text-[#52525B] dark:text-[#A1A1AA]">

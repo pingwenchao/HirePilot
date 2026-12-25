@@ -16,6 +16,8 @@ export interface BatchListItem {
   id: string;
   job_title: string;
   billing_mode?: string;
+  blind_mode?: boolean;
+  blind_revealed?: boolean;
   status: string;
   total_files: number;
   completed_files: number;
@@ -103,6 +105,8 @@ export interface BatchDetail {
   jd_text: string;
   rubric_json: Record<string, unknown> | null;
   billing_mode?: string;
+  blind_mode?: boolean;
+  blind_revealed?: boolean;
   status: string;
   total_files: number;
   completed_files: number;
@@ -119,6 +123,7 @@ export interface BatchDetail {
 export interface TaskDetail extends TaskSummary {
   workspace_id?: string | null;
   effective_role?: string;
+  blind_masked?: boolean;
   raw_text: string | null;
   parsed_sections: Record<string, unknown> | null;
   checkpoint_state: Record<string, unknown> | null;
@@ -871,13 +876,17 @@ export async function createBatch(
   jobTitle: string,
   jdText: string,
   files: File[],
-  weights?: CustomWeights | null
+  weights?: CustomWeights | null,
+  blindMode?: boolean
 ): Promise<BatchCreateResponse> {
   const form = new FormData();
   form.append("job_title", jobTitle);
   form.append("jd_text", jdText);
   if (weights) {
     form.append("weights_json", JSON.stringify(weights));
+  }
+  if (blindMode) {
+    form.append("blind_mode", "true");
   }
   for (const file of files) {
     form.append("files", file);
@@ -1533,6 +1542,7 @@ export async function createBatchFromTalentPool(payload: {
   jd_text: string;
   source_task_ids: string[];
   weights_json?: string;
+  blind_mode?: boolean;
 }): Promise<BatchCreateResponse> {
   const res = await apiFetch("/api/v1/batches/from-talent-pool", {
     method: "POST",
@@ -1540,5 +1550,18 @@ export async function createBatchFromTalentPool(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to create re-match batch");
+  return res.json();
+}
+
+export async function revealBatchIdentities(batchId: string): Promise<{
+  batch_id: string;
+  blind_mode: boolean;
+  blind_revealed: boolean;
+  blind_revealed_at: string | null;
+}> {
+  const res = await apiFetch(`/api/v1/batches/${batchId}/reveal-identities`, {
+    method: "POST",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to reveal candidate identities");
   return res.json();
 }

@@ -19,6 +19,7 @@ from app.rag.parser import extract_text_from_file, parse_resume_sections
 from app.rag.reranker import RerankClient
 from app.rag.retriever import hybrid_search_benchmarks
 from app.router.model_router import TieredModelRouter
+from app.services.pii_redactor import redact_parsed_sections, redact_pii_text
 from app.services.processor import ProcessingResult, StageCallback
 
 logger = logging.getLogger("hirepilot.services.langgraph_processor")
@@ -455,14 +456,19 @@ class LangGraphResumeProcessor:
             initial_cost = Decimal(str(checkpoint.get("estimated_cost", "0"))) + planner_cost
             initial_tier = "fallback" if planner_fallback else str(checkpoint.get("model_tier_used", "light_only"))
             initial_degraded = bool(checkpoint.get("degraded", False)) or planner_degraded
+            is_blind = bool(getattr(batch, "blind_mode", False))
+            llm_raw_text = redact_pii_text(raw_text) if is_blind else raw_text
+            llm_parsed_resume = (
+                (redact_parsed_sections(parsed_sections) or {}) if is_blind else parsed_sections
+            )
             initial_state: dict[str, Any] = {
                 "task_id": str(task.id),
                 "job_title": batch.job_title,
                 "role_category": role_category,
                 "jd_text": batch.jd_text,
                 "rubric": initial_rubric,
-                "raw_text": raw_text,
-                "parsed_resume": parsed_sections,
+                "raw_text": llm_raw_text,
+                "parsed_resume": llm_parsed_resume,
                 "rag_benchmarks": rag_benchmarks,
                 "memory_hints": memory_hints,
                 "draft_eval": dict(checkpoint["draft_eval"]) if isinstance(checkpoint.get("draft_eval"), dict) else {},

@@ -1008,6 +1008,49 @@ def build_screening_graph(
         passed = len(critique_reasons) == 0
         critique_text = " ".join(critique_reasons)
 
+        # Anti-Inflation 2.0: surface GitHub commit authorship risks as inflation flags
+        gh_report = state.get("github_report") if isinstance(state.get("github_report"), dict) else {}
+        existing_flag_keys = {
+            (str(f.get("type", "")), str(f.get("matched", "")))
+            for f in inflation_flags
+            if isinstance(f, dict)
+        }
+        for repo_info in gh_report.get("repos") or []:
+            if not isinstance(repo_info, dict):
+                continue
+            repo_name = str(repo_info.get("full_name") or repo_info.get("url") or "github")
+            risk = str(repo_info.get("authorship_risk") or "low").lower()
+            if risk == "high" and ("github_unauthored_fork", repo_name) not in existing_flag_keys:
+                inflation_flags.append(
+                    {
+                        "type": "github_unauthored_fork",
+                        "matched": repo_name,
+                        "severity": "high",
+                        "reason": (
+                            f"GitHub repo '{repo_name}' is a fork or high-star repo with minimal/zero "
+                            "verified commits by the candidate."
+                        ),
+                    }
+                )
+                existing_flag_keys.add(("github_unauthored_fork", repo_name))
+                high_inflation = True
+            elif (
+                risk == "medium"
+                and repo_info.get("single_day_dump")
+                and ("github_commit_dump", repo_name) not in existing_flag_keys
+            ):
+                inflation_flags.append(
+                    {
+                        "type": "github_commit_dump",
+                        "matched": repo_name,
+                        "severity": "medium",
+                        "reason": (
+                            f"GitHub repo '{repo_name}' shows all sampled commits dumped in a single day."
+                        ),
+                    }
+                )
+                existing_flag_keys.add(("github_commit_dump", repo_name))
+
         prev_tokens = int(state.get("token_usage", 0))
         prev_cost = Decimal(state.get("estimated_cost", "0"))
         tier_used = state.get("model_tier_used", "light_only")

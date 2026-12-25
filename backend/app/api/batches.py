@@ -10,6 +10,7 @@ import time
 import zipfile
 import zlib
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -65,11 +66,13 @@ from app.schemas import (
     BatchDetailResponse,
     BatchListItem,
     BatchListResponse,
+    BatchRevealResponse,
     BulkStageResponse,
     CandidateCompareHighlight,
     RetryFailedResponse,
     TaskSummary,
 )
+from app.services.pii_redactor import blind_candidate_label
 from app.services.storage import (
     StagedUpload,
     compute_sha256,
@@ -347,6 +350,8 @@ async def list_batches(
                 id=str(b.id),
                 job_title=b.job_title,
                 billing_mode=getattr(b, "billing_mode", "free") or "free",
+                blind_mode=bool(getattr(b, "blind_mode", False)),
+                blind_revealed=getattr(b, "blind_revealed_at", None) is not None,
                 status=b.status,
                 total_files=b.total_files,
                 completed_files=b.completed_files,
@@ -533,6 +538,7 @@ async def _persist_and_enqueue_batch(
     clean_jd: str,
     staged_uploads: list[StagedUpload | tuple[str, bytes]],
     initial_rubric: dict[str, Any] | None = None,
+    blind_mode: bool = False,
 ) -> BatchCreateResponse:
     quota = get_user_quota(owner, workspace)
     if len(staged_uploads) > quota["max_files_per_batch"]:
@@ -594,6 +600,7 @@ async def _persist_and_enqueue_batch(
         jd_text=clean_jd,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
+        blind_mode=blind_mode,
         status="PENDING",
         total_files=len(staged_uploads),
     )
@@ -709,6 +716,7 @@ async def create_batch(
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
     weights_json: Annotated[str | None, Form()] = None,
+    blind_mode: Annotated[bool, Form()] = False,
 ) -> BatchCreateResponse:
     require_scope_write(scope)
     initial_rubric = _parse_custom_weights(weights_json)
@@ -798,6 +806,7 @@ async def create_batch(
             clean_jd=clean_jd,
             staged_uploads=staged_uploads,
             initial_rubric=initial_rubric,
+            blind_mode=bool(blind_mode),
         )
     finally:
         await asyncio.to_thread(shutil.rmtree, staging_dir, True)
@@ -833,6 +842,7 @@ class FromTalentPoolRequest(BaseModel):
     jd_text: str = Field(min_length=1, max_length=20000)
     source_task_ids: list[UUID] = Field(min_length=1, max_length=50)
     weights_json: str | None = None
+    blind_mode: bool = False
 
 
 @router.post(
@@ -969,6 +979,7 @@ async def create_batch_from_talent_pool(
         jd_text=clean_jd,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
+        blind_mode=bool(payload.blind_mode),
         status="PENDING",
         total_files=len(unique_sources),
     )
@@ -1305,6 +1316,17 @@ async def get_batch(
     )
     cache_hit_rate = round(cache_hits / len(tasks), 4) if tasks else 0.0
 
+    is_blind = bool(getattr(batch, "blind_mode", False))
+    is_revealed = getattr(batch, "blind_revealed_at", None) is not None
+    should_mask = is_blind and not is_revealed
+
+    task_summaries: list[TaskSummary] = []
+    for idx, t in enumerate(tasks, start=1):
+        ts = TaskSummary.model_validate(t)
+        if should_mask:
+            ts = ts.model_copy(update={"filename": blind_candidate_label(idx)})
+        task_summaries.append(ts)
+
     return BatchDetailResponse(
         id=batch.id,
         workspace_id=batch.workspace_id,
@@ -1313,6 +1335,8 @@ async def get_batch(
         jd_text=batch.jd_text,
         rubric_json=batch.rubric_json,
         billing_mode=getattr(batch, "billing_mode", "free") or "free",
+        blind_mode=is_blind,
+        blind_revealed=is_revealed,
         status=batch.status,
         total_files=batch.total_files,
         completed_files=batch.completed_files,
@@ -1323,7 +1347,33 @@ async def get_batch(
         cache_hit_rate=cache_hit_rate,
         created_at=batch.created_at,
         updated_at=batch.updated_at,
-        tasks=[TaskSummary.model_validate(t) for t in tasks],
+        tasks=task_summaries,
+    )
+
+
+@router.post("/{batch_id}/reveal-identities", response_model=BatchRevealResponse)
+async def reveal_batch_identities(
+    batch_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BatchRevealResponse:
+    batch = await db.get(ScreeningBatch, batch_id)
+    _ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    if effective_role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace owners or the batch creator can reveal blind identities.",
+        )
+    if getattr(batch, "blind_mode", False) and getattr(batch, "blind_revealed_at", None) is None:
+        batch.blind_revealed_at = datetime.now(UTC)
+        await db.commit()
+        await db.refresh(batch)
+    revealed_at = getattr(batch, "blind_revealed_at", None)
+    return BatchRevealResponse(
+        batch_id=batch.id,
+        blind_mode=bool(getattr(batch, "blind_mode", False)),
+        blind_revealed=revealed_at is not None,
+        blind_revealed_at=revealed_at,
     )
 
 

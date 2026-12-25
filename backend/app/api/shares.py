@@ -19,6 +19,7 @@ from app.schemas import (
     ShareLinkListResponse,
     ShareLinkOut,
 )
+from app.services.pii_redactor import blind_candidate_label
 
 router = APIRouter(prefix="/api/v1/shares", tags=["shares"])
 public_router = APIRouter(prefix="/api/v1/public/shares", tags=["public-shares"])
@@ -263,11 +264,17 @@ async def resolve_public_share(
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared batch missing")
 
+    is_blind = bool(getattr(batch, "blind_mode", False))
+    is_revealed = getattr(batch, "blind_revealed_at", None) is not None
+    mask_blind = is_blind and not is_revealed
+
     if share.task_id is not None:
         task = await db.get(ResumeTask, share.task_id)
         if task is None or task.batch_id != batch.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared task missing")
         pub_task = _to_public_task(task)
+        if mask_blind:
+            pub_task = pub_task.model_copy(update={"filename": blind_candidate_label(1)})
         return PublicShareResponse(
             kind="task",
             created_at=share.created_at,
@@ -278,6 +285,8 @@ async def resolve_public_share(
                 jd_text=batch.jd_text,
                 rubric_json=batch.rubric_json,
                 billing_mode=getattr(batch, "billing_mode", "free") or "free",
+                blind_mode=is_blind,
+                blind_revealed=is_revealed,
                 status=batch.status,
                 total_files=batch.total_files,
                 completed_files=batch.completed_files,
@@ -295,6 +304,12 @@ async def resolve_public_share(
             .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
         )
     ).scalars().all()
+    pub_tasks: list[PublicShareTaskOut] = []
+    for idx, t in enumerate(tasks, start=1):
+        pt = _to_public_task(t)
+        if mask_blind:
+            pt = pt.model_copy(update={"filename": blind_candidate_label(idx)})
+        pub_tasks.append(pt)
     return PublicShareResponse(
         kind="batch",
         created_at=share.created_at,
@@ -305,12 +320,14 @@ async def resolve_public_share(
             jd_text=batch.jd_text,
             rubric_json=batch.rubric_json,
             billing_mode=getattr(batch, "billing_mode", "free") or "free",
+            blind_mode=is_blind,
+            blind_revealed=is_revealed,
             status=batch.status,
             total_files=batch.total_files,
             completed_files=batch.completed_files,
             failed_files=batch.failed_files,
             created_at=batch.created_at,
-            tasks=[_to_public_task(t) for t in tasks],
+            tasks=pub_tasks,
         ),
         task=None,
     )

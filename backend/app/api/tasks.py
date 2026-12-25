@@ -57,6 +57,11 @@ from app.schemas import (
     TaskFeedbackListResponse,
     TaskRerunResponse,
 )
+from app.services.pii_redactor import (
+    blind_candidate_label,
+    redact_parsed_sections,
+    redact_pii_text,
+)
 from app.services.storage import sanitize_filename
 
 logger = logging.getLogger("hirepilot.api.tasks")
@@ -256,9 +261,34 @@ async def get_task_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     task, batch = row
     _ws, effective_role = await resolve_batch_access(db, batch, current_user)
-    return TaskDetailResponse.model_validate(task).model_copy(
-        update={"workspace_id": batch.workspace_id, "effective_role": effective_role}
+    is_blind_active = bool(getattr(batch, "blind_mode", False)) and (
+        getattr(batch, "blind_revealed_at", None) is None
     )
+    out = TaskDetailResponse.model_validate(task).model_copy(
+        update={
+            "workspace_id": batch.workspace_id,
+            "effective_role": effective_role,
+            "blind_masked": is_blind_active,
+        }
+    )
+    if is_blind_active:
+        ordered_ids = (
+            await db.execute(
+                select(ResumeTask.id)
+                .where(ResumeTask.batch_id == batch.id)
+                .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
+            )
+        ).scalars().all()
+        pos = ordered_ids.index(task.id) + 1 if task.id in ordered_ids else 1
+        out = out.model_copy(
+            update={
+                "filename": blind_candidate_label(pos),
+                "raw_text": redact_pii_text(task.raw_text),
+                "parsed_sections": redact_parsed_sections(task.parsed_sections),
+                "blind_masked": True,
+            }
+        )
+    return out
 
 
 @router.get("/{task_id}/file")
@@ -275,7 +305,12 @@ async def get_task_original_file(
         token_query=token,
         db=db,
     )
-    task, _batch, _ws = await _get_accessible_task_and_batch(db, task_id, current_user)
+    task, batch, _ws = await _get_accessible_task_and_batch(db, task_id, current_user)
+    if bool(getattr(batch, "blind_mode", False)) and getattr(batch, "blind_revealed_at", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Original resume file is hidden while blind screening mode is active.",
+        )
 
     settings = get_settings()
     upload_root = Path(settings.upload_dir).resolve()

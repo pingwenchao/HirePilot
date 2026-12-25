@@ -47,6 +47,8 @@ class BatchDetailResponse(BaseModel):
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
+    blind_mode: bool = False
+    blind_revealed: bool = False
     status: str
     total_files: int
     completed_files: int
@@ -60,6 +62,13 @@ class BatchDetailResponse(BaseModel):
     tasks: list[TaskSummary]
 
 
+class BatchRevealResponse(BaseModel):
+    batch_id: UUID
+    blind_mode: bool
+    blind_revealed: bool
+    blind_revealed_at: datetime | None = None
+
+
 class TaskDetailResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -67,6 +76,7 @@ class TaskDetailResponse(BaseModel):
     batch_id: UUID
     workspace_id: UUID | None = None
     effective_role: str = "owner"
+    blind_masked: bool = False
     filename: str
     file_sha256: str
     raw_text: str | None = None
@@ -100,6 +110,8 @@ class BatchListItem(BaseModel):
     id: str
     job_title: str
     billing_mode: str = "free"
+    blind_mode: bool = False
+    blind_revealed: bool = False
     status: str
     total_files: int
     completed_files: int
@@ -367,6 +379,8 @@ class PublicShareBatchOut(BaseModel):
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
+    blind_mode: bool = False
+    blind_revealed: bool = False
     status: str
     total_files: int
     completed_files: int

@@ -352,7 +352,7 @@ export function CandidateDrawer({
       setOutreachMode(defaultMode);
       outreachSeedKeyRef.current = `${detail.id}:${defaultMode}:${localeRef.current}`;
       setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, localeRef.current));
-      const isPdf = detail.filename.toLowerCase().endsWith(".pdf");
+      const isPdf = detail.filename.toLowerCase().endsWith(".pdf") && !detail.blind_masked;
       setResumeTab(isPdf ? "pdf" : "full");
       if (isPdf) {
         getResourceToken("task", detail.id)
@@ -714,7 +714,23 @@ export function CandidateDrawer({
       primary_languages?: string[];
       repos?: Array<{ name?: string; stars?: number; language?: string; url?: string }>;
     }>;
-    repos?: Array<{ name?: string; full_name?: string; stars?: number; stargazers_count?: number; language?: string; html_url?: string }>;
+    repos?: Array<{
+      name?: string;
+      full_name?: string;
+      stars?: number;
+      stargazers_count?: number;
+      language?: string;
+      html_url?: string;
+      is_fork?: boolean;
+      owner_commit_ratio?: number | null;
+      authorship_risk?: string;
+      hygiene?: {
+        has_tests?: boolean;
+        has_ci?: boolean;
+        has_docker?: boolean;
+        has_readme?: boolean;
+      };
+    }>;
   };
 
   const parsedSections = (task?.parsed_sections || {}) as Record<string, unknown>;
@@ -916,7 +932,7 @@ export function CandidateDrawer({
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]">
                 <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
-                  {isPdfFile && (
+                  {isPdfFile && !task.blind_masked && (
                     <button
                       type="button"
                       onClick={() => setResumeTab("pdf")}
@@ -1306,16 +1322,70 @@ export function CandidateDrawer({
                                 </div>
                               ))}
                             {Array.isArray(githubReport.repos) && githubReport.repos.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {githubReport.repos.map((r, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="rounded-md bg-[#F4F4F5] px-2.5 py-1 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]"
-                                  >
-                                    {r.full_name || r.name || "repo"} · ★
-                                    {r.stargazers_count ?? r.stars ?? 0}
-                                  </span>
-                                ))}
+                              <div className="space-y-2">
+                                {githubReport.repos.map((r, idx) => {
+                                  const risk = String(r.authorship_risk || "").toLowerCase();
+                                  const ratioPct =
+                                    typeof r.owner_commit_ratio === "number"
+                                      ? Math.round(r.owner_commit_ratio * 100)
+                                      : null;
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 py-2 font-mono text-[11px]"
+                                    >
+                                      <span className="font-semibold text-[var(--hp-text-primary)]">
+                                        {r.full_name || r.name || "repo"}
+                                      </span>
+                                      <span className="text-[var(--hp-text-secondary)]">
+                                        ★ {r.stargazers_count ?? r.stars ?? 0}
+                                      </span>
+                                      {r.is_fork && (
+                                        <span className="rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--hp-warn-fg)]">
+                                          Fork
+                                        </span>
+                                      )}
+                                      {ratioPct !== null && (
+                                        <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
+                                          Owner {ratioPct}%
+                                        </span>
+                                      )}
+                                      {risk && (
+                                        <span
+                                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
+                                            risk === "high"
+                                              ? "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
+                                              : risk === "medium"
+                                                ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
+                                                : "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                                          }`}
+                                        >
+                                          {risk} risk
+                                        </span>
+                                      )}
+                                      {r.hygiene?.has_tests && (
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                          Tests
+                                        </span>
+                                      )}
+                                      {r.hygiene?.has_ci && (
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                          CI
+                                        </span>
+                                      )}
+                                      {r.hygiene?.has_docker && (
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                          Docker
+                                        </span>
+                                      )}
+                                      {r.hygiene?.has_readme && (
+                                        <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
+                                          README
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>

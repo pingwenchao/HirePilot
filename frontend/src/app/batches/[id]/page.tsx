@@ -38,6 +38,7 @@ import {
   getBatch,
   getResourceToken,
   retryFailedBatch,
+  revealBatchIdentities,
   updateTaskStage,
 } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
@@ -119,6 +120,7 @@ function BatchDetailWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [terminalLoadError, setTerminalLoadError] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [revealing, setRevealing] = useState(false);
 
   const [liveEventText, setLiveEventText] = useState<string | null>(null);
   const [sseReconnecting, setSseReconnecting] = useState(false);
@@ -304,6 +306,19 @@ function BatchDetailWorkspace() {
       setError(err instanceof Error ? err.message : t.requeueDefaultError);
     } finally {
       setRetrying(false);
+    }
+  };
+
+  const handleRevealIdentities = async () => {
+    setRevealing(true);
+    try {
+      await revealBatchIdentities(batchId);
+      toast.success("Blind screening identities revealed.");
+      await loadBatch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reveal identities.");
+    } finally {
+      setRevealing(false);
     }
   };
 
@@ -618,10 +633,32 @@ function BatchDetailWorkspace() {
             >
               {billingLabel}
             </span>
+            {batch.blind_mode && (
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-medium leading-[1.3] ${
+                  batch.blind_revealed
+                    ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                    : "bg-[var(--hp-bg-subtle)] text-[var(--hp-text-primary)]"
+                }`}
+              >
+                {batch.blind_revealed ? "Blind · Revealed" : "Blind Mode Active"}
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {batch.blind_mode && !batch.blind_revealed && batch.effective_role === "owner" && (
+            <button
+              type="button"
+              disabled={revealing}
+              onClick={handleRevealIdentities}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-accent)] transition hover:opacity-90 disabled:opacity-50"
+            >
+              {revealing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Reveal Identities</span>
+            </button>
+          )}
           {!canWrite ? (
             <span className="inline-flex h-9 items-center rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[12px] font-medium text-[var(--hp-text-secondary)] shadow-card-sm">
               {t.wsViewerReadOnlyBadge}
