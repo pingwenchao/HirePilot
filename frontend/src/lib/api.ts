@@ -1,5 +1,14 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+const RAW_PUBLIC_API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "";
+const IS_DYNAMIC_DNS_UPSTREAM = /\.(sslip\.io|nip\.io|trycloudflare\.com)(:\d+)?$/i.test(
+  RAW_PUBLIC_API_URL
+);
+const USE_SAME_ORIGIN_PROXY =
+  process.env.NEXT_PUBLIC_API_PROXY === "true" ||
+  (process.env.NEXT_PUBLIC_API_PROXY !== "false" && IS_DYNAMIC_DNS_UPSTREAM);
+
+export const API_BASE = USE_SAME_ORIGIN_PROXY
+  ? "/api/backend"
+  : RAW_PUBLIC_API_URL || "http://localhost:8000";
 
 export type PipelineStage = "NEW" | "SHORTLISTED" | "INTERVIEWING" | "OFFER" | "REJECTED";
 
