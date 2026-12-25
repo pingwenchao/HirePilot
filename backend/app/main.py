@@ -18,6 +18,8 @@ from app.api.auth import router as auth_router
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
 from app.api.memory import router as memory_router
+from app.api.scorecards import public_router as public_interviews_router
+from app.api.scorecards import router as scorecards_router
 from app.api.shares import public_router as public_shares_router
 from app.api.shares import router as shares_router
 from app.api.tasks import router as tasks_router
@@ -27,7 +29,13 @@ from app.api.workspaces import router as workspaces_router
 from app.auth.deps import ActiveScope, get_active_scope, get_user_quota
 from app.auth.security import validate_runtime_security
 from app.config import get_settings
-from app.db.models import BenchmarkChunk, CalibrationMemory, ResumeTask, ScreeningBatch
+from app.db.models import (
+    BenchmarkChunk,
+    CalibrationMemory,
+    InterviewScorecard,
+    ResumeTask,
+    ScreeningBatch,
+)
 from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
 from app.logging_utils import configure_logging, request_id_ctx
@@ -172,6 +180,8 @@ def create_app() -> FastAPI:
     app.include_router(templates_router)
     app.include_router(shares_router)
     app.include_router(public_shares_router)
+    app.include_router(scorecards_router)
+    app.include_router(public_interviews_router)
     app.include_router(workspaces_router)
     app.include_router(public_invites_router)
 
@@ -391,6 +401,53 @@ def create_app() -> FastAPI:
                 )
             )
 
+        sc_agg_row = (
+            await db.execute(
+                select(
+                    func.count(InterviewScorecard.id).filter(
+                        InterviewScorecard.status == "SUBMITTED"
+                    ),
+                    func.count(InterviewScorecard.id).filter(
+                        and_(
+                            InterviewScorecard.status == "SUBMITTED",
+                            InterviewScorecard.overall_verdict.in_(("STRONG_HIRE", "HIRE")),
+                        )
+                    ),
+                    func.count(InterviewScorecard.id).filter(
+                        and_(
+                            InterviewScorecard.status == "SUBMITTED",
+                            func.coalesce(ResumeTask.ai_original_score, ResumeTask.final_score)
+                            >= 72,
+                        )
+                    ),
+                    func.count(InterviewScorecard.id).filter(
+                        and_(
+                            InterviewScorecard.status == "SUBMITTED",
+                            func.coalesce(ResumeTask.ai_original_score, ResumeTask.final_score)
+                            >= 72,
+                            InterviewScorecard.overall_verdict.in_(("STRONG_HIRE", "HIRE")),
+                        )
+                    ),
+                    func.count(InterviewScorecard.id).filter(
+                        InterviewScorecard.calibration_applied.is_(True)
+                    ),
+                )
+                .join(ResumeTask, InterviewScorecard.task_id == ResumeTask.id)
+                .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+                .where(batch_scope_cond)
+            )
+        ).one()
+        submitted_scorecards = int(sc_agg_row[0] or 0)
+        hire_verdicts = int(sc_agg_row[1] or 0)
+        ai_top_interviewed = int(sc_agg_row[2] or 0)
+        ai_top_passed = int(sc_agg_row[3] or 0)
+        calibrated_count = int(sc_agg_row[4] or 0)
+        ai_hit_rate = (
+            round((ai_top_passed / ai_top_interviewed) * 100.0, 1)
+            if ai_top_interviewed > 0
+            else None
+        )
+
         avg_score = round(float(avg_raw), 1) if avg_raw is not None else None
         top_pick_rate = round((top_pick_count / scored_count) * 100.0, 1) if scored_count > 0 else 0.0
         inflation_rate = round((flagged_total / succeeded_count) * 100.0, 1) if succeeded_count > 0 else 0.0
@@ -400,6 +457,11 @@ def create_app() -> FastAPI:
             "top_pick_rate": top_pick_rate,
             "inflation_rate": inflation_rate,
             "cache_hit_rate": cache_hit_rate,
+            "submitted_scorecards": submitted_scorecards,
+            "hire_verdicts": hire_verdicts,
+            "ai_top_pick_interviewed": ai_top_interviewed,
+            "ai_hit_rate": ai_hit_rate,
+            "calibrated_count": calibrated_count,
         }
         quota_cfg = get_user_quota(scope.user, scope.workspace)
         quota_info = {

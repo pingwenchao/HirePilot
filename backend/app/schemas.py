@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BatchCreateResponse(BaseModel):
@@ -464,3 +464,73 @@ class TaskCommentOut(BaseModel):
 class TaskCommentListResponse(BaseModel):
     count: int
     items: list[TaskCommentOut]
+
+
+class ScorecardQuestionItem(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=1, max_length=1000)
+    rationale: str | None = Field(default=None, max_length=600)
+    strong_signal: str | None = Field(default=None, max_length=500)
+    red_flag: str | None = Field(default=None, max_length=500)
+
+
+class ScorecardAnswerItem(BaseModel):
+    question_id: str = Field(min_length=1, max_length=64)
+    rating: int = Field(ge=1, le=5)
+    signal_hit: str | None = Field(default=None, max_length=24)  # "strong" | "red_flag" | "neutral"
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class CalibrationDraftOut(BaseModel):
+    divergent: bool
+    direction: str  # "false_positive" | "false_negative" | "aligned"
+    ai_score: float
+    verdict: str
+    suggested_score: float
+    reason: str
+
+
+class ScorecardOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    token: str
+    round_name: str
+    interviewer_name: str | None = None
+    questions: list[ScorecardQuestionItem]
+    responses: list[ScorecardAnswerItem] | None = None
+    overall_verdict: str | None = None
+    overall_score: float | None = None
+    summary_notes: str | None = None
+    status: str
+    calibration_applied: bool = False
+    calibration_memory_id: UUID | None = None
+    calibration_draft: CalibrationDraftOut | None = None
+    expires_at: datetime | None = None
+    submitted_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ScorecardListResponse(BaseModel):
+    count: int
+    items: list[ScorecardOut]
+
+
+class PublicScorecardResponse(BaseModel):
+    id: UUID
+    round_name: str
+    interviewer_name: str | None = None
+    status: str
+    job_title: str
+    candidate_label: str
+    ai_score: float | None = None
+    skills: list[str] = []
+    inflation_flags: list[Any] | dict[str, Any] | None = None
+    evidence_quotes: list[Any] | dict[str, Any] | None = None
+    questions: list[ScorecardQuestionItem]
+    responses: list[ScorecardAnswerItem] | None = None
+    overall_verdict: str | None = None
+    overall_score: float | None = None
+    summary_notes: str | None = None
+    expires_at: datetime | None = None
+    submitted_at: datetime | None = None

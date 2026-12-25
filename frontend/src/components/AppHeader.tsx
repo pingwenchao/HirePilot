@@ -150,7 +150,7 @@ export function AppHeader() {
     },
   ];
 
-  const isShareRoute = pathname.startsWith("/share");
+  const isShareRoute = pathname.startsWith("/share") || pathname.startsWith("/interview");
   const showNav = isAuthenticated && !isShareRoute;
   const initials = (user?.name || "U").slice(0, 1).toUpperCase();
 

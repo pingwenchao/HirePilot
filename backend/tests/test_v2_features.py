@@ -358,6 +358,7 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     one_sequences = [
         (42000, 0.0321),
         (72.3, 5, 3, 2, 1, 1, 1, 1, 2),  # avg_score, scored_cnt, top_pick, 85+, 72+, 55+, 0+, flagged, cache_hit
+        (0, 0, 0, 0, 0),  # sc_agg_row: submitted, hire, top_int, top_pass, calibrated
     ]
     all_sequences = [
         [("light_only", 6), ("light_plus_frontier", 4), ("fallback", 1)],
@@ -395,8 +396,8 @@ async def test_system_metrics_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
             val = scalar_values[call_idx]
             call_idx += 1
             return _MockResult("scalar", val)
-        sql_txt = str(stmt)
-        if "GROUP BY" not in sql_txt.upper() and one_idx < len(one_sequences):
+        sql_txt = str(stmt).upper()
+        if "GROUP BY" not in sql_txt and "ORDER BY" not in sql_txt and one_idx < len(one_sequences):
             val = one_sequences[one_idx]
             one_idx += 1
             return _MockResult("one", val)

@@ -459,6 +459,11 @@ export interface SystemMetricsResponse {
     top_pick_rate: number;
     inflation_rate: number;
     cache_hit_rate: number;
+    submitted_scorecards?: number;
+    hire_verdicts?: number;
+    ai_top_pick_interviewed?: number;
+    ai_hit_rate?: number | null;
+    calibrated_count?: number;
   };
   recent_batches?: BatchAnalyticsPoint[];
   quota?: UserQuota;
@@ -1310,4 +1315,150 @@ export async function deleteTaskComment(taskId: string, commentId: string): Prom
     method: "DELETE",
   });
   if (!res.ok) throw await buildApiError(res, "Failed to delete comment");
+}
+
+export type ScorecardVerdict = "STRONG_HIRE" | "HIRE" | "LEAN_NO" | "NO_HIRE";
+
+export interface ScorecardQuestionItem {
+  id: string;
+  question: string;
+  rationale?: string | null;
+  strong_signal?: string | null;
+  red_flag?: string | null;
+}
+
+export interface ScorecardAnswerItem {
+  question_id: string;
+  rating: number;
+  signal_hit?: "strong" | "red_flag" | "neutral" | string | null;
+  notes?: string | null;
+}
+
+export interface CalibrationDraft {
+  divergent: boolean;
+  direction: "false_positive" | "false_negative" | "aligned" | string;
+  ai_score: number;
+  verdict: ScorecardVerdict | string;
+  suggested_score: number;
+  reason: string;
+}
+
+export interface InterviewScorecardItem {
+  id: string;
+  task_id: string;
+  token: string;
+  round_name: string;
+  interviewer_name: string | null;
+  questions: ScorecardQuestionItem[];
+  responses: ScorecardAnswerItem[] | null;
+  overall_verdict: ScorecardVerdict | null;
+  overall_score: number | null;
+  summary_notes: string | null;
+  status: "OPEN" | "SUBMITTED" | "REVOKED" | string;
+  calibration_applied: boolean;
+  calibration_memory_id: string | null;
+  calibration_draft: CalibrationDraft | null;
+  expires_at: string | null;
+  submitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicScorecardResponse {
+  id: string;
+  round_name: string;
+  interviewer_name: string | null;
+  status: "OPEN" | "SUBMITTED" | "REVOKED" | string;
+  job_title: string;
+  candidate_label: string;
+  ai_score: number | null;
+  skills: string[];
+  inflation_flags: InflationFlag[] | null;
+  evidence_quotes: EvidenceQuote[] | null;
+  questions: ScorecardQuestionItem[];
+  responses: ScorecardAnswerItem[] | null;
+  overall_verdict: ScorecardVerdict | null;
+  overall_score: number | null;
+  summary_notes: string | null;
+  expires_at: string | null;
+  submitted_at: string | null;
+}
+
+export async function listTaskScorecards(taskId: string): Promise<InterviewScorecardItem[]> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/scorecards`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load interview scorecards");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function createTaskScorecard(
+  taskId: string,
+  payload: {
+    round_name: string;
+    interviewer_name?: string;
+    questions?: ScorecardQuestionItem[];
+    expires_in_hours?: number | null;
+  }
+): Promise<InterviewScorecardItem> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/scorecards`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to create interview scorecard");
+  return res.json();
+}
+
+export async function applyScorecardCalibration(
+  scorecardId: string,
+  payload: { adjusted_score?: number; reason?: string }
+): Promise<InterviewScorecardItem> {
+  const res = await apiFetch(`/api/v1/scorecards/${scorecardId}/apply-calibration`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to apply calibration rule");
+  return res.json();
+}
+
+export async function deleteTaskScorecard(scorecardId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/scorecards/${scorecardId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to delete scorecard");
+}
+
+export async function getPublicInterviewScorecard(
+  token: string
+): Promise<PublicScorecardResponse> {
+  const res = await apiFetch(
+    `/api/v1/public/interviews/${encodeURIComponent(token)}`,
+    {},
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw await buildApiError(res, "Interview scorecard link unavailable or expired");
+  return res.json();
+}
+
+export async function submitPublicInterviewScorecard(
+  token: string,
+  payload: {
+    interviewer_name: string;
+    overall_verdict: ScorecardVerdict;
+    responses: ScorecardAnswerItem[];
+    summary_notes?: string;
+  }
+): Promise<PublicScorecardResponse> {
+  const res = await apiFetch(
+    `/api/v1/public/interviews/${encodeURIComponent(token)}/submit`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw await buildApiError(res, "Failed to submit interview scorecard");
+  return res.json();
 }

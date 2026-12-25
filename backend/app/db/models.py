@@ -528,3 +528,67 @@ class CalibrationMemory(Base):
     resume_task: Mapped["ResumeTask | None"] = relationship(
         back_populates="calibration_memories"
     )
+
+
+class InterviewScorecard(Base):
+    __tablename__ = "interview_scorecards"
+    __table_args__ = (
+        Index("idx_interview_scorecards_task", "task_id"),
+        Index("idx_interview_scorecards_workspace", "workspace_id"),
+        Index("idx_interview_scorecards_owner", "owner_id"),
+        Index("idx_interview_scorecards_status", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("resume_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    round_name: Mapped[str] = mapped_column(
+        String(80), nullable=False, default="Technical Round 1", server_default=text("'Technical Round 1'")
+    )
+    interviewer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    questions_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=False
+    )
+    responses_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    overall_verdict: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    overall_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    summary_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="OPEN", server_default=text("'OPEN'")
+    )
+    calibration_applied: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    calibration_memory_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("calibration_memory.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

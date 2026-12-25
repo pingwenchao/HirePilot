@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ClipboardCheck,
   Copy,
   Download,
   ExternalLink,
@@ -31,6 +32,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { InterviewScorecardPanel } from "@/components/InterviewScorecardPanel";
 import { ShareModal } from "@/components/ShareModal";
 import { useToast } from "@/components/ToastProvider";
 import {
@@ -273,10 +275,12 @@ export function CandidateDrawer({
   const [savingStage, setSavingStage] = useState(false);
 
   const [resumeTab, setResumeTab] = useState<"pdf" | "full" | "sections">("full");
-  const [rightTab, setRightTab] = useState<"assessment" | "trace" | "copilot">("assessment");
-  const [mobilePane, setMobilePane] = useState<"assessment" | "resume" | "trace" | "copilot">(
+  const [rightTab, setRightTab] = useState<"assessment" | "trace" | "copilot" | "scorecard">(
     "assessment"
   );
+  const [mobilePane, setMobilePane] = useState<
+    "assessment" | "resume" | "trace" | "copilot" | "scorecard"
+  >("assessment");
   const [activeQuote, setActiveQuote] = useState<string | null>(null);
   const [showRawGithub, setShowRawGithub] = useState(false);
 
@@ -872,6 +876,11 @@ export function CandidateDrawer({
                     { key: "resume", label: t.drawerTabResume, icon: Search },
                     { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
                     { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                    {
+                      key: "scorecard",
+                      label: locale === "zh" ? "评分卡" : "Scorecard",
+                      icon: ClipboardCheck,
+                    },
                   ] as const
                 ).map(({ key, label, icon: Icon }) => (
                   <button
@@ -1067,6 +1076,11 @@ export function CandidateDrawer({
                       { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
                       { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
                       { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                      {
+                        key: "scorecard",
+                        label: locale === "zh" ? "评分卡" : "Scorecard",
+                        icon: ClipboardCheck,
+                      },
                     ] as const
                   ).map(({ key, label, icon: Icon }) => (
                     <button
@@ -1877,6 +1891,18 @@ export function CandidateDrawer({
                       </div>
                     </div>
                   </>
+                )}
+
+                {rightTab === "scorecard" && (
+                  <InterviewScorecardPanel
+                    task={task}
+                    copilotQuestions={copilotQuestions}
+                    canWrite={canWrite}
+                    onCalibrationApplied={() => {
+                      loadTaskAndFeedback();
+                      onFeedbackSaved();
+                    }}
+                  />
                 )}
               </div>
             </div>

@@ -177,6 +177,47 @@ function AnalyticsWorkspace() {
         </div>
       </div>
 
+      {/* Post-Interview Calibration & AI Prediction Accuracy Strip */}
+      <div className="grid gap-3.5 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:grid-cols-3 sm:p-5">
+        <div className="space-y-1">
+          <div className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+            AI S/A Hit Rate
+          </div>
+          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-accent)]">
+            {insights?.ai_hit_rate !== null && insights?.ai_hit_rate !== undefined
+              ? `${insights.ai_hit_rate.toFixed(1)}%`
+              : "—"}
+          </div>
+          <div className="text-[11px] text-[var(--hp-text-tertiary)]">
+            {insights?.ai_top_pick_interviewed ?? 0} interviewed top picks passed
+          </div>
+        </div>
+
+        <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
+          <div className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+            Submitted Scorecards
+          </div>
+          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-text-primary)]">
+            {insights?.submitted_scorecards ?? 0}
+          </div>
+          <div className="text-[11px] text-[var(--hp-text-tertiary)]">
+            {insights?.hire_verdicts ?? 0} Hire / Strong Hire verdicts
+          </div>
+        </div>
+
+        <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
+          <div className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+            Calibrated Rules
+          </div>
+          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-success-fg)]">
+            {insights?.calibrated_count ?? 0}
+          </div>
+          <div className="text-[11px] text-[var(--hp-text-tertiary)]">
+            Saved from post-interview feedback loops
+          </div>
+        </div>
+      </div>
+
       {/* Charts Row: Score Distribution & Batch Quality Comparison */}
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-6">
