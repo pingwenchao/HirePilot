@@ -1098,7 +1098,14 @@ async def test_langgraph_processor_single_flight_planner_calls_once_under_concur
     stored_rubric: dict[str, Any] = {}
     planner_calls = 0
 
-    async def spy_plan_batch_rubric(router, *, job_title: str, jd_text: str, role_category: str | None = None):
+    async def spy_plan_batch_rubric(
+        router,
+        *,
+        job_title: str,
+        jd_text: str,
+        role_category: str | None = None,
+        job_family: str | None = None,
+    ):
         nonlocal planner_calls
         planner_calls += 1
         await asyncio.sleep(0.03)
