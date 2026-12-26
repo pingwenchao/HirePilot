@@ -326,10 +326,18 @@ function BatchDetailWorkspace() {
     setRevealing(true);
     try {
       await revealBatchIdentities(batchId);
-      toast.success("Blind screening identities revealed.");
+      toast.success(
+        locale === "zh" ? "已揭盲，候选人身份信息已恢复显示" : "Blind screening identities revealed."
+      );
       await loadBatch();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to reveal identities.");
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : locale === "zh"
+            ? "揭盲失败"
+            : "Failed to reveal identities."
+      );
     } finally {
       setRevealing(false);
     }
@@ -607,7 +615,10 @@ function BatchDetailWorkspace() {
               <span>{t.backToConsole}</span>
             </Link>
             <span>/</span>
-            <span className="truncate">batch · {batch.id.slice(0, 8)}</span>
+            <span className="truncate">
+              {locale === "zh" ? "批次 · " : "batch · "}
+              {batch.id.slice(0, 8)}
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
@@ -657,7 +668,13 @@ function BatchDetailWorkspace() {
                     : "bg-[var(--hp-bg-subtle)] text-[var(--hp-text-primary)]"
                 }`}
               >
-                {batch.blind_revealed ? "Blind · Revealed" : "Blind Mode Active"}
+                {batch.blind_revealed
+                  ? locale === "zh"
+                    ? "匿名盲评 · 已揭盲"
+                    : "Blind · Revealed"
+                  : locale === "zh"
+                    ? "匿名盲评中"
+                    : "Blind Mode Active"}
               </span>
             )}
           </div>
@@ -672,7 +689,7 @@ function BatchDetailWorkspace() {
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-accent)] transition hover:opacity-90 disabled:opacity-50"
             >
               {revealing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Reveal Identities</span>
+              <span>{locale === "zh" ? "揭盲查看候选人信息" : "Reveal Identities"}</span>
             </button>
           )}
           {!canWrite ? (

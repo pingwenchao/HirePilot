@@ -34,7 +34,7 @@ import { useWorkspace } from "@/lib/workspace";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { t, toggleLocale } = useI18n();
+  const { locale, t, toggleLocale } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const { user, isAuthenticated, logout } = useAuth();
   const {
@@ -488,7 +488,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[13px] font-medium text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-border-strong)] hover:text-[var(--hp-text-primary)]"
           >
             {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span>{theme === "dark" ? "Light" : "Dark"}</span>
+            <span>
+              {locale === "zh"
+                ? theme === "dark"
+                  ? "浅色"
+                  : "深色"
+                : theme === "dark"
+                  ? "Light"
+                  : "Dark"}
+            </span>
           </button>
         </div>
 

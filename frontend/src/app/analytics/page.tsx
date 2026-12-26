@@ -214,7 +214,7 @@ function AnalyticsWorkspace() {
       <div className="grid gap-3.5 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:grid-cols-3 sm:p-5">
         <div className="space-y-1">
           <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
-            AI S/A Hit Rate
+            {locale === "zh" ? "AI 高分命中率 (S/A)" : "AI S/A Hit Rate"}
           </div>
           <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-accent)]">
             {insights?.ai_hit_rate !== null && insights?.ai_hit_rate !== undefined
@@ -222,31 +222,37 @@ function AnalyticsWorkspace() {
               : "—"}
           </div>
           <div className="text-[13px] text-[var(--hp-text-tertiary)]">
-            {insights?.ai_top_pick_interviewed ?? 0} interviewed top picks passed
+            {locale === "zh"
+              ? `已面试 ${insights?.ai_top_pick_interviewed ?? 0} 位 AI 高分候选人`
+              : `${insights?.ai_top_pick_interviewed ?? 0} interviewed top picks passed`}
           </div>
         </div>
 
         <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
           <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
-            Submitted Scorecards
+            {locale === "zh" ? "已提交面试评分卡" : "Submitted Scorecards"}
           </div>
           <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-text-primary)]">
             {insights?.submitted_scorecards ?? 0}
           </div>
           <div className="text-[13px] text-[var(--hp-text-tertiary)]">
-            {insights?.hire_verdicts ?? 0} Hire / Strong Hire verdicts
+            {locale === "zh"
+              ? `${insights?.hire_verdicts ?? 0} 份建议录用 / 强烈录用`
+              : `${insights?.hire_verdicts ?? 0} Hire / Strong Hire verdicts`}
           </div>
         </div>
 
         <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
           <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
-            Calibrated Rules
+            {locale === "zh" ? "已沉淀校准规则" : "Calibrated Rules"}
           </div>
           <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-success-fg)]">
             {insights?.calibrated_count ?? 0}
           </div>
           <div className="text-[13px] text-[var(--hp-text-tertiary)]">
-            Saved from post-interview feedback loops
+            {locale === "zh"
+              ? "来自面试后反馈闭环自动沉淀"
+              : "Saved from post-interview feedback loops"}
           </div>
         </div>
       </div>

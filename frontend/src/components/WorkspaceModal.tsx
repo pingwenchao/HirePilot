@@ -77,7 +77,8 @@ export function WorkspaceModal({
 }: Props) {
   const { user } = useAuth();
   const { activeWorkspaceId, refreshWorkspaces, selectWorkspace } = useWorkspace();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isZh = locale === "zh";
   const { toast } = useToast();
 
   // Create & Join form state
@@ -625,8 +626,8 @@ export function WorkspaceModal({
                 [
                   { key: "members", label: t.wsTabMembers, icon: Users, ownerOnly: false },
                   { key: "byok", label: t.wsTabByok, icon: KeyRound, ownerOnly: false },
-                  { key: "webhooks", label: "Webhooks", icon: Bell, ownerOnly: true },
-                  { key: "audit", label: "Audit Log", icon: History, ownerOnly: true },
+                  { key: "webhooks", label: isZh ? "消息推送 (Webhook)" : "Webhooks", icon: Bell, ownerOnly: true },
+                  { key: "audit", label: isZh ? "操作审计日志" : "Audit Log", icon: History, ownerOnly: true },
                   { key: "general", label: t.wsTabGeneral, icon: Settings2, ownerOnly: false },
                 ] as const
               )
@@ -1025,18 +1026,24 @@ export function WorkspaceModal({
                   {tab === "webhooks" && isOwner && (
                     <div className="space-y-5">
                       <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 text-[13px] leading-[1.5] text-[#52525B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#A1A1AA]">
-                        Connect a public HTTPS webhook for Feishu, DingTalk, WeCom, or Slack to receive proactive screening alerts. All URLs enforce DNS-pinned SSRF protection.
+                        {isZh
+                          ? "接入飞书、钉钉、企业微信或 Slack 的公网 HTTPS Webhook 地址，自动接收评估进度与高分候选人提醒。所有地址均强制启用 DNS 绑定 SSRF 防护。"
+                          : "Connect a public HTTPS webhook for Feishu, DingTalk, WeCom, or Slack to receive proactive screening alerts. All URLs enforce DNS-pinned SSRF protection."}
                       </div>
 
                       <div className="flex items-center justify-between rounded-xl border border-black/[0.08] px-4 py-3 dark:border-white/[0.1]">
                         <div>
                           <div className="text-[14px] font-medium text-[var(--hp-text-primary)]">
-                            Enable Webhook Notifications
+                            {isZh ? "启用 Webhook 消息推送" : "Enable Webhook Notifications"}
                           </div>
                           <div className="text-[13px] text-[var(--hp-text-secondary)]">
                             {detail.webhook?.has_url
-                              ? `Saved: ${detail.webhook.url_hint}`
-                              : "No webhook URL configured yet"}
+                              ? isZh
+                                ? `已保存：${detail.webhook.url_hint}`
+                                : `Saved: ${detail.webhook.url_hint}`
+                              : isZh
+                                ? "尚未配置 Webhook 地址"
+                                : "No webhook URL configured yet"}
                           </div>
                         </div>
                         <button
@@ -1059,23 +1066,23 @@ export function WorkspaceModal({
                       <div className="grid gap-4 sm:grid-cols-3">
                         <div>
                           <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
-                            Provider
+                            {isZh ? "推送平台" : "Provider"}
                           </label>
                           <select
                             value={whProvider}
                             onChange={(e) => setWhProvider(e.target.value as WebhookProvider)}
                             className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                           >
-                            <option value="feishu">Feishu / Lark</option>
-                            <option value="dingtalk">DingTalk</option>
-                            <option value="wecom">WeCom</option>
+                            <option value="feishu">{isZh ? "飞书 / Lark" : "Feishu / Lark"}</option>
+                            <option value="dingtalk">{isZh ? "钉钉" : "DingTalk"}</option>
+                            <option value="wecom">{isZh ? "企业微信" : "WeCom"}</option>
                             <option value="slack">Slack</option>
-                            <option value="generic">Generic JSON</option>
+                            <option value="generic">{isZh ? "通用 JSON" : "Generic JSON"}</option>
                           </select>
                         </div>
                         <div className="sm:col-span-2">
                           <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
-                            HTTPS Webhook URL
+                            {isZh ? "HTTPS Webhook 地址" : "HTTPS Webhook URL"}
                           </label>
                           <input
                             type="url"
@@ -1083,7 +1090,9 @@ export function WorkspaceModal({
                             onChange={(e) => setWhUrl(e.target.value)}
                             placeholder={
                               detail.webhook?.has_url
-                                ? "Leave blank to keep saved URL"
+                                ? isZh
+                                  ? "留空则保持已保存的地址"
+                                  : "Leave blank to keep saved URL"
                                 : "https://open.feishu.cn/open-apis/bot/v2/hook/..."
                             }
                             className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
@@ -1093,13 +1102,16 @@ export function WorkspaceModal({
 
                       <div className="space-y-2">
                         <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
-                          Trigger Events
+                          {isZh ? "触发事件" : "Trigger Events"}
                         </div>
                         <div className="flex flex-wrap gap-3">
                           {(
                             [
-                              ["batch_completed", "Batch Completed"],
-                              ["s_tier_candidate_found", "S-Tier Candidate Found (≥ 85)"],
+                              ["batch_completed", isZh ? "批次评估完成" : "Batch Completed"],
+                              [
+                                "s_tier_candidate_found",
+                                isZh ? "发现 S 档候选人 (≥ 85)" : "S-Tier Candidate Found (≥ 85)",
+                              ],
                             ] as const
                           ).map(([evKey, evLabel]) => {
                             const checked = whEvents.includes(evKey);
@@ -1162,7 +1174,11 @@ export function WorkspaceModal({
                                 setWhTestResult(res);
                               } catch (err) {
                                 setWhTestError(
-                                  err instanceof Error ? err.message : "Test ping failed."
+                                  err instanceof Error
+                                    ? err.message
+                                    : isZh
+                                      ? "测试推送失败"
+                                      : "Test ping failed."
                                 );
                               } finally {
                                 setTestingWebhook(false);
@@ -1171,7 +1187,7 @@ export function WorkspaceModal({
                             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.1] px-3.5 text-[13px] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-50 dark:border-white/[0.14] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
                           >
                             {testingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                            <span>Send Test Ping</span>
+                            <span>{isZh ? "发送测试推送" : "Send Test Ping"}</span>
                           </button>
 
                           {detail.webhook?.has_url && (
@@ -1189,10 +1205,16 @@ export function WorkspaceModal({
                                   setDetail(updated);
                                   setWhEnabled(false);
                                   setWhUrl("");
-                                  toast.success("Webhook URL cleared.");
+                                  toast.success(
+                                    isZh ? "已清除 Webhook 地址" : "Webhook URL cleared."
+                                  );
                                 } catch (err) {
                                   toast.error(
-                                    err instanceof Error ? err.message : "Failed to clear."
+                                    err instanceof Error
+                                      ? err.message
+                                      : isZh
+                                        ? "清除失败"
+                                        : "Failed to clear."
                                   );
                                 } finally {
                                   setSavingWebhook(false);
@@ -1200,7 +1222,7 @@ export function WorkspaceModal({
                               }}
                               className="inline-flex h-9 items-center rounded-lg px-3 text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
                             >
-                              Clear URL
+                              {isZh ? "清除地址" : "Clear URL"}
                             </button>
                           )}
                         </div>
@@ -1220,10 +1242,16 @@ export function WorkspaceModal({
                               });
                               setDetail(updated);
                               setWhUrl("");
-                              toast.success("Webhook settings saved.");
+                              toast.success(
+                                isZh ? "Webhook 推送配置已保存" : "Webhook settings saved."
+                              );
                             } catch (err) {
                               toast.error(
-                                err instanceof Error ? err.message : "Failed to save webhook."
+                                err instanceof Error
+                                  ? err.message
+                                  : isZh
+                                    ? "保存推送配置失败"
+                                    : "Failed to save webhook."
                               );
                             } finally {
                               setSavingWebhook(false);
@@ -1232,7 +1260,7 @@ export function WorkspaceModal({
                           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[13px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
                         >
                           {savingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                          <span>Save Webhook</span>
+                          <span>{isZh ? "保存推送配置" : "Save Webhook"}</span>
                         </button>
                       </div>
                     </div>
@@ -1242,7 +1270,9 @@ export function WorkspaceModal({
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
-                          Immutable Audit Trail ({auditTotal})
+                          {isZh
+                            ? `不可篡改审计日志 (${auditTotal})`
+                            : `Immutable Audit Trail (${auditTotal})`}
                         </div>
                         <select
                           value={auditActionFilter}
@@ -1252,14 +1282,28 @@ export function WorkspaceModal({
                           }}
                           className="h-8 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-2.5 text-[13px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                         >
-                          <option value="">All Actions</option>
-                          <option value="score.overridden">Score Overrides</option>
-                          <option value="batch.deleted">Batch Deletions</option>
-                          <option value="batch.blind_revealed">Blind Reveals</option>
-                          <option value="workspace.byok_updated">BYOK Updates</option>
-                          <option value="workspace.webhook_updated">Webhook Updates</option>
-                          <option value="member.role_updated">Role Changes</option>
-                          <option value="member.removed">Member Removals</option>
+                          <option value="">{isZh ? "全部操作" : "All Actions"}</option>
+                          <option value="score.overridden">
+                            {isZh ? "分数覆盖校准" : "Score Overrides"}
+                          </option>
+                          <option value="batch.deleted">
+                            {isZh ? "删除批次" : "Batch Deletions"}
+                          </option>
+                          <option value="batch.blind_revealed">
+                            {isZh ? "盲评揭盲" : "Blind Reveals"}
+                          </option>
+                          <option value="workspace.byok_updated">
+                            {isZh ? "BYOK 配置变更" : "BYOK Updates"}
+                          </option>
+                          <option value="workspace.webhook_updated">
+                            {isZh ? "Webhook 配置变更" : "Webhook Updates"}
+                          </option>
+                          <option value="member.role_updated">
+                            {isZh ? "成员权限变更" : "Role Changes"}
+                          </option>
+                          <option value="member.removed">
+                            {isZh ? "移除成员" : "Member Removals"}
+                          </option>
                         </select>
                       </div>
 
@@ -1269,7 +1313,7 @@ export function WorkspaceModal({
                         </div>
                       ) : auditLogs.length === 0 ? (
                         <div className="rounded-xl border border-black/[0.08] py-8 text-center text-[13px] text-[#71717A] dark:border-white/[0.1] dark:text-[#A1A1AA]">
-                          No audit events recorded yet.
+                          {isZh ? "暂无操作审计记录" : "No audit events recorded yet."}
                         </div>
                       ) : (
                         <div className="divide-y divide-black/[0.06] overflow-hidden rounded-xl border border-black/[0.08] dark:divide-white/[0.08] dark:border-white/[0.1]">
@@ -1312,7 +1356,7 @@ export function WorkspaceModal({
                               onClick={() => setAuditOffset((p) => Math.max(0, p - 15))}
                               className="h-8 rounded-lg border border-black/[0.1] px-3 disabled:opacity-40 dark:border-white/[0.14]"
                             >
-                              Prev
+                              {isZh ? "上一页" : "Prev"}
                             </button>
                             <button
                               type="button"
@@ -1320,7 +1364,7 @@ export function WorkspaceModal({
                               onClick={() => setAuditOffset((p) => p + 15)}
                               className="h-8 rounded-lg border border-black/[0.1] px-3 disabled:opacity-40 dark:border-white/[0.14]"
                             >
-                              Next
+                              {isZh ? "下一页" : "Next"}
                             </button>
                           </div>
                         </div>

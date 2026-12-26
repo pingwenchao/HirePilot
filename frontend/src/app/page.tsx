@@ -683,7 +683,7 @@ function HomeWorkspace() {
                               </span>
                             ) : (
                               <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 text-[13px] font-medium leading-[1.2] text-[var(--hp-text-tertiary)]">
-                                Free
+                                {locale === "zh" ? "免费额度" : "Free"}
                               </span>
                             )}
                           </div>
