@@ -53,6 +53,16 @@ flowchart LR
 - **中英双语前端控制台（`EN / 中文` 实时切换）**：Next.js 15 前端内置轻量化 `LanguageProvider`（支持导航栏一键切换、示例 JD 智能联动以及 `localStorage` + 浏览器语言自动记忆）。
 - **准商业级安全与高可用加固**：生产环境启动强校验 `AUTH_SECRET_KEY`（>= 32 字符）及可选独立 `BYOK_ENCRYPTION_KEY`（配置时 >= 32 字符；`enc2$` 向下兼容 `enc1$`）、支持 `token_version` 全端吊销会话（`POST /api/v1/auth/logout-all`）、基于 `TRUSTED_PROXY_CIDRS` 的 Lua 原子限流、BYOK 运行时 IP 固定防 SSRF 且严禁降级串用平台密钥、中文 `pg_trgm` + `tsvector` 混合召回、纯 SQL `/system/metrics` 聚合、只读分享链接严格脱敏（剥离原始简历与页眉 PII）、SSE 指数退避自动重连、防主题闪烁初始化脚本及前后端安全响应头。
 
+## v5.x 全流程招聘闭环与企业级能力
+
+- **同源后端代理（`#9`）**：Next.js `/api/backend/:path*` 重写代理动态 DNS 后端（`*.sslip.io`、`*.nip.io`、`*.trycloudflare.com`），避免企业防火墙拦截。
+- **结构化面试评估卡与面后校准闭环（`#10`）**：一键生成基于 AI Copilot 题库的可分享 `/interview/[token]` 评估卡链接，支持面试官 1–5 分评分与录用结论，自动沉淀 `CalibrationMemory` 校准草稿，并在 `/analytics` 展示 **AI S/A 命中率**。
+- **自然语言语义人才搜索与跨批次复用（`#11`）**：基于 `pgvector` HNSW `summary_embedding` 与 `tsvector` 的混合 RRF 搜索，支持跨岗位评估历史回溯（`/candidates`）及免重解析复用 `POST /api/v1/batches/from-talent-pool`（`NewBatchDrawer` 内置人才库自动召回）。
+- **反灌水 2.0 与匿名盲评模式（`#12`）**：GitHub 提交归属比例采样（`/commits?per_page=20`）、单日批量倾倒检测与仓库工程卫生度评估（`Tests | CI | Docker | README`）；支持批次级**盲评模式**、PII 脱敏（`pii_redactor.py`）、`Candidate #01` 掩码、盲评期间拦截原件 PDF 及 Owner 专属揭盲。
+- **AI 候选人沟通助手与高管招聘简报（`#13`）**：`CandidateDrawer` 内置仅锚定已核验证据的 Tier-1 轻量话术生成（`invite` / `follow_up` / `reject` × `email` / `recruiter_chat` / `wechat`，中英双语），`/batches/[id]` 新增一键生成可粘贴至飞书/钉钉/Slack/邮件的 Markdown **高管招聘简报**弹窗。
+- **在线评测实验台与模型/权重 A/B Arena（`#14`）**：通过 Redis Streams 异步运行精标黄金集 A/B 实验（分层路由 vs 旗舰、记忆开关、权重 A/B），在 `/analytics` 的 **Eval Lab** 标签页可视化 Spearman ρ、反灌水召回率、原文核验率、成本节省比与 P95 延迟差值。
+- **企业自动化：SSRF 加固 Webhook、JD Linter 与审计日志（`#15`）**：加密存储工作区 Webhook（飞书 / 钉钉 / 企微 / Slack / 通用 JSON）并启用 DNS 固定级 HTTPS SSRF 防护，Worker 异步触发 `batch_completed` 与 `s_tier_candidate_found` 通知；`NewBatchDrawer` 内置一键 **JD 体检**；`WorkspaceModal` 提供不可变、可分页筛选的 `audit_logs` 审计日志。
+
 ---
 
 ## 评测基准与实测表现
@@ -137,7 +147,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. 运行全套 PyTest 测试（145 项单元/安全/多租户/工作组/加固测试 + 15 项 PostgreSQL/Redis 真容器集成测试）
+# 3. 运行全套 PyTest 测试（183 项单元、安全、多租户、工作组 RBAC、评测实验台、企业自动化及 PostgreSQL/Redis 真容器集成测试）
 uv run pytest -v
 
 # 4. 在独立终端启动 FastAPI 网关与异步 Worker
@@ -172,17 +182,18 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # 免费层级 Google AI Studio + 硅基流动 (+ Ollama) 配置模板
 ├── backend/
-│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0008：用户与会话吊销版本、模板、分享链接、多租户隔离、额度/计费快照、团队工作组、中文 trigram 与复合索引、工作组资产保留触发器）
+│   ├── alembic/                  # 异步 Alembic 数据库迁移（0001..0013：用户与会话吊销版本、模板、分享链接、多租户隔离、额度/计费快照、团队工作组、中文 trigram 与复合索引、工作组资产保留触发器、面试评估卡、摘要向量、匿名盲评、评测实验、Webhook 与审计日志）
 │   ├── app/
 │   │   ├── auth/                 # 零依赖 scrypt + HS256 JWT、资源作用域 Token、BYOK SHA-256 CTR + HMAC-SHA256 加密、工作组 RBAC 与 Redis IP 限流
-│   │   ├── api/                  # auth、workspaces (+ 邀请/加入/团队 BYOK)、batches (+ demo/compare/bulk-stage)、tasks (+ file/rerun/copilot/comments)、templates、shares、benchmarks 与 memory
+│   │   ├── api/                  # auth、workspaces (+ 邀请/加入/团队 BYOK/Webhook/审计日志)、batches (+ demo/compare/bulk-stage/from-talent-pool/reveal-identities/executive-brief/lint-jd)、tasks (+ file/rerun/copilot/draft-message/comments)、candidates、scorecards、evals、templates、shares、benchmarks 与 memory
 │   │   ├── agent/                # LangGraph 四节点状态机与租户隔离 pgvector 校准记忆
-│   │   ├── mcp_tools/            # FastMCP GitHub 核验器与 IP 绑定级 SSRF 防护
-│   │   ├── queue/                # Redis Streams、消费组、XAUTOCLAIM、DLQ 与租户隔离 L1 解析缓存
+│   │   ├── mcp_tools/            # FastMCP GitHub 核验器（提交归属与工程卫生度）与 IP 绑定级 SSRF 防护
+│   │   ├── queue/                # Redis Streams、消费组、XAUTOCLAIM、DLQ、eval_run 分发与租户隔离 L1 解析缓存
 │   │   ├── rag/                  # 中英分节 PDF/DOCX 解析、bge-m3 向量化、RRF 混合检索与重排
 │   │   ├── router/               # 分级大模型路由（支持 BYOK 覆盖）+ 滑动窗口单探针熔断器
-│   │   └── worker.py             # 独立异步 Redis Streams 消费进程（含租约锁与孤儿扫描）
-│   └── tests/                    # 160 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、加固回归与真容器集成测试
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/share/[token]、/join/[code]）
+│   │   ├── services/             # langgraph_processor、pii_redactor、eval_harness、webhooks、audit 与 storage
+│   │   └── worker.py             # 独立异步 Redis Streams 消费进程（简历评估、评测实验与异步 Webhook）
+│   └── tests/                    # 183 项 PyTest 单元、认证/IDOR 安全、工作组 RBAC、评测实验台、企业自动化与真容器集成测试
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts 控制台（/、/batches/[id]、/candidates、/knowledge、/analytics、/interview/[token]、/share/[token]、/join/[code]）
 └── eval/                         # 50 份合成脱敏 PDF 简历与自动化评测脚本
 ```

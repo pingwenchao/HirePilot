@@ -52,6 +52,16 @@ flowchart LR
 - **Calibration Memory (`pgvector` HNSW)**: Recruiter score adjustments & reasons (`POST /api/v1/tasks/{id}/feedback`) preserve `ai_original_score`, embed into `calibration_memory` scoped by `owner_id`, and retrieve semantically matched hints (`similarity >= 0.30`) into future evaluations.
 - **Pre-Commercial Security & Reliability Hardening**: Production fail-fast `AUTH_SECRET_KEY` (>= 32 chars) & optional dedicated `BYOK_ENCRYPTION_KEY` (>= 32 chars when set; `enc2$` with `enc1$` fallback), `token_version` global session revocation (`POST /api/v1/auth/logout-all`), `TRUSTED_PROXY_CIDRS`-gated rate limiting, runtime IP-pinned BYOK SSRF defense with zero platform-key leakage, CJK `pg_trgm` + `tsvector` hybrid recall, pure-SQL `/system/metrics`, PII-stripped public share responses, SSE exponential-backoff reconnect, anti-FOUC theme bootstrap, and Next.js/FastAPI HTTP security headers.
 
+## v5.x Full-Loop Hiring & Enterprise Capabilities
+
+- **Same-Origin Backend Proxy (`#9`)**: Next.js `/api/backend/:path*` rewrite proxies dynamic DNS backends (`*.sslip.io`, `*.nip.io`, `*.trycloudflare.com`) on the frontend origin to avoid corporate firewall blocks.
+- **Structured Interview Scorecards & Post-Interview Calibration Loop (`#10`)**: Shareable `/interview/[token]` scorecard links seeded from AI Copilot questions, interviewer 1–5 ratings & hiring verdicts, automatic `CalibrationMemory` draft creation, and **AI S/A Hit Rate** tracking in `/analytics`.
+- **Natural-Language Semantic Talent Search & Cross-Batch Re-Matching (`#11`)**: `pgvector` HNSW `summary_embedding` + `tsvector` hybrid RRF search across historical batches, cross-role evaluation history (`/candidates`), and zero-reparse re-matching via `POST /api/v1/batches/from-talent-pool` (plus Talent Pool Auto-Recall in `NewBatchDrawer`).
+- **Anti-Inflation 2.0 & Anonymous Blind Screening (`#12`)**: GitHub commit authorship ratio sampling (`/commits?per_page=20`), single-day commit-dump detection, repo engineering hygiene (`Tests | CI | Docker | README`), and batch-level **Blind Screening Mode** with PII redaction (`pii_redactor.py`), `Candidate #01` masking, raw PDF blocking while blind, and Owner-only identity reveal.
+- **AI Candidate Comms Assistant & Executive Hiring Brief (`#13`)**: Evidence-grounded Tier-1 Light outreach drafts (`invite` / `follow_up` / `reject` × `email` / `recruiter_chat` / `wechat`, EN/ZH) in `CandidateDrawer` plus one-click Markdown **Executive Hiring Brief** modal on `/batches/[id]` ready for Feishu, DingTalk, Slack, or email.
+- **Online Eval Harness & Model/Rubric A/B Arena (`#14`)**: Async Redis Streams golden-set A/B benchmarks (`Tiered vs Frontier`, `Memory ON vs OFF`, `Rubric Weight A/B`) computing Spearman rho, anti-inflation recall, verbatim grounding pass rate, cost savings %, and P95 latency delta inside the **Eval Lab** tab of `/analytics`.
+- **Enterprise Automation: SSRF-Hardened Webhooks, JD Linter & Audit Log (`#15`)**: Encrypted workspace webhooks (Feishu / DingTalk / WeCom / Slack / generic) with DNS-pinned HTTPS SSRF defense and async worker triggers (`batch_completed`, `s_tier_candidate_found`), one-click **JD Linter** inside `NewBatchDrawer`, and immutable paginated `audit_logs` in `WorkspaceModal`.
+
 ---
 
 ## Evaluation Benchmarks
@@ -136,7 +146,7 @@ cd backend
 uv sync --no-install-project
 uv run alembic upgrade head
 
-# 3. Run full PyTest suite (145 unit/security/multi-tenant/workspace/hardening tests + 15 live PostgreSQL/Redis integration tests)
+# 3. Run full PyTest suite (183 unit, security, multi-tenant, workspace RBAC, eval harness, enterprise automation & live PostgreSQL/Redis integration tests)
 uv run pytest -v
 
 # 4. Run FastAPI server & Worker in separate terminals
@@ -171,17 +181,18 @@ HirePilot/
 ├── docker-compose.yml            # PostgreSQL 16 (pgvector), Redis 7, Backend, Worker, Frontend
 ├── .env.example                  # Free-tier Google AI Studio + SiliconFlow (+ Ollama tip) config
 ├── backend/
-│   ├── alembic/                  # Async Alembic migrations (0001..0008: users/token_version, templates, share_links, isolation, quota/billing_mode, workspaces, pg_trgm & composite indexes, preserve workspace assets trigger)
+│   ├── alembic/                  # Async Alembic migrations (0001..0013: users/token_version, templates, share_links, isolation, quota/billing_mode, workspaces, pg_trgm & composite indexes, preserve workspace assets trigger, interview_scorecards, summary_embedding, blind_mode, eval_runs, webhook_config_json & audit_logs)
 │   ├── app/
 │   │   ├── auth/                 # Zero-dep scrypt + HS256 JWT, resource tokens, BYOK SHA-256 CTR + HMAC-SHA256 encryption, workspace RBAC & Redis rate limiter
-│   │   ├── api/                  # auth, workspaces (+ invites/join/Team BYOK), batches (+ demo/compare/bulk-stage), tasks (+ file/rerun/copilot/comments), templates, shares, benchmarks & memory
+│   │   ├── api/                  # auth, workspaces (+ invites/join/Team BYOK/webhooks/audit-logs), batches (+ demo/compare/bulk-stage/from-talent-pool/reveal-identities/executive-brief/lint-jd), tasks (+ file/rerun/copilot/draft-message/comments), candidates, scorecards, evals, templates, shares, benchmarks & memory
 │   │   ├── agent/                # LangGraph 4-node state machine & tenant-isolated pgvector calibration memory
-│   │   ├── mcp_tools/            # FastMCP GitHub verifier & IP-pinned SSRF defense
-│   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, tenant-scoped L1 cache
+│   │   ├── mcp_tools/            # FastMCP GitHub verifier (authorship & repo hygiene) & IP-pinned SSRF defense
+│   │   ├── queue/                # Redis Streams, Consumer Group, XAUTOCLAIM, DLQ, eval_run dispatch & tenant-scoped L1 cache
 │   │   ├── rag/                  # Section-aware PDF/DOCX parser, bge-m3 embeddings, RRF SQL, reranker
 │   │   ├── router/               # Tiered LLM router (+ BYOK override) & sliding-window circuit breaker
-│   │   └── worker.py             # Standalone async Redis Streams consumer worker
-│   └── tests/                    # 160 PyTest unit, auth/IDOR security, workspace RBAC, hardening & live container integration tests
-├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /share/[token], /join/[code])
+│   │   ├── services/             # langgraph_processor, pii_redactor, eval_harness, webhooks, audit & storage
+│   │   └── worker.py             # Standalone async Redis Streams consumer worker (resumes, eval runs & async webhooks)
+│   └── tests/                    # 183 PyTest unit, auth/IDOR security, workspace RBAC, eval harness, enterprise automation & live container integration tests
+├── frontend/                     # Next.js 15 + TypeScript + Tailwind + Recharts UI (/, /batches/[id], /candidates, /knowledge, /analytics, /interview/[token], /share/[token], /join/[code])
 └── eval/                         # 50 synthetic anonymized PDFs + automated Benchmark runner
 ```
