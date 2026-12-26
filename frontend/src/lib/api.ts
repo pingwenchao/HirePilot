@@ -12,9 +12,18 @@ export const API_BASE = USE_SAME_ORIGIN_PROXY
 
 export type PipelineStage = "NEW" | "SHORTLISTED" | "INTERVIEWING" | "OFFER" | "REJECTED";
 
+export type JobFamily =
+  | "engineering"
+  | "product"
+  | "design"
+  | "sales_bd"
+  | "marketing_ops"
+  | "general";
+
 export interface BatchListItem {
   id: string;
   job_title: string;
+  job_family?: JobFamily | string;
   billing_mode?: string;
   blind_mode?: boolean;
   blind_revealed?: boolean;
@@ -30,6 +39,7 @@ export interface BatchListItem {
 export interface BatchCreateResponse {
   batch_id: string;
   job_title: string;
+  job_family?: JobFamily | string;
   status: string;
   total_files: number;
   cached_files: number;
@@ -102,6 +112,7 @@ export interface BatchDetail {
   workspace_id?: string | null;
   effective_role?: string;
   job_title: string;
+  job_family?: JobFamily | string;
   jd_text: string;
   rubric_json: Record<string, unknown> | null;
   billing_mode?: string;
@@ -123,6 +134,7 @@ export interface BatchDetail {
 export interface TaskDetail extends TaskSummary {
   workspace_id?: string | null;
   effective_role?: string;
+  job_family?: JobFamily | string;
   blind_masked?: boolean;
   raw_text: string | null;
   parsed_sections: Record<string, unknown> | null;
@@ -878,11 +890,15 @@ export async function createBatch(
   jdText: string,
   files: File[],
   weights?: CustomWeights | null,
-  blindMode?: boolean
+  blindMode?: boolean,
+  jobFamily?: JobFamily | string
 ): Promise<BatchCreateResponse> {
   const form = new FormData();
   form.append("job_title", jobTitle);
   form.append("jd_text", jdText);
+  if (jobFamily) {
+    form.append("job_family", jobFamily);
+  }
   if (weights) {
     form.append("weights_json", JSON.stringify(weights));
   }
@@ -1544,6 +1560,7 @@ export async function createBatchFromTalentPool(payload: {
   source_task_ids: string[];
   weights_json?: string;
   blind_mode?: boolean;
+  job_family?: JobFamily | string;
 }): Promise<BatchCreateResponse> {
   const res = await apiFetch("/api/v1/batches/from-talent-pool", {
     method: "POST",
@@ -1873,6 +1890,7 @@ export async function lintBatchJd(payload: {
   job_title: string;
   jd_text: string;
   locale: "en" | "zh";
+  job_family?: JobFamily | string;
 }): Promise<JdLintResponse> {
   const res = await apiFetch("/api/v1/batches/lint-jd", {
     method: "POST",

@@ -34,6 +34,11 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import PROMPT_INJECTION_GUARD, escape_resume_delimiters
+from app.agent.role_profiles import (
+    UNIVERSAL_METRIC_RE,
+    get_role_profile,
+    normalize_job_family,
+)
 from app.auth.deps import (
     ActiveScope,
     build_quota_exceeded_exception,
@@ -355,6 +360,7 @@ async def list_batches(
             BatchListItem(
                 id=str(b.id),
                 job_title=b.job_title,
+                job_family=getattr(b, "job_family", "engineering") or "engineering",
                 billing_mode=getattr(b, "billing_mode", "free") or "free",
                 blind_mode=bool(getattr(b, "blind_mode", False)),
                 blind_revealed=getattr(b, "blind_revealed_at", None) is not None,
@@ -545,6 +551,7 @@ async def _persist_and_enqueue_batch(
     staged_uploads: list[StagedUpload | tuple[str, bytes]],
     initial_rubric: dict[str, Any] | None = None,
     blind_mode: bool = False,
+    job_family: str | None = None,
 ) -> BatchCreateResponse:
     quota = get_user_quota(owner, workspace)
     if len(staged_uploads) > quota["max_files_per_batch"]:
@@ -598,11 +605,13 @@ async def _persist_and_enqueue_batch(
         if byok_source == "workspace"
         else ("personal_byok" if byok_source == "user" else "free")
     )
+    resolved_family = normalize_job_family(job_family, job_title=clean_title, jd_text=clean_jd)
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=owner.id,
         workspace_id=workspace_id,
         job_title=clean_title,
+        job_family=resolved_family,
         jd_text=clean_jd,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
@@ -702,6 +711,7 @@ async def _persist_and_enqueue_batch(
     return BatchCreateResponse(
         batch_id=batch_id,
         job_title=batch.job_title,
+        job_family=getattr(batch, "job_family", "engineering") or "engineering",
         billing_mode=getattr(batch, "billing_mode", "free") or "free",
         status=batch.status,
         total_files=len(staged_uploads),
@@ -723,6 +733,7 @@ async def create_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
     weights_json: Annotated[str | None, Form()] = None,
     blind_mode: Annotated[bool, Form()] = False,
+    job_family: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
     require_scope_write(scope)
     initial_rubric = _parse_custom_weights(weights_json)
@@ -813,6 +824,7 @@ async def create_batch(
             staged_uploads=staged_uploads,
             initial_rubric=initial_rubric,
             blind_mode=bool(blind_mode),
+            job_family=job_family,
         )
     finally:
         await asyncio.to_thread(shutil.rmtree, staging_dir, True)
@@ -849,6 +861,7 @@ class FromTalentPoolRequest(BaseModel):
     source_task_ids: list[UUID] = Field(min_length=1, max_length=50)
     weights_json: str | None = None
     blind_mode: bool = False
+    job_family: str | None = None
 
 
 @router.post(
@@ -977,11 +990,15 @@ async def create_batch_from_talent_pool(
         if byok_source == "workspace"
         else ("personal_byok" if byok_source == "user" else "free")
     )
+    resolved_pool_family = normalize_job_family(
+        payload.job_family, job_title=clean_title, jd_text=clean_jd
+    )
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=scope.user.id,
         workspace_id=workspace_id,
         job_title=clean_title,
+        job_family=resolved_pool_family,
         jd_text=clean_jd,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
@@ -1038,6 +1055,7 @@ async def create_batch_from_talent_pool(
     return BatchCreateResponse(
         batch_id=batch_id,
         job_title=batch.job_title,
+        job_family=getattr(batch, "job_family", "engineering") or "engineering",
         billing_mode=billing_mode,
         status=batch.status,
         total_files=len(created_task_ids),
@@ -1350,6 +1368,7 @@ async def get_batch(
         workspace_id=batch.workspace_id,
         effective_role=effective_role,
         job_title=batch.job_title,
+        job_family=getattr(batch, "job_family", "engineering") or "engineering",
         jd_text=batch.jd_text,
         rubric_json=batch.rubric_json,
         billing_mode=getattr(batch, "billing_mode", "free") or "free",
@@ -1853,24 +1872,28 @@ def _dim_status(score: int) -> Literal["strong", "partial", "missing"]:
     return "missing"
 
 
-def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str, Any]:
+def _analyze_jd_heuristic(
+    job_title: str,
+    jd_text: str,
+    locale: str,
+    job_family: str | None = None,
+) -> dict[str, Any]:
+    resolved_family = normalize_job_family(job_family, job_title=job_title, jd_text=jd_text)
+    profile = get_role_profile(resolved_family)
+    is_eng = resolved_family == "engineering"
     text_lower = f"{job_title}\n{jd_text}".lower()
     is_zh = locale == "zh"
 
-    tech_tokens = (
-        "python", "fastapi", "django", "go", "golang", "java", "spring", "rust",
-        "typescript", "javascript", "react", "next.js", "nextjs", "vue", "node",
-        "postgresql", "postgres", "mysql", "redis", "kafka", "pgvector", "docker",
-        "kubernetes", "k8s", "pytest", "playwright", "langgraph", "rag", "llm", "mcp",
-        "graphql", "sql", "aws", "gcp", "terraform", "ci/cd", "elasticsearch",
-    )
-    tech_hits = sum(1 for tok in tech_tokens if tok in text_lower)
-    tech_score = min(25, tech_hits * 5)
+    skill_tokens = tuple(kw.lower() for kw in profile.domain_keywords)
+    skill_hits = sum(1 for tok in skill_tokens if tok in text_lower)
+    tech_score = min(25, skill_hits * 5)
 
     seniority_tokens = (
         "intern", "junior", "senior", "staff", "principal", "lead", "years", "year",
-        "experience", "ownership", "architect", "production", "internship",
+        "experience", "ownership", "architect", "production", "internship", "manager",
+        "director", "quota", "end-to-end",
         "实习", "应届", "初级", "高级", "资深", "架构", "主导", "独立负责", "年经验", "量产", "线上",
+        "经理", "总监", "专家", "端到端", "独立操盘",
     )
     sen_hits = sum(1 for tok in seniority_tokens if tok in text_lower)
     sen_score = min(25, sen_hits * 6)
@@ -1878,15 +1901,23 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
     outcome_tokens = (
         "latency", "p99", "p95", "throughput", "tps", "qps", "cost", "recall",
         "accuracy", "sla", "slo", "metric", "quantif", "benchmark", "test", "coverage",
+        "revenue", "arr", "mrr", "gmv", "roi", "roas", "cac", "ltv", "conversion",
+        "retention", "quota", "attainment", "pipeline", "nps", "growth", "win rate",
         "%", "延迟", "吞吐", "成本", "召回", "准确率", "量化", "压测", "指标", "测试覆盖",
+        "业绩", "达成率", "转化", "留存", "增长", "回款", "客单价", "降本", "提效",
     )
-    out_hits = sum(1 for tok in outcome_tokens if tok in text_lower)
+    out_hits = max(
+        sum(1 for tok in outcome_tokens if tok in text_lower),
+        len(UNIVERSAL_METRIC_RE.findall(jd_text)),
+    )
     out_score = min(25, out_hits * 6)
 
     red_flag_tokens = (
         "red flag", "avoid", "not a fit", "clone", "crud", "buzzword", "unverified",
-        "tutorial", "anti-pattern", "must not", "prefer not", "without",
+        "tutorial", "anti-pattern", "must not", "prefer not", "without", "no portfolio",
+        "vanity metric", "vague", "team-only",
         "红旗", "风险", "排除", "扣分", "套壳", "教程", "堆砌", "无压测", "无测试", "不接受",
+        "红线", "空泛", "虚荣指标", "无作品集", "无个人贡献",
     )
     rf_hits = sum(1 for tok in red_flag_tokens if tok in text_lower)
     rf_score = min(25, rf_hits * 9)
@@ -1894,20 +1925,32 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
     dims: list[dict[str, Any]] = [
         {
             "key": "tech_stack",
-            "label": "技术栈具体度" if is_zh else "Tech Stack Specificity",
+            "label": (
+                ("技术栈具体度" if is_eng else "核心专业技能")
+                if is_zh
+                else ("Tech Stack Specificity" if is_eng else "Core Role Competencies")
+            ),
             "score": tech_score,
             "max_score": 25,
             "status": _dim_status(tech_score),
             "suggestion": (
-                "核心技术栈表述清晰，可继续区分「必备」与「加分」。"
+                "核心能力要求表述清晰，可继续区分「必备」与「加分」。"
                 if tech_score >= 18
-                else "请明确列出 4–6 项核心语言、框架、数据库或中间件（如 FastAPI、PostgreSQL、Redis、PyTest）。"
+                else (
+                    "请明确列出 4–6 项核心语言、框架、数据库或中间件（如 FastAPI、PostgreSQL、Redis、PyTest）。"
+                    if is_eng
+                    else f"请明确列出 4–6 项「{profile.label_zh}」必备能力或方法论关键词。"
+                )
             )
             if is_zh
             else (
-                "Stack is concrete; consider separating must-haves from nice-to-haves."
+                "Core skills are concrete; consider separating must-haves from nice-to-haves."
                 if tech_score >= 18
-                else "Specify 4–6 concrete languages, frameworks, datastores, and test tools (e.g., FastAPI, PostgreSQL, Redis, PyTest)."
+                else (
+                    "Specify 4–6 concrete languages, frameworks, datastores, and test tools."
+                    if is_eng
+                    else f"Specify 4–6 concrete {profile.label_en.lower()} competencies, tools, or methodologies."
+                )
             ),
         },
         {
@@ -1919,13 +1962,13 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
             "suggestion": (
                 "职级与职责要求明确，便于评分模型拉开层级。"
                 if sen_score >= 18
-                else "补充目标职级（实习/初级/高级/Staff）、独立负责范围及生产环境经验门槛。"
+                else "补充目标职级（实习/初级/高级/资深）、独立负责范围及业务规模门槛。"
             )
             if is_zh
             else (
                 "Seniority expectations are clear for rubric calibration."
                 if sen_score >= 18
-                else "Clarify level expectations (intern/senior/staff), ownership scope, and production exposure."
+                else "Clarify level expectations, independent ownership scope, and business context."
             ),
         },
         {
@@ -1937,13 +1980,21 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
             "suggestion": (
                 "已包含可验证的指标导向，利于反灌水识别。"
                 if out_score >= 18
-                else "加入期望的工程指标类型（如 P99 延迟、QPS/TPS、成本下降、Recall@K 或测试覆盖率）。"
+                else (
+                    "加入期望的工程指标类型（如 P99 延迟、QPS/TPS、成本下降或测试覆盖率）。"
+                    if is_eng
+                    else "加入期望的业务指标类型（如达成率、转化率、ROI、留存率、GMV 或降本提效比例）。"
+                )
             )
             if is_zh
             else (
                 "Outcome metrics are well-specified to anchor scoring."
                 if out_score >= 18
-                else "Define concrete success metrics (e.g., P99 latency, TPS, cost reduction, retrieval recall, or test coverage)."
+                else (
+                    "Define concrete success metrics (e.g., P99 latency, TPS, cost reduction, or test coverage)."
+                    if is_eng
+                    else "Define concrete success metrics (e.g., quota attainment, conversion rate, ROI, retention, or revenue)."
+                )
             ),
         },
         {
@@ -1955,13 +2006,13 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
             "suggestion": (
                 "已定义明确红旗信号，能有效拦截包装型简历。"
                 if rf_score >= 18
-                else "补充 2–3 条明确扣分红旗项（如纯 CRUD/教程套壳、无压测无测试、缺乏量化指标的大词堆砌）。"
+                else f"补充 2–3 条明确扣分红旗项（例：{profile.red_flags_zh[0]}）。"
             )
             if is_zh
             else (
                 "Clear red flags will strengthen anti-inflation screening."
                 if rf_score >= 18
-                else "Add 2–3 explicit red flags (e.g., tutorial clones, pure CRUD without trade-offs, unverified buzzwords)."
+                else f"Add 2–3 explicit red flags (e.g., {profile.red_flags_en[0]})."
             ),
         },
     ]
@@ -1973,24 +2024,34 @@ def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str
     if is_zh:
         additions: list[str] = []
         if tech_score < 18:
-            additions.append("- 必备技术栈：请替换为实际核心技术（例：Python/FastAPI、PostgreSQL、Redis、Docker、PyTest）。")
+            sample_kws = "、".join(profile.domain_keywords[:5])
+            additions.append(f"- 必备核心能力：请明确关键工具或方法论（参考：{sample_kws}）。")
         if sen_score < 18:
-            additions.append("- 职级与职责：明确期望职级、项目独立主导深度以及线上生产环境运维经验要求。")
+            additions.append("- 职级与职责：明确期望职级、独立主导范围以及实际业务落地深度。")
         if out_score < 18:
-            additions.append("- 量化产出偏好：优先考虑能给出 P99 延迟、吞吐量（QPS/TPS）、成本降低或测试覆盖率实证的候选人。")
+            additions.append(
+                "- 量化产出偏好：优先考虑能给出可核验性能、成本或测试覆盖率实证的候选人。"
+                if is_eng
+                else "- 量化产出偏好：优先考虑能给出业绩达成率、ROI、转化/留存或降本增效实证的候选人。"
+            )
         if rf_score < 18:
-            additions.append("- 风险红旗项（Red Flags）：纯 CRUD / 教程套壳项目；缺乏自动化测试与并发边界思考；无实证支撑的大词堆砌。")
+            additions.append(f"- 扣分红线（Red Flags）：{'；'.join(profile.red_flags_zh)}。")
         improved_jd = clean_jd if not additions else f"{clean_jd}\n\n【补充评估标准】\n" + "\n".join(additions)
     else:
         additions = []
         if tech_score < 18:
-            additions.append("- Core Stack (Must-Have): Specify concrete languages, frameworks, databases, and testing tools (e.g., Python/FastAPI, PostgreSQL, Redis, Docker, PyTest).")
+            sample_kws = ", ".join(profile.domain_keywords[:5])
+            additions.append(f"- Core Competencies (Must-Have): Specify key tools or methodologies (e.g., {sample_kws}).")
         if sen_score < 18:
-            additions.append("- Seniority & Ownership: Define target level, independent design ownership, and production debugging expectations.")
+            additions.append("- Seniority & Ownership: Define target level, independent ownership scope, and real-world impact.")
         if out_score < 18:
-            additions.append("- Quantified Outcomes: Strongly prefer measurable impact across P99 latency, throughput (TPS/QPS), cloud/LLM cost, or test coverage.")
+            additions.append(
+                "- Quantified Outcomes: Prefer measurable impact across latency, throughput, cost, or test coverage."
+                if is_eng
+                else "- Quantified Outcomes: Prefer measurable impact across quota, revenue, ROI, conversion, retention, or efficiency."
+            )
         if rf_score < 18:
-            additions.append("- Red Flags: Pure CRUD or tutorial clones without architectural depth; unverified buzzwords with zero measurable metrics; missing tests.")
+            additions.append(f"- Red Flags: {'; '.join(profile.red_flags_en)}.")
         improved_jd = clean_jd if not additions else f"{clean_jd}\n\nCalibration Additions:\n" + "\n".join(additions)
 
     return {
@@ -2011,11 +2072,20 @@ async def lint_batch_jd(
     await enforce_rate_limit(request, bucket="jd_lint", max_requests=30, window_seconds=600)
     require_scope_write(scope)
 
-    fallback = _analyze_jd_heuristic(payload.job_title.strip(), payload.jd_text.strip(), payload.locale)
+    resolved_family = normalize_job_family(
+        payload.job_family, job_title=payload.job_title, jd_text=payload.jd_text
+    )
+    profile = get_role_profile(resolved_family)
+    fallback = _analyze_jd_heuristic(
+        payload.job_title.strip(),
+        payload.jd_text.strip(),
+        payload.locale,
+        job_family=resolved_family,
+    )
     lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
     safe_jd = escape_resume_delimiters(payload.jd_text.strip()[:5000])
     system_prompt = (
-        "You are a principal engineering recruiting strategist. Critique the job description "
+        f"You are a {profile.persona_en}. Critique the job description "
         f"for screening clarity in {lang_hint}. Score 4 dimensions (0–25 each): tech_stack, "
         "seniority_bar, quantified_outcomes, red_flags. Return an improved, rubric-ready JD "
         f"keeping the user's real requirements intact. {PROMPT_INJECTION_GUARD} "

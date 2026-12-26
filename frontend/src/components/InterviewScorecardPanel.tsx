@@ -196,18 +196,18 @@ export function InterviewScorecardPanel({
       <div className="space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:p-5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2 text-[15px] font-semibold text-[var(--hp-text-primary)]">
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--hp-text-primary)]">
               <ClipboardCheck className="h-4 w-4 text-[var(--hp-accent)]" />
               <span>{isZh ? "结构化面试评分卡" : "Structured Interview Scorecards"}</span>
             </div>
-            <p className="mt-0.5 text-[12px] leading-[1.5] text-[var(--hp-text-secondary)]">
+            <p className="mt-0.5 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
               {isZh
                 ? "自动打包本候选人的风险点、推荐深挖题与 Copilot 追问，生成免登录外部面试官评分链接；提交后自动检测与 AI 预判的偏差并生成校准记忆草稿。"
                 : "Bundle AI flags, screening prompts, and Copilot questions into a tokenized interviewer link. Divergent outcomes automatically draft a Calibration Memory rule."}
             </p>
           </div>
           {copilotQuestions.length > 0 && (
-            <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-accent)]">
+            <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
               +{copilotQuestions.length} Copilot
             </span>
           )}
@@ -273,7 +273,7 @@ export function InterviewScorecardPanel({
                         {card.round_name}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+                        className={`rounded-full px-2 py-0.5 font-mono text-[13px] font-medium ${
                           card.status === "SUBMITTED"
                             ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                             : "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
@@ -284,17 +284,17 @@ export function InterviewScorecardPanel({
                           : isZh ? "待填写" : "OPEN"}
                       </span>
                       {verdict && (
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${verdict.className}`}>
+                        <span className={`rounded-full px-2 py-0.5 text-[13px] font-medium ${verdict.className}`}>
                           {isZh ? verdict.zh : verdict.en}
                         </span>
                       )}
                       {card.overall_score !== null && (
-                        <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                        <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                           {card.overall_score.toFixed(1)}
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[11px] text-[var(--hp-text-tertiary)]">
+                    <div className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
                       {card.interviewer_name || (isZh ? "未指定面试官" : "Any interviewer")} ·{" "}
                       {card.questions.length} {isZh ? "题" : "questions"} ·{" "}
                       {new Date(card.created_at).toLocaleDateString(isZh ? "zh-CN" : "en-US")}
@@ -305,7 +305,7 @@ export function InterviewScorecardPanel({
                     <button
                       type="button"
                       onClick={() => handleCopyLink(card.token)}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                     >
                       <Copy className="h-3.5 w-3.5" />
                       <span>{isZh ? "复制链接" : "Copy"}</span>
@@ -339,7 +339,7 @@ export function InterviewScorecardPanel({
                 )}
 
                 {card.calibration_applied && (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--hp-success-fg)]">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-1 text-[13px] font-medium text-[var(--hp-success-fg)]">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     <span>{isZh ? "已回流沉淀为 Calibration Memory 规则" : "Applied to Calibration Memory"}</span>
                   </div>
@@ -359,7 +359,7 @@ export function InterviewScorecardPanel({
                               ? "检测到 AI 漏判潜力（建议上调校准）"
                               : "AI False Negative Detected — Draft Calibration Rule"}
                         </div>
-                        <p className="text-[11px] text-[var(--hp-text-secondary)]">
+                        <p className="text-[13px] text-[var(--hp-text-secondary)]">
                           {isZh
                             ? `AI 原分 ${draft.ai_score.toFixed(1)} · 面试结论 ${card.overall_verdict}`
                             : `AI Score ${draft.ai_score.toFixed(1)} · Interview Verdict ${card.overall_verdict}`}
@@ -369,7 +369,7 @@ export function InterviewScorecardPanel({
 
                     <div className="grid gap-2.5 sm:grid-cols-12">
                       <div className="sm:col-span-3">
-                        <label className="mb-1 block font-mono text-[10px] font-medium uppercase text-[var(--hp-text-tertiary)]">
+                        <label className="mb-1 block font-mono text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
                           {isZh ? "校准后分数" : "Adjusted Score"}
                         </label>
                         <input
@@ -385,7 +385,7 @@ export function InterviewScorecardPanel({
                         />
                       </div>
                       <div className="sm:col-span-9">
-                        <label className="mb-1 block font-mono text-[10px] font-medium uppercase text-[var(--hp-text-tertiary)]">
+                        <label className="mb-1 block font-mono text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
                           {isZh ? "记忆规则原因" : "Calibration Reason"}
                         </label>
                         <input
@@ -404,7 +404,7 @@ export function InterviewScorecardPanel({
                         type="button"
                         disabled={applyingId === card.id}
                         onClick={() => handleApplyCalibration(card)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--hp-action-bg)] px-3.5 text-[12px] font-medium text-[var(--hp-action-fg)] transition hover:opacity-90 disabled:opacity-50"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--hp-action-bg)] px-3.5 text-[13px] font-medium text-[var(--hp-action-fg)] transition hover:opacity-90 disabled:opacity-50"
                       >
                         {applyingId === card.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />

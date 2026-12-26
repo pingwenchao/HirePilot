@@ -150,7 +150,7 @@ export default function PublicInterviewScorecardPage() {
       <div className="mx-auto max-w-lg py-16">
         <div className="space-y-3 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-8 text-center shadow-card-sm">
           <AlertTriangle className="mx-auto h-8 w-8 text-[var(--hp-danger-fg)]" />
-          <h1 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
+          <h1 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
             {isZh ? "无法打开面试评分卡" : "Scorecard Unavailable"}
           </h1>
           <p className="text-[13px] text-[var(--hp-text-secondary)]">{error}</p>
@@ -171,21 +171,21 @@ export default function PublicInterviewScorecardPage() {
       <div className="space-y-4 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-card-sm sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.04em] text-[var(--hp-accent)]">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-[var(--hp-accent)]">
               <ClipboardCheck className="h-3 w-3" />
               <span>{data.round_name}</span>
             </div>
-            <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[var(--hp-text-primary)]">
+            <h1 className="text-[20px] font-semibold tracking-[-0.025em] text-[var(--hp-text-primary)]">
               {data.candidate_label}
             </h1>
             <p className="text-[13px] text-[var(--hp-text-secondary)]">{data.job_title}</p>
           </div>
           {data.ai_score !== null && (
             <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3.5 py-2 text-right">
-              <div className="font-mono text-[10px] uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+              <div className="font-mono text-[13px] uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
                 AI Score
               </div>
-              <div className="font-mono text-[22px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+              <div className="font-mono text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                 {data.ai_score.toFixed(1)}
               </div>
             </div>
@@ -197,7 +197,7 @@ export default function PublicInterviewScorecardPage() {
             {data.skills.map((skill) => (
               <span
                 key={skill}
-                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--hp-text-secondary)]"
+                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] text-[var(--hp-text-secondary)]"
               >
                 {skill}
               </span>
@@ -207,11 +207,11 @@ export default function PublicInterviewScorecardPage() {
 
         {flags.length > 0 && (
           <div className="space-y-1.5 rounded-xl border border-[var(--hp-warn-fg)]/25 bg-[var(--hp-warn-bg)] p-3">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hp-warn-fg)]">
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--hp-warn-fg)]">
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>{isZh ? "AI 初筛提示重点核验" : "Screening Flags to Verify"}</span>
             </div>
-            <ul className="space-y-1 text-[12px] text-[var(--hp-text-primary)]">
+            <ul className="space-y-1 text-[13px] text-[var(--hp-text-primary)]">
               {flags.map((f, idx) => (
                 <li key={idx}>• {f.reason || f.matched}</li>
               ))}
@@ -224,7 +224,7 @@ export default function PublicInterviewScorecardPage() {
             <button
               type="button"
               onClick={() => setShowQuotes((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--hp-accent)] hover:underline"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--hp-accent)] hover:underline"
             >
               <Quote className="h-3.5 w-3.5" />
               <span>
@@ -239,7 +239,7 @@ export default function PublicInterviewScorecardPage() {
                 {quotes.map((q, idx) => (
                   <div
                     key={idx}
-                    className="rounded-lg border-l-2 border-l-[var(--hp-accent)] bg-[var(--hp-bg-canvas)] px-3 py-2 text-[12px] text-[var(--hp-text-primary)]"
+                    className="rounded-lg border-l-2 border-l-[var(--hp-accent)] bg-[var(--hp-bg-canvas)] px-3 py-2 text-[13px] text-[var(--hp-text-primary)]"
                   >
                     “{q.quote}”
                   </div>
@@ -253,7 +253,7 @@ export default function PublicInterviewScorecardPage() {
       {isSubmitted ? (
         <div className="space-y-3 rounded-2xl border border-[var(--hp-success-fg)]/25 bg-[var(--hp-success-bg)] p-6 text-center shadow-card-sm">
           <CheckCircle2 className="mx-auto h-9 w-9 text-[var(--hp-success-fg)]" />
-          <h2 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
+          <h2 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
             {isZh ? "面试评分卡已提交" : "Interview Scorecard Submitted"}
           </h2>
           <p className="text-[13px] text-[var(--hp-text-secondary)]">
@@ -301,13 +301,13 @@ export default function PublicInterviewScorecardPage() {
                   {(q.strong_signal || q.red_flag) && (
                     <div className="grid gap-2 sm:grid-cols-2">
                       {q.strong_signal && (
-                        <div className="rounded-lg bg-[var(--hp-success-bg)] px-3 py-2 text-[11px] leading-[1.45] text-[var(--hp-success-fg)]">
+                        <div className="rounded-lg bg-[var(--hp-success-bg)] px-3 py-2 text-[13px] leading-[1.45] text-[var(--hp-success-fg)]">
                           <strong>{isZh ? "高分信号：" : "Strong Signal: "}</strong>
                           {q.strong_signal}
                         </div>
                       )}
                       {q.red_flag && (
-                        <div className="rounded-lg bg-[var(--hp-danger-bg)] px-3 py-2 text-[11px] leading-[1.45] text-[var(--hp-danger-fg)]">
+                        <div className="rounded-lg bg-[var(--hp-danger-bg)] px-3 py-2 text-[13px] leading-[1.45] text-[var(--hp-danger-fg)]">
                           <strong>{isZh ? "风险红旗：" : "Red Flag: "}</strong>
                           {q.red_flag}
                         </div>
@@ -317,7 +317,7 @@ export default function PublicInterviewScorecardPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="mr-1 text-[12px] text-[var(--hp-text-secondary)]">
+                      <span className="mr-1 text-[13px] text-[var(--hp-text-secondary)]">
                         {isZh ? "评分" : "Rating"}
                       </span>
                       {[1, 2, 3, 4, 5].map((n) => (
@@ -325,7 +325,7 @@ export default function PublicInterviewScorecardPage() {
                           key={n}
                           type="button"
                           onClick={() => updateAns({ rating: n })}
-                          className={`h-8 w-8 rounded-lg border font-mono text-[12px] font-semibold transition ${
+                          className={`h-8 w-8 rounded-lg border font-mono text-[13px] font-semibold transition ${
                             ans.rating === n
                               ? "border-[var(--hp-accent)] bg-[var(--hp-accent)] text-white"
                               : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -336,7 +336,7 @@ export default function PublicInterviewScorecardPage() {
                       ))}
                     </div>
 
-                    <div className="inline-flex rounded-lg bg-[var(--hp-bg-subtle)] p-0.5 text-[11px] font-medium">
+                    <div className="inline-flex rounded-lg bg-[var(--hp-bg-subtle)] p-0.5 text-[13px] font-medium">
                       {(
                         [
                           { id: "strong", label: isZh ? "高分信号" : "Strong" },
@@ -379,7 +379,7 @@ export default function PublicInterviewScorecardPage() {
           {/* Verdict & Submit */}
           <div className="space-y-4 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-card-sm">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <label className="mb-1.5 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "面试官姓名 *" : "Interviewer Name *"}
               </label>
               <input
@@ -394,7 +394,7 @@ export default function PublicInterviewScorecardPage() {
             </div>
 
             <div>
-              <div className="mb-2 text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <div className="mb-2 text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "最终面试结论 *" : "Overall Verdict *"}
               </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -416,7 +416,7 @@ export default function PublicInterviewScorecardPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <label className="mb-1.5 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "综合评语" : "Summary Notes"}
               </label>
               <textarea

@@ -291,7 +291,7 @@ export function EvalLabPanel() {
               <h2 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "在线评测实验台（A/B Arena）" : "Online Eval Experiment Launcher"}
               </h2>
-              <p className="text-[12px] text-[var(--hp-text-secondary)]">
+              <p className="text-[13px] text-[var(--hp-text-secondary)]">
                 {isZh
                   ? "通过 Redis Streams 异步运行黄金集回归，量化排序相关性、反灌水召回与成本权衡"
                   : "Runs asynchronously via Redis Streams to quantify Spearman rho, anti-inflation recall, and cost trade-offs"}
@@ -301,7 +301,7 @@ export function EvalLabPanel() {
           <button
             type="button"
             onClick={loadAll}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[12px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             <span>{isZh ? "刷新" : "Refresh"}</span>
@@ -327,14 +327,14 @@ export function EvalLabPanel() {
                   <span className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                     {isZh ? ds.name_zh : ds.name}
                   </span>
-                  <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--hp-text-secondary)]">
+                  <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)]">
                     {ds.resume_count} {isZh ? "份" : "resumes"}
                   </span>
                 </div>
-                <p className="mt-1 text-[12px] leading-[1.45] text-[var(--hp-text-secondary)]">
+                <p className="mt-1 text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                   {isZh ? ds.description_zh : ds.description}
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[10px]">
+                <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[13px]">
                   {(["S", "A", "B", "C"] as const).map((tier) => (
                     <span
                       key={tier}
@@ -355,7 +355,7 @@ export function EvalLabPanel() {
         {/* Preset + Mode + Launch Controls */}
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="space-y-1.5">
-            <label className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+            <label className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
               {isZh ? "A/B 对比预设" : "A/B Experiment Preset"}
             </label>
             <select
@@ -372,14 +372,14 @@ export function EvalLabPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+            <label className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
               {isZh ? "执行模式" : "Execution Mode"}
             </label>
             <div className="inline-flex h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/70 p-0.5">
               <button
                 type="button"
                 onClick={() => setExecMode("mock")}
-                className={`flex-1 rounded-md text-[12px] font-medium transition ${
+                className={`flex-1 rounded-md text-[13px] font-medium transition ${
                   execMode === "mock"
                     ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                     : "text-[var(--hp-text-secondary)]"
@@ -390,7 +390,7 @@ export function EvalLabPanel() {
               <button
                 type="button"
                 onClick={() => setExecMode("live")}
-                className={`flex-1 rounded-md text-[12px] font-medium transition ${
+                className={`flex-1 rounded-md text-[13px] font-medium transition ${
                   execMode === "live"
                     ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                     : "text-[var(--hp-text-secondary)]"
@@ -402,7 +402,7 @@ export function EvalLabPanel() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+            <label className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
               {isZh ? "实验名称（可选）" : "Run Label (optional)"}
             </label>
             <div className="flex gap-2">
@@ -434,7 +434,7 @@ export function EvalLabPanel() {
         {/* Optional Rubric B Weight Sliders */}
         {preset === "rubric_ab" && (
           <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/50 p-4">
-            <div className="mb-3 flex items-center justify-between text-[12px]">
+            <div className="mb-3 flex items-center justify-between text-[13px]">
               <span className="font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "B 组自定义权重（A 组固定默认 30/30/25/15）" : "Variant B Custom Weights (A = 30/30/25/15)"}
               </span>
@@ -445,7 +445,7 @@ export function EvalLabPanel() {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {WEIGHT_FIELDS.map((wf) => (
                 <div key={wf.key} className="space-y-1">
-                  <div className="flex justify-between text-[12px]">
+                  <div className="flex justify-between text-[13px]">
                     <span className="text-[var(--hp-text-secondary)]">
                       {isZh ? wf.zh : wf.en}
                     </span>
@@ -471,14 +471,14 @@ export function EvalLabPanel() {
         )}
 
         {quotaError && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[13px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
             <span>{quotaError}</span>
             <button
               type="button"
               onClick={() =>
                 openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
               }
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
             >
               <KeyRound className="h-3 w-3" />
               <span>{user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}</span>
@@ -506,7 +506,7 @@ export function EvalLabPanel() {
               return (
                 <div
                   key={r.id}
-                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] transition ${
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] transition ${
                     active
                       ? "border-[var(--hp-accent)] bg-[var(--hp-accent-soft)]/50"
                       : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] hover:bg-[var(--hp-bg-subtle)]/60"
@@ -527,7 +527,7 @@ export function EvalLabPanel() {
                     <span className="max-w-[200px] truncate font-medium text-[var(--hp-text-primary)]">
                       {r.name}
                     </span>
-                    <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--hp-text-secondary)]">
+                    <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                       {r.execution_mode}
                     </span>
                   </button>
@@ -572,64 +572,64 @@ export function EvalLabPanel() {
           {/* 4-Column Delta KPI Cards */}
           <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
             <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm">
-              <div className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "排序相关性 Spearman ρ" : "Spearman ρ (A vs B)"}
               </div>
               <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[22px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {metrics.variant_a.spearman_rho.toFixed(2)}
                 </span>
-                <span className="text-[12px] text-[var(--hp-text-tertiary)]">
+                <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {metrics.variant_b.spearman_rho.toFixed(2)}
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Number(metrics.delta.spearman_delta.toFixed(3)))}
               </div>
             </div>
 
             <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm">
-              <div className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "反灌水召回率" : "Anti-Inflation Recall"}
               </div>
               <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[22px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {(metrics.variant_a.anti_inflation_recall * 100).toFixed(0)}%
                 </span>
-                <span className="text-[12px] text-[var(--hp-text-tertiary)]">
+                <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {(metrics.variant_b.anti_inflation_recall * 100).toFixed(0)}%
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Math.round(metrics.delta.anti_inflation_recall_delta * 100), "%")}
               </div>
             </div>
 
             <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm">
-              <div className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "原文证据核验率" : "Grounding Pass Rate"}
               </div>
               <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[22px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {(metrics.variant_a.grounding_pass_rate * 100).toFixed(0)}%
                 </span>
-                <span className="text-[12px] text-[var(--hp-text-tertiary)]">
+                <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {(metrics.variant_b.grounding_pass_rate * 100).toFixed(0)}%
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Math.round(metrics.delta.grounding_delta * 100), "%")}
               </div>
             </div>
 
             <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm">
-              <div className="text-[12px] font-medium text-[var(--hp-text-secondary)]">
+              <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "成本节省与 P95 延迟" : "Cost Savings & P95 Delta"}
               </div>
-              <div className="mt-1.5 font-mono text-[22px] font-semibold tabular-nums text-[var(--hp-success-fg)]">
+              <div className="mt-1.5 font-mono text-[20px] font-semibold tabular-nums text-[var(--hp-success-fg)]">
                 {formatSigned(metrics.delta.cost_savings_pct, "%")}
               </div>
-              <div className="mt-1 font-mono text-[11px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                 P95 Δ {formatSigned(metrics.delta.p95_latency_delta_ms, "ms")} · $
                 {metrics.variant_a.estimated_cost.toFixed(4)} vs $
                 {metrics.variant_b.estimated_cost.toFixed(4)}
@@ -698,7 +698,7 @@ export function EvalLabPanel() {
               <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "逐份简历分数对比与回归检测" : "Per-Resume Score Diff & Regressions"}
                 {metrics.delta.regression_count > 0 && (
-                  <span className="ml-2 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--hp-danger-fg)]">
+                  <span className="ml-2 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-danger-fg)]">
                     {metrics.delta.regression_count} {isZh ? "回归" : "regressed"}
                   </span>
                 )}
@@ -715,7 +715,7 @@ export function EvalLabPanel() {
                     key={k}
                     type="button"
                     onClick={() => setDiffFilter(k)}
-                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
+                    className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                       diffFilter === k
                         ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                         : "text-[var(--hp-text-secondary)]"
@@ -729,7 +729,7 @@ export function EvalLabPanel() {
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px]">
-                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/50 text-[11px] font-medium uppercase tracking-wide text-[var(--hp-text-secondary)]">
+                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/50 text-[13px] font-medium uppercase tracking-wide text-[var(--hp-text-secondary)]">
                   <tr>
                     <th className="px-4 py-2.5">{isZh ? "样本" : "Candidate"}</th>
                     <th className="px-3 py-2.5">{isZh ? "标注档位" : "Expected"}</th>
@@ -760,11 +760,11 @@ export function EvalLabPanel() {
                           {row.label}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--hp-text-primary)]">
+                          <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-semibold text-[var(--hp-text-primary)]">
                             {row.expected_tier}
                           </span>
                           {row.is_inflated_negative && (
-                            <span className="ml-1.5 rounded bg-[var(--hp-warn-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--hp-warn-fg)]">
+                            <span className="ml-1.5 rounded bg-[var(--hp-warn-bg)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--hp-warn-fg)]">
                               {isZh ? "陷阱" : "Trap"}
                             </span>
                           )}
@@ -772,7 +772,7 @@ export function EvalLabPanel() {
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hp-text-primary)]">
                           {row.score_a.toFixed(1)}
                           {row.flagged_a && (
-                            <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[10px] text-[var(--hp-warn-fg)]">
+                            <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[13px] text-[var(--hp-warn-fg)]">
                               !
                             </span>
                           )}
@@ -780,7 +780,7 @@ export function EvalLabPanel() {
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hp-text-secondary)]">
                           {row.score_b.toFixed(1)}
                           {row.flagged_b && (
-                            <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[10px] text-[var(--hp-warn-fg)]">
+                            <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[13px] text-[var(--hp-warn-fg)]">
                               !
                             </span>
                           )}
@@ -796,19 +796,19 @@ export function EvalLabPanel() {
                         >
                           {formatSigned(row.score_delta)}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[11px] text-[var(--hp-text-secondary)]">
+                        <td className="px-3 py-2.5 text-right font-mono text-[13px] text-[var(--hp-text-secondary)]">
                           {Math.round(row.grounded_a * 100)}% / {Math.round(row.grounded_b * 100)}%
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           {row.regression ? (
                             <span
                               title={row.regression_reason ?? ""}
-                              className="inline-flex items-center rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--hp-danger-fg)]"
+                              className="inline-flex items-center rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]"
                             >
                               {isZh ? "回归" : "Regression"}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--hp-success-fg)]">
+                            <span className="inline-flex items-center rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-success-fg)]">
                               {isZh ? "稳定" : "Stable"}
                             </span>
                           )}

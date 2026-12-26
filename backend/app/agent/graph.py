@@ -7,6 +7,12 @@ from urllib.parse import urlparse
 
 from langgraph.graph import END, StateGraph
 
+from app.agent.role_profiles import (
+    PORTFOLIO_URL_RE,
+    UNIVERSAL_METRIC_RE,
+    get_role_profile,
+    normalize_job_family,
+)
 from app.mcp_tools.github_server import (
     inspect_github_profile_impl,
     inspect_github_repo_impl,
@@ -82,6 +88,7 @@ _SCORE_ADJUST_RE = re.compile(r"(\d+(?:\.\d+)?)\s*->\s*(\d+(?:\.\d+)?)")
 class ScreeningState(TypedDict, total=False):
     task_id: str
     job_title: str
+    job_family: str
     role_category: str
     jd_text: str
     rubric: dict[str, Any]
@@ -480,31 +487,38 @@ def _detect_inflation_signals(
     parsed_resume: dict[str, Any],
     *,
     lang: Literal["zh", "en"] = "en",
+    job_family: str = "engineering",
 ) -> list[dict[str, str]]:
     flags: list[dict[str, str]] = []
-    has_metrics = bool(METRIC_EVIDENCE_RE.search(raw_text))
-    tech_count = len({m.lower() for m in HARD_TECH_RE.findall(raw_text)})
-
-    for pattern in TUTORIAL_CLONE_PATTERNS:
-        for match in pattern.finditer(raw_text):
-            if _is_anti_inflation_context(raw_text, match.start()):
-                continue
-            matched_txt = match.group(0)
-            severity = "high" if (not has_metrics or tech_count <= 2) else "medium"
-            reason = (
-                f"检测到疑似教学/CRUD 模板项目信号：'{matched_txt}'。"
-                if lang == "zh"
-                else f"Detected potential tutorial/CRUD clone pattern: '{matched_txt}'."
-            )
-            flags.append(
-                {
-                    "type": "inflation_or_crud_signal",
-                    "matched": matched_txt,
-                    "severity": severity,
-                    "reason": reason,
-                }
-            )
-            break
+    is_engineering = job_family == "engineering"
+    metric_re = METRIC_EVIDENCE_RE if is_engineering else UNIVERSAL_METRIC_RE
+    has_metrics = bool(metric_re.search(raw_text))
+    profile = get_role_profile(job_family)
+    raw_lower = raw_text.lower()
+    if is_engineering:
+        domain_count = len({m.lower() for m in HARD_TECH_RE.findall(raw_text)})
+        for pattern in TUTORIAL_CLONE_PATTERNS:
+            for match in pattern.finditer(raw_text):
+                if _is_anti_inflation_context(raw_text, match.start()):
+                    continue
+                matched_txt = match.group(0)
+                severity = "high" if (not has_metrics or domain_count <= 2) else "medium"
+                reason = (
+                    f"检测到疑似教学/CRUD 模板项目信号：'{matched_txt}'。"
+                    if lang == "zh"
+                    else f"Detected potential tutorial/CRUD clone pattern: '{matched_txt}'."
+                )
+                flags.append(
+                    {
+                        "type": "inflation_or_crud_signal",
+                        "matched": matched_txt,
+                        "severity": severity,
+                        "reason": reason,
+                    }
+                )
+                break
+    else:
+        domain_count = sum(1 for kw in profile.domain_keywords if kw.lower() in raw_lower)
 
     for pattern in UNSUBSTANTIATED_BUZZWORD_PATTERNS:
         for match in pattern.finditer(raw_text):
@@ -534,22 +548,38 @@ def _detect_inflation_signals(
                 "matched": "no_metrics",
                 "severity": "medium",
                 "reason": (
-                    "缺少可核验的性能、吞吐量、延迟或准确率量化指标。"
+                    (
+                        "缺少可核验的性能、吞吐量、延迟或准确率量化指标。"
+                        if is_engineering
+                        else "缺少可核验的业务增长、转化、业绩或效率提升量化指标。"
+                    )
                     if lang == "zh"
-                    else "No verifiable performance, scale, accuracy, or latency metrics found."
+                    else (
+                        "No verifiable performance, scale, accuracy, or latency metrics found."
+                        if is_engineering
+                        else "No verifiable business, revenue, conversion, or efficiency metrics found."
+                    )
                 ),
             }
         )
-    if tech_count <= 2 and not parsed_resume.get("experience"):
+    if domain_count <= 2 and not parsed_resume.get("experience"):
         flags.append(
             {
-                "type": "thin_engineering_depth",
-                "matched": f"tech_signals={tech_count}",
+                "type": "thin_engineering_depth" if is_engineering else "thin_domain_depth",
+                "matched": f"domain_signals={domain_count}" if not is_engineering else f"tech_signals={domain_count}",
                 "severity": "medium",
                 "reason": (
-                    "工程技术栈深度信号较少，且缺少实际实习或工程落地经历支撑。"
+                    (
+                        "工程技术栈深度信号较少，且缺少实际实习或工程落地经历支撑。"
+                        if is_engineering
+                        else "岗位核心专业关键词较少，且缺少具体工作经历支撑。"
+                    )
                     if lang == "zh"
-                    else "Limited backend/AI engineering depth and no internship/work evidence."
+                    else (
+                        "Limited backend/AI engineering depth and no internship/work evidence."
+                        if is_engineering
+                        else "Limited role-specific domain depth and no concrete work experience evidence."
+                    )
                 ),
             }
         )
@@ -564,28 +594,54 @@ def _heuristic_analyzer_payload(
     raw_text = state.get("raw_text", "")
     parsed = state.get("parsed_resume", {})
     jd_text = state.get("jd_text", "")
+    job_title = state.get("job_title", "")
     memory_hints = state.get("memory_hints", [])
     critique = state.get("reflection_critique", "")
+    job_family = normalize_job_family(state.get("job_family"), job_title=job_title, jd_text=jd_text)
+    profile = get_role_profile(job_family)
+    is_engineering = job_family == "engineering"
 
-    jd_terms = {t.lower() for t in HARD_TECH_RE.findall(jd_text)}
-    resume_terms = {t.lower() for t in HARD_TECH_RE.findall(raw_text)}
-    overlap = len(jd_terms & resume_terms)
-    metric_hits = len(METRIC_EVIDENCE_RE.findall(raw_text))
-    has_exp = len(parsed.get("experience", "")) > 60
-    has_proj = len(parsed.get("projects", "")) > 60
-    has_github = len(parsed.get("github_urls", [])) > 0
-
-    inflation_flags = _detect_inflation_signals(raw_text, parsed, lang=lang)
+    inflation_flags = _detect_inflation_signals(raw_text, parsed, lang=lang, job_family=job_family)
     high_flags = sum(1 for f in inflation_flags if f["severity"] == "high")
 
-    exp_score = min(30.0, 12.0 + (10.0 if has_exp else 0.0) + min(8.0, overlap * 1.5))
-    proj_score = min(
-        30.0, 10.0 + (8.0 if has_proj else 0.0) + min(12.0, len(resume_terms) * 1.4)
-    )
-    impact_score = min(25.0, 6.0 + min(19.0, metric_hits * 3.8))
-    orig_score = min(15.0, 6.0 + (4.0 if has_github else 0.0) + (5.0 if high_flags == 0 else 0.0))
+    if is_engineering:
+        jd_terms = {t.lower() for t in HARD_TECH_RE.findall(jd_text)}
+        resume_terms = {t.lower() for t in HARD_TECH_RE.findall(raw_text)}
+        overlap = len(jd_terms & resume_terms)
+        metric_hits = len(METRIC_EVIDENCE_RE.findall(raw_text))
+        has_exp = len(parsed.get("experience", "")) > 60
+        has_proj = len(parsed.get("projects", "")) > 60
+        has_github = len(parsed.get("github_urls", [])) > 0
 
-    # Apply strict anti-inflation penalty for CRUD / buzzword / AI-wrapper resumes
+        exp_score = min(30.0, 12.0 + (10.0 if has_exp else 0.0) + min(8.0, overlap * 1.5))
+        proj_score = min(
+            30.0, 10.0 + (8.0 if has_proj else 0.0) + min(12.0, len(resume_terms) * 1.4)
+        )
+        impact_score = min(25.0, 6.0 + min(19.0, metric_hits * 3.8))
+        orig_score = min(15.0, 6.0 + (4.0 if has_github else 0.0) + (5.0 if high_flags == 0 else 0.0))
+    else:
+        jd_lower = jd_text.lower()
+        raw_lower = raw_text.lower()
+        jd_kws = {kw.lower() for kw in profile.domain_keywords if kw.lower() in jd_lower}
+        resume_kws = {kw.lower() for kw in profile.domain_keywords if kw.lower() in raw_lower}
+        overlap = len(jd_kws & resume_kws) if jd_kws else len(resume_kws)
+        metric_hits = len(UNIVERSAL_METRIC_RE.findall(raw_text))
+        has_exp = len(parsed.get("experience", "")) > 40 or len(raw_text) > 180
+        has_proj = len(parsed.get("projects", "")) > 40 or len(resume_kws) >= 4
+        has_portfolio = bool(PORTFOLIO_URL_RE.search(raw_text))
+
+        exp_score = min(30.0, 12.0 + (10.0 if has_exp else 0.0) + min(8.0, overlap * 1.6))
+        proj_score = min(
+            30.0, 10.0 + (8.0 if has_proj else 0.0) + min(12.0, len(resume_kws) * 1.5)
+        )
+        impact_score = min(25.0, 6.0 + min(19.0, metric_hits * 3.5))
+        # Non-engineering roles are never penalized for lacking GitHub!
+        orig_score = min(
+            15.0,
+            9.0 + (3.0 if (has_portfolio or metric_hits >= 2) else 0.0) + (3.0 if high_flags == 0 else 0.0),
+        )
+
+    # Apply strict anti-inflation penalty for CRUD / buzzword / unsubstantiated resumes
     if high_flags > 0:
         proj_score = min(proj_score, 14.0)
         impact_score = min(impact_score, 10.0)
@@ -604,9 +660,9 @@ def _heuristic_analyzer_payload(
     quotes = _extract_verbatim_quotes(raw_text, limit=4)
 
     summary_text = (
-        f"匹配到 {overlap} 项岗位核心技术信号与 {metric_hits} 处量化指标；检出 {len(inflation_flags)} 项风险提示。"
+        f"匹配到 {overlap} 项岗位核心能力信号与 {metric_hits} 处量化指标；检出 {len(inflation_flags)} 项风险提示。"
         if lang == "zh"
-        else f"Matched {overlap} JD core tech signals and {metric_hits} quantified metrics; detected {len(inflation_flags)} risk flag(s)."
+        else f"Matched {overlap} core role signals and {metric_hits} quantified metrics; detected {len(inflation_flags)} risk flag(s)."
     )
     return {
         "final_score": total,
@@ -628,33 +684,105 @@ def _build_interview_questions(
     github_report: dict[str, Any] | None,
     *,
     lang: Literal["zh", "en"] = "en",
+    job_family: str = "engineering",
 ) -> list[str]:
     safe_parsed = parsed_resume if isinstance(parsed_resume, dict) else {}
     raw_skills = safe_parsed.get("skills")
     skills = [str(s) for s in raw_skills[:3] if s] if isinstance(raw_skills, list) else []
-    skill_str = ", ".join(skills) if skills else ("核心后端/AI 技术栈" if lang == "zh" else "your core backend/AI stack")
-    if lang == "zh":
-        questions = [
-            f"深入剖析你在核心技术栈（{skill_str}）中的架构选型：遇到的最棘手并发或延迟瓶颈是什么，如何压测定位并验证优化效果？",
-            "在代表性项目中，你是如何设计故障恢复、重试幂等与数据一致性的？",
-            "请结合简历中的性能或准确率提升数据，说明你的离线/在线评测方案与可复现验证手段。",
-        ]
+    skill_str = ", ".join(skills) if skills else ("核心专业领域" if lang == "zh" else "your core strengths")
+    if job_family == "product":
+        questions = (
+            [
+                "请复盘一个你端到端主导的产品项目：核心问题是如何定义与排优先级的，放弃了哪些方案？",
+                "结合简历中的增长或转化指标，请拆解当时的基数、归因方式以及上线后的 A/B 验证结果。",
+                "当研发资源紧张或跨团队目标冲突时，你是如何推动达成一致并保证落地的？",
+            ]
+            if lang == "zh"
+            else [
+                "Walk through a product you owned end-to-end: how did you frame the problem, prioritize scope, and say no to alternatives?",
+                "Break down a headline metric on your resume—what was the baseline, experiment design, and causal attribution?",
+                "Describe a high-stakes alignment conflict across engineering, design, or sales and how you resolved it.",
+            ]
+        )
+    elif job_family == "design":
+        questions = (
+            [
+                "请选择你最满意的一件作品集案例：用户痛点是什么，你迭代过哪些设计方案，为何最终选定当前版本？",
+                "你如何协同产品与研发确保设计规范/组件库在复杂业务场景下高质量落地？",
+                "你通过哪些可用性测试或体验指标验证了这次改版的真实业务价值？",
+            ]
+            if lang == "zh"
+            else [
+                "Walk through your strongest portfolio case: what user problem drove it, what directions did you explore, and why did you ship the final design?",
+                "How do you partner with engineering to maintain design system fidelity and accessibility in production?",
+                "Which usability test results or UX metrics proved the redesign delivered measurable impact?",
+            ]
+        )
+    elif job_family == "sales_bd":
+        questions = (
+            [
+                "请复盘你个人主导成交的最大一笔订单：从线索开拓、关键决策人突破到谈判签约的全周期是怎样的？",
+                "结合你的业绩数据，说明个人 Quota 达成率、客单价与团队协作分工，有哪些是你的独立贡献？",
+                "遇到过最难推进的续约/丢单案例是什么，你复盘出了哪些可复制的打法改进？",
+            ]
+            if lang == "zh"
+            else [
+                "Walk through the largest deal you personally closed: prospecting, champion building, objection handling, and procurement.",
+                "Clarify your individual quota attainment, average deal size, and exact attribution versus team support.",
+                "Tell us about a key lost deal or tough renewal and what you changed in your qualification process afterward.",
+            ]
+        )
+    elif job_family == "marketing_ops":
+        questions = (
+            [
+                "请拆解一次你操盘的核心增长或运营活动：预算/资源投入、渠道策略、ROI 计算与复盘结论分别是什么？",
+                "在拉新、转化或留存漏斗中，你发现过哪个关键卡点，通过什么实验获得了可量化提升？",
+                "当某条投放或内容渠道效果骤降时，你如何快速定位原因并调整策略？",
+            ]
+            if lang == "zh"
+            else [
+                "Break down a flagship campaign you led: budget, channel mix, attribution model, ROI, and key learnings.",
+                "Identify a funnel drop-off you diagnosed and the concrete experiment that moved conversion or retention.",
+                "How do you diagnose and recover when a core acquisition or content channel suddenly underperforms?",
+            ]
+        )
+    elif job_family != "engineering":
+        questions = (
+            [
+                "结合你过往最核心的一段经历，请说明你独立负责的边界、关键难点以及最终可衡量的成果。",
+                "在跨部门协作或流程推进中，你如何建立可复用的标准（SOP）并衡量效率提升？",
+                "请分享一次面对突发问题或资源受限时，你做出的关键取舍与复盘改进。",
+            ]
+            if lang == "zh"
+            else [
+                "Walk through your most impactful project: clarify your ownership boundary, main obstacle, and measurable result.",
+                "How have you built repeatable processes or cross-functional standards to improve team efficiency?",
+                "Describe a high-pressure situation with limited resources and the trade-offs you made to deliver.",
+            ]
+        )
     else:
-        questions = [
-            f"Deep-dive into your architecture using {skill_str}: what was the hardest concurrency or latency bottleneck you solved, and how did you measure it?",
-            "How did you handle failure recovery, retries, and idempotency in your flagship project?",
-            "Walk through your evaluation or testing methodology—how do you prove the numbers on your resume are reproducible?",
-        ]
+        if lang == "zh":
+            questions = [
+                f"深入剖析你在核心技术栈（{skill_str}）中的架构选型：遇到的最棘手并发或延迟瓶颈是什么，如何压测定位并验证优化效果？",
+                "在代表性项目中，你是如何设计故障恢复、重试幂等与数据一致性的？",
+                "请结合简历中的性能或准确率提升数据，说明你的离线/在线评测方案与可复现验证手段。",
+            ]
+        else:
+            questions = [
+                f"Deep-dive into your architecture using {skill_str}: what was the hardest concurrency or latency bottleneck you solved, and how did you measure it?",
+                "How did you handle failure recovery, retries, and idempotency in your flagship project?",
+                "Walk through your evaluation or testing methodology—how do you prove the numbers on your resume are reproducible?",
+            ]
     safe_flags = _normalize_inflation_flags(inflation_flags)
     if safe_flags:
-        first_reason = safe_flags[0].get("reason") or ("深度风险提示" if lang == "zh" else "depth check warning")
+        first_reason = safe_flags[0].get("reason") or ("可信度核验提示" if lang == "zh" else "credibility check warning")
         questions.append(
-            f"简历触发了深度校验提示（{first_reason}），请现场拆解一个非 CRUD 的真实系统权衡取舍与实现细节。"
+            f"简历触发了深度校验提示（{first_reason}），请结合具体实例拆解你的独立贡献与可核验数据。"
             if lang == "zh"
-            else f"Your resume triggered a depth check ({first_reason}). Can you walk through a concrete non-CRUD engineering tradeoff you authored from scratch?"
+            else f"Your resume triggered a verification check ({first_reason}). Can you walk through a concrete example proving your individual ownership and measurable impact?"
         )
     safe_github = github_report if isinstance(github_report, dict) else {}
-    if safe_github.get("verified") and safe_github.get("repos"):
+    if job_family == "engineering" and safe_github.get("verified") and safe_github.get("repos"):
         questions.append(
             "结合你的 GitHub 公开仓库，哪个模块或提交最能体现你的原创系统设计能力？"
             if lang == "zh"
@@ -669,26 +797,28 @@ async def plan_batch_rubric(
     job_title: str,
     jd_text: str,
     role_category: str | None = None,
+    job_family: str | None = None,
 ) -> tuple[dict[str, Any], str, int, Decimal, bool, bool]:
     """Generate batch-level JD rubric once and return (rubric, role_cat, tokens, cost, used_fallback, degraded)."""
+    resolved_family = normalize_job_family(job_family, job_title=job_title, jd_text=jd_text)
+    profile = get_role_profile(resolved_family)
     role_cat = role_category or infer_role_category(job_title, jd_text)
-    jd_skills = sorted({m for m in HARD_TECH_RE.findall(jd_text)})[:8]
+    if resolved_family == "engineering":
+        jd_skills = sorted({m for m in HARD_TECH_RE.findall(jd_text)})[:8]
+        default_must_haves = ["Python", "Backend Systems", "Testing"]
+    else:
+        jd_lower = jd_text.lower()
+        jd_skills = [kw for kw in profile.domain_keywords if kw.lower() in jd_lower][:8]
+        default_must_haves = list(profile.domain_keywords[:4])
 
-    mock_rubric = {
-        "role_category": role_cat,
-        "weights": {
-            "experience": 30,
-            "project_depth": 30,
-            "impact": 25,
-            "originality": 15,
-        },
-        "must_haves": jd_skills or ["Python", "Backend Systems", "Testing"],
-        "red_flags": [
-            "Pure CRUD/tutorial clones without production scale or concurrency depth",
-            "Unverified superlatives without latency/QPS/accuracy evidence",
-        ],
-    }
     lang = detect_output_language(job_title, jd_text)
+    mock_rubric = {
+        "job_family": resolved_family,
+        "role_category": role_cat,
+        "weights": dict(profile.default_weights),
+        "must_haves": jd_skills or default_must_haves,
+        "red_flags": list(profile.red_flags_zh if lang == "zh" else profile.red_flags_en),
+    }
     lang_directive = (
         "Output all natural-language strings in Simplified Chinese (简体中文)."
         if lang == "zh"
@@ -697,11 +827,11 @@ async def plan_batch_rubric(
     res = await router.call_json(
         tier="light",
         system_prompt=(
-            "You are a Principal Engineering Hiring Planner. Return strict JSON with keys: "
+            f"You are a {profile.persona_en}. Return strict JSON with keys: "
             "role_category, weights (experience, project_depth, impact, originality summing to 100), "
             f"must_haves (list), red_flags (list). {lang_directive}"
         ),
-        user_prompt=f"Job Title: {job_title}\nJD:\n{jd_text[:2000]}",
+        user_prompt=f"Job Title: {job_title}\nJob Family: {resolved_family}\nJD:\n{jd_text[:2000]}",
         mock_payload=mock_rubric,
     )
     rubric = dict(res.parsed_json) if isinstance(res.parsed_json, dict) else dict(mock_rubric)
@@ -712,6 +842,7 @@ async def plan_batch_rubric(
         jd_text=jd_text,
     )
     rubric["role_category"] = resolved_role
+    rubric["job_family"] = resolved_family
     return (
         rubric,
         resolved_role,
@@ -746,17 +877,20 @@ def build_screening_graph(
 
         job_title = state.get("job_title", "Backend / AI Engineer")
         jd_text = state.get("jd_text", "")
+        job_family = normalize_job_family(state.get("job_family"), job_title=job_title, jd_text=jd_text)
         rubric, resolved_role, tok, cost, used_fallback, degraded = await plan_batch_rubric(
             router,
             job_title=job_title,
             jd_text=jd_text,
             role_category=state.get("role_category"),
+            job_family=job_family,
         )
         prev_tokens = int(state.get("token_usage", 0))
         prev_cost = Decimal(state.get("estimated_cost", "0"))
         return {
             "rubric": rubric,
             "role_category": resolved_role,
+            "job_family": job_family,
             "token_usage": prev_tokens + tok,
             "estimated_cost": str(prev_cost + cost),
             "model_tier_used": "fallback" if used_fallback else "light_only",
@@ -781,8 +915,16 @@ def build_screening_graph(
             state.get("jd_text", ""),
             raw_text,
         )
+        job_family = normalize_job_family(
+            state.get("job_family"),
+            job_title=state.get("job_title", ""),
+            jd_text=state.get("jd_text", ""),
+        )
+        profile = get_role_profile(job_family)
         mock_draft = _heuristic_analyzer_payload(state, lang=lang)
-        deterministic_flags = _detect_inflation_signals(raw_text, parsed_resume, lang=lang)
+        deterministic_flags = _detect_inflation_signals(
+            raw_text, parsed_resume, lang=lang, job_family=job_family
+        )
 
         benchmarks_text = escape_untrusted_delimiters(
             "\n".join(
@@ -811,8 +953,12 @@ def build_screening_graph(
         res = await router.call_json(
             tier="light",
             system_prompt=(
-                "You are an objective Technical Resume Analyzer. Score 0-100 strictly grounded in "
-                "verbatim quotes from the resume. "
+                (
+                    "You are an objective Technical Resume Analyzer. Score 0-100 strictly grounded in "
+                    if job_family == "engineering"
+                    else f"You are an objective Resume Analyzer for {profile.label_en} roles. Score 0-100 strictly grounded in "
+                )
+                + "verbatim quotes from the resume. "
                 f"{PROMPT_INJECTION_GUARD} {lang_directive} "
                 "Return strict JSON with keys: final_score, "
                 "sub_scores {experience, project_depth, impact, originality}, "
@@ -888,9 +1034,23 @@ def build_screening_graph(
 
         await notify("VERIFYING")
 
+        job_family = normalize_job_family(
+            state.get("job_family"),
+            job_title=state.get("job_title", ""),
+            jd_text=state.get("jd_text", ""),
+        )
+        profile = get_role_profile(job_family)
         urls: list[str] = list((state.get("parsed_resume") or {}).get("github_urls", []))[:3]
-        if not urls:
+        if not profile.use_github_verifier and not urls:
             report: dict[str, Any] = {
+                "verified": False,
+                "status": "not_applicable_for_role",
+                "job_family": job_family,
+                "profiles": [],
+                "repos": [],
+            }
+        elif not urls:
+            report = {
                 "verified": False,
                 "status": "no_github_url",
                 "profiles": [],
@@ -954,8 +1114,15 @@ def build_screening_graph(
             state.get("jd_text", ""),
             raw_text,
         )
+        job_family = normalize_job_family(
+            state.get("job_family"),
+            job_title=state.get("job_title", ""),
+            jd_text=state.get("jd_text", ""),
+        )
         # ALWAYS union deterministic inflation rules in Reflector too so guardrails cannot be bypassed
-        deterministic_flags = _detect_inflation_signals(raw_text, parsed_resume, lang=lang)
+        deterministic_flags = _detect_inflation_signals(
+            raw_text, parsed_resume, lang=lang, job_family=job_family
+        )
         inflation_flags = _merge_inflation_flags(
             deterministic_flags,
             draft.get("inflation_flags"),
@@ -1061,6 +1228,7 @@ def build_screening_graph(
             inflation_flags,
             state.get("github_report"),
             lang=lang,
+            job_family=job_family,
         )
 
         if escalate_frontier:

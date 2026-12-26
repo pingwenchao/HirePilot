@@ -10,21 +10,21 @@ import { WorkspaceProvider } from "@/lib/workspace";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "HirePilot — Technical Screening Workbench",
+  title: "HirePilot — Evidence-First Recruiting Workbench",
   description:
-    "Evidence-first multi-agent technical resume screening powered by LangGraph, Hybrid BM25+pgvector RAG, SSRF-hardened GitHub MCP verification, and Calibration Memory.",
+    "Evidence-first AI recruiting workbench for every role — structured resume screening, verifiable quotes, interview scorecards, and team calibration.",
   icons: {
     icon: "/icon.svg",
   },
   openGraph: {
-    title: "HirePilot — Technical Screening Workbench",
+    title: "HirePilot — Evidence-First Recruiting Workbench",
     description:
-      "Multi-agent technical resume screening, Hybrid RAG, Team Workspaces, and anti-inflation verification.",
+      "Structured resume screening, verifiable evidence, interview scorecards, and team calibration across engineering, product, design, sales, and operations.",
     type: "website",
   },
   twitter: {
     card: "summary",
-    title: "HirePilot — Technical Screening Workbench",
+    title: "HirePilot — Evidence-First Recruiting Workbench",
   },
 };
 
@@ -40,7 +40,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-screen font-sans text-[14px] leading-[1.5] antialiased selection:bg-[#4F46E5]/15 dark:selection:bg-[#818CF8]/25">
+      <body className="min-h-screen font-sans text-[14px] leading-[1.6] antialiased selection:bg-[#0071E3]/15 dark:selection:bg-[#2997FF]/25">
         <ThemeProvider>
           <LanguageProvider>
             <ToastProvider>

@@ -47,16 +47,16 @@ function PublicTaskReport({
     <div className="space-y-6 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[0.06] pb-4 dark:border-white/[0.08]">
         <div className="min-w-0">
-          <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+          <h2 className="truncate text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {task.filename}
           </h2>
-          <p className="tabular-nums mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+          <p className="tabular-nums mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
             {formatPipelineStage(task.pipeline_stage)} · {formatTier(task.model_tier_used)} ·{" "}
             {task.token_usage.toLocaleString()} tok · {task.latency_ms}ms
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="tabular-nums rounded-lg bg-[#09090B] px-3.5 py-1 text-[17px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
+          <span className="tabular-nums rounded-lg bg-[#09090B] px-3.5 py-1 text-[16px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
             {task.final_score !== null ? task.final_score.toFixed(1) : "-"}
           </span>
           {onClose && (
@@ -73,7 +73,7 @@ function PublicTaskReport({
       </div>
 
       {isDegraded && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/70 bg-amber-50/80 p-3.5 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-300/70 bg-amber-50/80 p-3.5 text-[13px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <div className="font-semibold">{t.degradedBannerTitle}</div>
@@ -89,10 +89,10 @@ function PublicTaskReport({
               key={k}
               className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/70 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
             >
-              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+              <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {formatDimension(k)}
               </div>
-              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] text-[#09090B] dark:text-[#FAFAFA]">
+              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] text-[var(--hp-text-primary)]">
                 {Number(v).toFixed(1)}
               </div>
             </div>
@@ -116,8 +116,8 @@ function PublicTaskReport({
 
       {quotes.length > 0 && (
         <div className="space-y-2.5">
-          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-            <Quote className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+          <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+            <Quote className="h-4 w-4 text-[var(--hp-text-primary)]" />
             <span>{t.evidenceChainTitle}</span>
           </div>
           <div className="space-y-2">
@@ -126,7 +126,7 @@ function PublicTaskReport({
                 key={idx}
                 className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
               >
-                <div className="flex items-center justify-between text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                <div className="flex items-center justify-between text-[13px] text-[var(--hp-text-secondary)]">
                   <span>{formatDimension(eq?.dimension)}</span>
                   {eq?.verified_in_resume ? (
                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
@@ -138,7 +138,7 @@ function PublicTaskReport({
                     </span>
                   )}
                 </div>
-                <p className="mt-1.5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                <p className="mt-1.5 text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                   &ldquo;{eq?.quote || ""}&rdquo;
                 </p>
               </div>
@@ -149,11 +149,11 @@ function PublicTaskReport({
 
       {questions.length > 0 && (
         <div className="space-y-2">
-          <div className="flex items-center gap-2 text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-            <HelpCircle className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
+          <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+            <HelpCircle className="h-4 w-4 text-[var(--hp-text-secondary)]" />
             <span>{t.interviewQuestionsTitle}</span>
           </div>
-          <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+          <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
             {questions.map((q, idx) => (
               <li key={idx}>{q}</li>
             ))}
@@ -162,12 +162,12 @@ function PublicTaskReport({
       )}
 
       {(Boolean(github.status) || Boolean(trace)) && (
-        <div className="grid gap-3 border-t border-black/[0.06] pt-4 text-[12px] leading-[1.45] sm:grid-cols-2 dark:border-white/[0.08]">
+        <div className="grid gap-3 border-t border-black/[0.06] pt-4 text-[13px] leading-[1.45] sm:grid-cols-2 dark:border-white/[0.08]">
           <div className="rounded-xl bg-[#F4F4F5]/70 p-3 dark:bg-[#18181B]">
-            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+            <div className="font-semibold text-[var(--hp-text-primary)]">
               {t.githubMcpTitle}
             </div>
-            <div className="mt-1 text-[#71717A] dark:text-[#A1A1AA]">
+            <div className="mt-1 text-[var(--hp-text-secondary)]">
               {github.status === "live_verified"
                 ? t.githubVerifiedLive
                 : github.status === "mock_verified"
@@ -180,10 +180,10 @@ function PublicTaskReport({
           </div>
           {trace && (
             <div className="rounded-xl bg-[#F4F4F5]/70 p-3 dark:bg-[#18181B]">
-              <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+              <div className="font-semibold text-[var(--hp-text-primary)]">
                 {t.drawerTabTrace}
               </div>
-              <div className="mt-1 tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
+              <div className="mt-1 tabular-nums text-[var(--hp-text-secondary)]">
                 {trace.role_category || "backend"} ·{" "}
                 {trace.cache_hit ? t.traceCacheHit : t.traceCacheMiss} ·{" "}
                 {trace.rag_hits?.length ?? 0} {t.traceHitsSuffix} · {t.traceLoopsLabel}:{" "}
@@ -229,10 +229,10 @@ export default function PublicSharePage() {
     return (
       <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-white p-6 sm:p-8 text-center dark:border-rose-900/50 dark:bg-[#111113]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-        <h1 className="text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+        <h1 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
           {t.shareErrorTitle}
         </h1>
-        <p className="text-[14px] text-[#71717A] dark:text-[#A1A1AA]">{error}</p>
+        <p className="text-[14px] text-[var(--hp-text-secondary)]">{error}</p>
         <Link
           href="/"
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[14px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
@@ -247,13 +247,13 @@ export default function PublicSharePage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.08] bg-white px-4 py-3 sm:px-5 dark:border-white/[0.1] dark:bg-[#111113]">
-        <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
+        <div className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--hp-text-primary)]">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-primary)]" />
           <span>{t.shareReadOnlyBanner}</span>
         </div>
         <Link
           href="/"
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
+          className="inline-flex items-center gap-1 text-[13px] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
         >
           <span>{t.shareBackBtn}</span>
           <ArrowRight className="h-3.5 w-3.5" />
@@ -261,10 +261,10 @@ export default function PublicSharePage() {
       </div>
 
       <div>
-        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
           {data.batch.job_title}
         </h1>
-        <p className="mt-1 tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+        <p className="mt-1 tabular-nums text-[13px] text-[var(--hp-text-secondary)]">
           {data.batch.completed_files}/{data.batch.total_files}
         </p>
       </div>
@@ -285,8 +285,8 @@ export default function PublicSharePage() {
                   className="w-full space-y-2 rounded-xl border border-black/[0.08] bg-white p-4 text-left transition hover:border-black/20 dark:border-white/[0.1] dark:bg-[#111113]"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 text-[14px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
-                      <span className="tabular-nums mr-1.5 text-[#71717A] dark:text-[#A1A1AA]">
+                    <div className="min-w-0 text-[14px] font-medium text-[var(--hp-text-primary)]">
+                      <span className="tabular-nums mr-1.5 text-[var(--hp-text-secondary)]">
                         #{idx + 1}
                       </span>
                       <span className="truncate">{item.filename}</span>
@@ -295,7 +295,7 @@ export default function PublicSharePage() {
                       {item.final_score !== null ? item.final_score.toFixed(1) : "-"}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--hp-text-secondary)]">
                     <span>
                       {formatPipelineStage(item.pipeline_stage)} · {formatTier(item.model_tier_used)}
                     </span>
@@ -319,7 +319,7 @@ export default function PublicSharePage() {
           {/* Desktop Table */}
           <div className="hidden overflow-x-auto rounded-xl border border-black/[0.08] bg-white sm:block dark:border-white/[0.1] dark:bg-[#111113]">
             <table className="w-full text-left">
-              <thead className="border-b border-black/[0.06] text-[12px] font-medium text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
+              <thead className="border-b border-black/[0.06] text-[13px] font-medium text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
                 <tr>
                   <th className="px-5 py-3">{t.colRankResume}</th>
                   <th className="px-5 py-3">{t.colScore}</th>
@@ -345,19 +345,19 @@ export default function PublicSharePage() {
                       }}
                       className="cursor-pointer transition hover:bg-[#F4F4F5]/70 focus:bg-[#F4F4F5]/70 focus:outline-none dark:hover:bg-white/[0.04] dark:focus:bg-white/[0.04]"
                     >
-                      <td className="px-5 py-3.5 font-medium text-[#09090B] dark:text-[#FAFAFA]">
-                        <span className="tabular-nums mr-1.5 text-[#71717A] dark:text-[#A1A1AA]">
+                      <td className="px-5 py-3.5 font-medium text-[var(--hp-text-primary)]">
+                        <span className="tabular-nums mr-1.5 text-[var(--hp-text-secondary)]">
                           #{idx + 1}
                         </span>
                         {item.filename}
                       </td>
-                      <td className="tabular-nums px-5 py-3.5 font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      <td className="tabular-nums px-5 py-3.5 font-semibold text-[var(--hp-text-primary)]">
                         {item.final_score !== null ? item.final_score.toFixed(1) : "-"}
                       </td>
-                      <td className="px-5 py-3.5 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                      <td className="px-5 py-3.5 text-[13px] text-[var(--hp-text-secondary)]">
                         {formatPipelineStage(item.pipeline_stage)}
                       </td>
-                      <td className="px-5 py-3.5 text-[12px]">
+                      <td className="px-5 py-3.5 text-[13px]">
                         {flags.length > 0 ? (
                           <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
                             <AlertTriangle className="h-3.5 w-3.5" />
@@ -370,7 +370,7 @@ export default function PublicSharePage() {
                           </span>
                         )}
                       </td>
-                      <td className="px-5 py-3.5 text-right text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                      <td className="px-5 py-3.5 text-right text-[13px] text-[var(--hp-text-secondary)]">
                         <span className="inline-flex items-center gap-1">
                           <Eye className="h-3.5 w-3.5" />
                           <span>{formatTier(item.model_tier_used)}</span>

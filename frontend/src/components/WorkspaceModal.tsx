@@ -11,7 +11,6 @@ import {
   Loader2,
   Settings2,
   Shield,
-  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -478,11 +477,11 @@ export function WorkspaceModal({
       >
         <div className="flex items-center justify-between gap-3 border-b border-black/[0.08] px-4 py-3.5 sm:px-6 sm:py-4 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <h2 className="truncate text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {modalTitle}
             </h2>
             {(mode === "create" || mode === "join") && (
-              <p className="mt-0.5 text-[12px] leading-[1.45] text-[#71717A] dark:text-[#A1A1AA]">
+              <p className="mt-0.5 text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                 {mode === "create" ? t.wsCreateSubtitle : t.wsJoinSubtitle}
               </p>
             )}
@@ -500,10 +499,10 @@ export function WorkspaceModal({
         {(mode === "create" || mode === "join") && isGuest ? (
           <div className="space-y-4 p-4 sm:p-6">
             <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#18181B]/70">
-              <div className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+              <div className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                 {t.wsGuestBlockedTitle}
               </div>
-              <p className="text-[14px] leading-[1.55] text-[#71717A] dark:text-[#A1A1AA]">
+              <p className="text-[14px] leading-[1.55] text-[var(--hp-text-secondary)]">
                 {t.wsGuestBlockedDesc}
               </p>
               <div className="pt-2">
@@ -523,8 +522,8 @@ export function WorkspaceModal({
         ) : mode === "create" ? (
           <form onSubmit={handleCreate} className="space-y-5 p-4 sm:p-6">
             {createQuotaBlocked && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                <span className="text-[#09090B] dark:text-[#FAFAFA]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 px-4 py-3 text-[13px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                <span className="text-[var(--hp-text-primary)]">
                   {t.quotaUnlockCtaDesc}
                 </span>
                 <button
@@ -533,7 +532,7 @@ export function WorkspaceModal({
                     onClose();
                     openAccountSettingsModal("byok");
                   }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   <span>{t.connectByokBtn}</span>
@@ -542,7 +541,7 @@ export function WorkspaceModal({
             )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                 {t.wsNameLabel}
               </label>
               <input
@@ -557,7 +556,7 @@ export function WorkspaceModal({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                 {t.wsDescLabel}
               </label>
               <input
@@ -637,7 +636,7 @@ export function WorkspaceModal({
                   key={key}
                   type="button"
                   onClick={() => setTab(key)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] leading-[1.4] font-medium transition ${
                     tab === key
                       ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                       : "bg-[#F4F4F5] text-[#71717A] hover:text-[#09090B] dark:bg-[#18181B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -652,7 +651,7 @@ export function WorkspaceModal({
             <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
               {loadingDetail ? (
                 <div className="flex justify-center py-12">
-                  <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+                  <Loader2 className="h-6 w-6 animate-spin text-[var(--hp-text-secondary)]" />
                 </div>
               ) : detailError || !detail ? (
                 <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/70 p-5 text-center dark:border-rose-900/50 dark:bg-rose-950/25">
@@ -662,7 +661,7 @@ export function WorkspaceModal({
                   <button
                     type="button"
                     onClick={loadSettingsData}
-                    className="inline-flex h-8 items-center rounded-lg bg-[#09090B] px-4 text-[12px] font-medium text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    className="inline-flex h-8 items-center rounded-lg bg-[#09090B] px-4 text-[13px] font-medium text-white hover:bg-[#27272A] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   >
                     {t.retryBtn}
                   </button>
@@ -673,7 +672,7 @@ export function WorkspaceModal({
                     <div className="space-y-6">
                       {/* Member list */}
                       <div className="space-y-2.5">
-                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           <span>{t.wsMembersCount(detail.members.length)}</span>
                         </div>
                         <div className="space-y-2">
@@ -683,15 +682,15 @@ export function WorkspaceModal({
                               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 px-3.5 py-2.5 dark:border-white/[0.1] dark:bg-[#18181B]/60"
                             >
                               <div className="min-w-0">
-                                <div className="truncate text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                                <div className="truncate text-[14px] leading-[1.4] font-medium text-[var(--hp-text-primary)]">
                                   {m.name}
                                   {m.user_id === user.id && (
-                                    <span className="ml-1.5 text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                                    <span className="ml-1.5 text-[13px] text-[var(--hp-text-secondary)]">
                                       {t.youBadge}
                                     </span>
                                   )}
                                 </div>
-                                <div className="truncate text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                                <div className="truncate text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                                   {m.email || formatRole(m.role)}
                                 </div>
                               </div>
@@ -706,14 +705,14 @@ export function WorkspaceModal({
                                         e.target.value as "owner" | "member" | "viewer"
                                       )
                                     }
-                                    className="h-8 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                                    className="h-8 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                                   >
                                     <option value="owner" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleOwner}</option>
                                     <option value="member" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleMember}</option>
                                     <option value="viewer" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleViewer}</option>
                                   </select>
                                 ) : (
-                                  <span className="rounded-md bg-white px-2.5 py-0.5 text-[12px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                                  <span className="rounded-md bg-white px-2.5 py-0.5 text-[13px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                                     {formatRole(m.role)}
                                   </span>
                                 )}
@@ -727,14 +726,14 @@ export function WorkspaceModal({
                                           setConfirmRemoveUserId(null);
                                           handleRemoveMember(m.user_id);
                                         }}
-                                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-rose-700"
+                                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-[13px] font-medium text-white hover:bg-rose-700"
                                       >
                                         {m.user_id === user.id ? t.wsConfirmLeaveBtn : t.wsConfirmRemoveBtn}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmRemoveUserId(null)}
-                                        className="rounded-lg border border-black/[0.08] px-2 py-1 text-[12px] text-[#71717A] dark:border-white/[0.12] dark:text-[#A1A1AA]"
+                                        className="rounded-lg border border-black/[0.08] px-2 py-1 text-[13px] text-[#71717A] dark:border-white/[0.12] dark:text-[#A1A1AA]"
                                       >
                                         {t.confirmCancelBtn}
                                       </button>
@@ -743,7 +742,7 @@ export function WorkspaceModal({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmRemoveUserId(m.user_id)}
-                                      className="rounded-lg border border-black/[0.08] px-2.5 py-1 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
+                                      className="rounded-lg border border-black/[0.08] px-2.5 py-1 text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:border-white/[0.12] dark:text-rose-400 dark:hover:bg-rose-950/30"
                                     >
                                       {m.user_id === user.id ? t.wsLeaveTeamBtn : t.wsRemoveMemberBtn}
                                     </button>
@@ -758,8 +757,8 @@ export function WorkspaceModal({
                       {/* Owner Invite Generator */}
                       {isOwner && (
                         <div className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#18181B]/50">
-                          <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                            <UserPlus className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                          <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
+                            <UserPlus className="h-4 w-4 text-[var(--hp-text-primary)]" />
                             <span>{t.wsInviteCreateTitle}</span>
                           </div>
 
@@ -769,7 +768,7 @@ export function WorkspaceModal({
                               onChange={(e) =>
                                 setInviteRole(e.target.value as "member" | "viewer")
                               }
-                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[13px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                             >
                               <option value="member" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleMember}</option>
                               <option value="viewer" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.wsRoleViewer}</option>
@@ -781,7 +780,7 @@ export function WorkspaceModal({
                                   e.target.value === "never" ? null : Number(e.target.value)
                                 )
                               }
-                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[12px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                              className="h-9 rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 px-3 text-[13px] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                             >
                               <option value="24" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.shareExpiry24h}</option>
                               <option value="168" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">{t.shareExpiry7d}</option>
@@ -791,7 +790,7 @@ export function WorkspaceModal({
                               type="button"
                               disabled={creatingInvite}
                               onClick={handleCreateInvite}
-                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                             >
                               {creatingInvite ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -804,7 +803,7 @@ export function WorkspaceModal({
 
                           {invites.length > 0 && (
                             <div className="space-y-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                              <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                              <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                                 {t.wsInviteActiveTitle}
                               </div>
                               {invites.map((inv) => (
@@ -813,10 +812,10 @@ export function WorkspaceModal({
                                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 px-3 py-2 dark:border-white/[0.08] dark:bg-[#111113]"
                                 >
                                   <div className="min-w-0">
-                                    <div className="truncate font-mono text-[12px] text-[#09090B] dark:text-[#FAFAFA]">
+                                    <div className="truncate font-mono text-[13px] text-[var(--hp-text-primary)]">
                                       /join/{inv.code}
                                     </div>
-                                    <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                                    <div className="text-[13px] text-[var(--hp-text-secondary)]">
                                       {formatRole(inv.role)} ·{" "}
                                       {t.wsInviteUsesLabel(inv.used_count, inv.max_uses)}
                                     </div>
@@ -825,7 +824,7 @@ export function WorkspaceModal({
                                     <button
                                       type="button"
                                       onClick={() => handleCopyInvite(inv.code)}
-                                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[13px] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                                     >
                                       <Copy className="h-3 w-3" />
                                       <span>{t.wsInviteCopyBtn}</span>
@@ -850,24 +849,24 @@ export function WorkspaceModal({
 
                   {tab === "byok" && (
                     <form onSubmit={handleSaveByok} className="space-y-4">
-                      <div className="flex items-center gap-2.5 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 px-4 py-3 text-[12px] leading-[1.45] font-medium text-[#09090B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#FAFAFA]">
-                        <Sparkles className="h-4 w-4 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
+                      <div className="flex items-center gap-2.5 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 px-4 py-3 text-[13px] leading-[1.45] font-medium text-[#09090B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#FAFAFA]">
+                        <KeyRound className="h-4 w-4 shrink-0 text-[var(--hp-text-primary)]" />
                         <span>{t.wsTeamByokDesc}</span>
                       </div>
 
                       {!isOwner ? (
                         <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 text-[14px] leading-[1.5] text-[#71717A] dark:border-white/[0.1] dark:bg-[#18181B]/60 dark:text-[#A1A1AA]">
-                          <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <div className="font-medium text-[var(--hp-text-primary)]">
                             {detail.byok.byok_enabled
                               ? t.wsTeamByokActiveTag
                               : t.wsTeamByokTitle}
                           </div>
-                          <p className="mt-1 text-[12px]">{t.wsTeamByokOwnerOnly}</p>
+                          <p className="mt-1 text-[13px]">{t.wsTeamByokOwnerOnly}</p>
                         </div>
                       ) : (
                         <div className="space-y-4 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 dark:border-white/[0.1] dark:bg-[#18181B]/60">
                           <div className="space-y-1.5">
-                            <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                            <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                               {t.byokPresetsLabel}
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -881,7 +880,7 @@ export function WorkspaceModal({
                                     setTestResult(null);
                                     setTestError(null);
                                   }}
-                                  className={`rounded-lg border px-3 py-1 text-[12px] font-medium transition ${
+                                  className={`rounded-lg border px-3 py-1 text-[13px] font-medium transition ${
                                     byokBaseUrl.trim() === preset.baseUrl
                                       ? "border-[#09090B] bg-[#09090B] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                                       : "border-black/[0.08] bg-white text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
@@ -893,7 +892,7 @@ export function WorkspaceModal({
                             </div>
                           </div>
 
-                          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-[#09090B] dark:text-[#FAFAFA]">
+                          <label className="flex cursor-pointer items-center gap-2.5 text-[14px] text-[var(--hp-text-primary)]">
                             <input
                               type="checkbox"
                               checked={byokEnabled}
@@ -905,7 +904,7 @@ export function WorkspaceModal({
 
                           <div className="grid gap-3 sm:grid-cols-2">
                             <div>
-                              <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                              <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                                 {t.settingsByokBaseUrl}
                               </label>
                               <input
@@ -916,7 +915,7 @@ export function WorkspaceModal({
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                              <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                                 {t.settingsByokModel}
                               </label>
                               <input
@@ -929,8 +928,8 @@ export function WorkspaceModal({
                           </div>
 
                           <div>
-                            <div className="mb-1 flex items-center justify-between text-[12px]">
-                              <span className="font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                            <div className="mb-1 flex items-center justify-between text-[13px]">
+                              <span className="font-medium text-[var(--hp-text-secondary)]">
                                 {t.settingsByokKeyLabel}
                               </span>
                               {detail.byok.byok_has_key && (
@@ -942,14 +941,14 @@ export function WorkspaceModal({
                                         setConfirmClearByok(false);
                                         handleClearByok();
                                       }}
-                                      className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                                      className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[13px] font-medium text-white hover:bg-rose-700"
                                     >
                                       {t.byokConfirmClearBtn}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setConfirmClearByok(false)}
-                                      className="text-[12px] text-[#71717A] hover:underline dark:text-[#A1A1AA]"
+                                      className="text-[13px] text-[#71717A] hover:underline dark:text-[#A1A1AA]"
                                     >
                                       {t.confirmCancelBtn}
                                     </button>
@@ -987,14 +986,14 @@ export function WorkspaceModal({
                                   testingByok || (!byokApiKey.trim() && !detail.byok.byok_has_key)
                                 }
                                 onClick={handleTestByok}
-                                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[12px] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[13px] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
                               >
                                 {testingByok && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                                 <span>{testingByok ? t.byokTestingBtn : t.byokTestBtn}</span>
                               </button>
                             </div>
                             {testResult && (
-                              <div className="mt-2 inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-400">
+                              <div className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700 dark:text-emerald-400">
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 <span>
                                   {t.byokTestSuccess(testResult.model, testResult.latency_ms)}
@@ -1002,7 +1001,7 @@ export function WorkspaceModal({
                               </div>
                             )}
                             {testError && (
-                              <div className="mt-2 text-[12px] text-rose-600 dark:text-rose-400">
+                              <div className="mt-2 text-[13px] text-rose-600 dark:text-rose-400">
                                 {testError}
                               </div>
                             )}
@@ -1025,16 +1024,16 @@ export function WorkspaceModal({
 
                   {tab === "webhooks" && isOwner && (
                     <div className="space-y-5">
-                      <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 text-[12px] leading-[1.5] text-[#52525B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#A1A1AA]">
+                      <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 text-[13px] leading-[1.5] text-[#52525B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#A1A1AA]">
                         Connect a public HTTPS webhook for Feishu, DingTalk, WeCom, or Slack to receive proactive screening alerts. All URLs enforce DNS-pinned SSRF protection.
                       </div>
 
                       <div className="flex items-center justify-between rounded-xl border border-black/[0.08] px-4 py-3 dark:border-white/[0.1]">
                         <div>
-                          <div className="text-[14px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <div className="text-[14px] font-medium text-[var(--hp-text-primary)]">
                             Enable Webhook Notifications
                           </div>
-                          <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                          <div className="text-[13px] text-[var(--hp-text-secondary)]">
                             {detail.webhook?.has_url
                               ? `Saved: ${detail.webhook.url_hint}`
                               : "No webhook URL configured yet"}
@@ -1059,7 +1058,7 @@ export function WorkspaceModal({
 
                       <div className="grid gap-4 sm:grid-cols-3">
                         <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                             Provider
                           </label>
                           <select
@@ -1075,7 +1074,7 @@ export function WorkspaceModal({
                           </select>
                         </div>
                         <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                             HTTPS Webhook URL
                           </label>
                           <input
@@ -1093,7 +1092,7 @@ export function WorkspaceModal({
                       </div>
 
                       <div className="space-y-2">
-                        <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                           Trigger Events
                         </div>
                         <div className="flex flex-wrap gap-3">
@@ -1129,7 +1128,7 @@ export function WorkspaceModal({
 
                       {whTestResult && (
                         <div
-                          className={`rounded-xl px-3.5 py-2.5 text-[12px] ${
+                          className={`rounded-xl px-3.5 py-2.5 text-[13px] ${
                             whTestResult.ok
                               ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
                               : "bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
@@ -1140,7 +1139,7 @@ export function WorkspaceModal({
                         </div>
                       )}
                       {whTestError && (
-                        <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+                        <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
                           {whTestError}
                         </div>
                       )}
@@ -1199,7 +1198,7 @@ export function WorkspaceModal({
                                   setSavingWebhook(false);
                                 }
                               }}
-                              className="inline-flex h-9 items-center rounded-lg px-3 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                              className="inline-flex h-9 items-center rounded-lg px-3 text-[13px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
                             >
                               Clear URL
                             </button>
@@ -1242,7 +1241,7 @@ export function WorkspaceModal({
                   {tab === "audit" && isOwner && (
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[13px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
                           Immutable Audit Trail ({auditTotal})
                         </div>
                         <select
@@ -1251,7 +1250,7 @@ export function WorkspaceModal({
                             setAuditOffset(0);
                             setAuditActionFilter(e.target.value);
                           }}
-                          className="h-8 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-2.5 text-[12px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                          className="h-8 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-2.5 text-[13px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                         >
                           <option value="">All Actions</option>
                           <option value="score.overridden">Score Overrides</option>
@@ -1277,22 +1276,22 @@ export function WorkspaceModal({
                           {auditLogs.map((log) => (
                             <div
                               key={log.id}
-                              className="flex flex-wrap items-start justify-between gap-2 px-3.5 py-2.5 text-[12px]"
+                              className="flex flex-wrap items-start justify-between gap-2 px-3.5 py-2.5 text-[13px]"
                             >
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                                  <span className="font-semibold text-[var(--hp-text-primary)]">
                                     {log.actor_name}
                                   </span>
-                                  <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[10px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                                  <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[13px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                                     {log.action}
                                   </span>
                                 </div>
-                                <div className="text-[#52525B] dark:text-[#A1A1AA]">
+                                <div className="text-[var(--hp-text-secondary)]">
                                   {log.summary}
                                 </div>
                               </div>
-                              <div className="shrink-0 font-mono text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
+                              <div className="shrink-0 font-mono text-[13px] text-[var(--hp-text-secondary)]">
                                 {new Date(log.created_at).toLocaleString()}
                               </div>
                             </div>
@@ -1301,7 +1300,7 @@ export function WorkspaceModal({
                       )}
 
                       {auditTotal > 15 && (
-                        <div className="flex items-center justify-between text-[12px] text-[#71717A]">
+                        <div className="flex items-center justify-between text-[13px] text-[#71717A]">
                           <span>
                             {auditOffset + 1}–{Math.min(auditTotal, auditOffset + auditLogs.length)} /{" "}
                             {auditTotal}
@@ -1333,7 +1332,7 @@ export function WorkspaceModal({
                     <div className="space-y-6">
                       <form onSubmit={handleSaveGeneral} className="space-y-4">
                         <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                             {t.wsNameLabel}
                           </label>
                           <input
@@ -1346,7 +1345,7 @@ export function WorkspaceModal({
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
                             {t.wsDescLabel}
                           </label>
                           <input
@@ -1377,7 +1376,7 @@ export function WorkspaceModal({
                             <Shield className="h-4 w-4" />
                             <span>{t.wsDissolveTitle}</span>
                           </div>
-                          <p className="text-[12px] leading-[1.5] text-rose-600/90 dark:text-rose-300/80">
+                          <p className="text-[13px] leading-[1.5] text-rose-600/90 dark:text-rose-300/80">
                             {t.wsDissolveDesc}
                           </p>
                           <div className="pt-1">
@@ -1385,7 +1384,7 @@ export function WorkspaceModal({
                               type="button"
                               disabled={submitting}
                               onClick={handleDissolve}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-[12px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-[13px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>

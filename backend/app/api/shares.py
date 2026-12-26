@@ -282,6 +282,7 @@ async def resolve_public_share(
             batch=PublicShareBatchOut(
                 id=batch.id,
                 job_title=batch.job_title,
+                job_family=getattr(batch, "job_family", "engineering") or "engineering",
                 jd_text=batch.jd_text,
                 rubric_json=batch.rubric_json,
                 billing_mode=getattr(batch, "billing_mode", "free") or "free",
@@ -317,6 +318,7 @@ async def resolve_public_share(
         batch=PublicShareBatchOut(
             id=batch.id,
             job_title=batch.job_title,
+            job_family=getattr(batch, "job_family", "engineering") or "engineering",
             jd_text=batch.jd_text,
             rubric_json=batch.rubric_json,
             billing_mode=getattr(batch, "billing_mode", "free") or "free",

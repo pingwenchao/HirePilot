@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.graph import build_screening_graph, infer_role_category, plan_batch_rubric
 from app.agent.memory import retrieve_calibration_hints
+from app.agent.role_profiles import normalize_job_family
 from app.auth.deps import extract_user_byok_override, extract_workspace_byok_override
 from app.db.models import ResumeTask, ScreeningBatch, User, Workspace, WorkspaceMember
 from app.queue.streams import get_parse_cache, set_parse_cache
@@ -134,6 +135,11 @@ class LangGraphResumeProcessor:
                     job_title=batch.job_title,
                     jd_text=batch.jd_text,
                     role_category=role_category,
+                    job_family=normalize_job_family(
+                        getattr(batch, "job_family", None),
+                        job_title=batch.job_title,
+                        jd_text=batch.jd_text,
+                    ),
                 )
                 # Preserve custom user weights if provided when batch was created
                 if isinstance(batch.rubric_json, dict) and batch.rubric_json.get("custom_weights"):
@@ -464,6 +470,11 @@ class LangGraphResumeProcessor:
             initial_state: dict[str, Any] = {
                 "task_id": str(task.id),
                 "job_title": batch.job_title,
+                "job_family": normalize_job_family(
+                    getattr(batch, "job_family", None),
+                    job_title=batch.job_title,
+                    jd_text=batch.jd_text,
+                ),
                 "role_category": role_category,
                 "jd_text": batch.jd_text,
                 "rubric": initial_rubric,

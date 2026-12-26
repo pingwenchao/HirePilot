@@ -198,7 +198,7 @@ export function AppHeader() {
             selectWorkspace(null);
             setWsMenuOpen(false);
           }}
-          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
         >
           <span className="inline-flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-[var(--hp-text-tertiary)]" />
@@ -211,7 +211,7 @@ export function AppHeader() {
 
         {workspaces.length > 0 && (
           <div className="mt-1 border-t border-[var(--hp-border-subtle)] pt-1">
-            <div className="px-3 py-1 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--hp-text-tertiary)]">
+            <div className="px-3 py-1 font-mono text-[13px] font-medium uppercase tracking-[0.06em] text-[var(--hp-text-tertiary)]">
               {t.wsMenuHeader}
             </div>
             {workspaces.map((ws) => (
@@ -222,14 +222,14 @@ export function AppHeader() {
                   selectWorkspace(ws.id);
                   setWsMenuOpen(false);
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
                   <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--hp-accent)]" />
                   <span className="truncate">{ws.name}</span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1.5">
-                  <span className="rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-text-secondary)]">
+                  <span className="rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)]">
                     {ws.role === "owner"
                       ? t.wsRoleOwner
                       : ws.role === "viewer"
@@ -255,7 +255,7 @@ export function AppHeader() {
                 setWsModalTab("members");
                 setWsModalOpen(true);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
             >
               <Settings className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
               <span>
@@ -276,7 +276,7 @@ export function AppHeader() {
               setWsModalMode("create");
               setWsModalOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
           >
             <Plus className="h-3.5 w-3.5 text-[var(--hp-accent)]" />
             <span>{t.wsCreateBtn}</span>
@@ -288,7 +288,7 @@ export function AppHeader() {
               setWsModalMode("join");
               setWsModalOpen(true);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
           >
             <UserPlus className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
             <span>{t.wsJoinBtn}</span>
@@ -304,11 +304,11 @@ export function AppHeader() {
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <Link href="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
               <BrandLogo className="h-[26px] w-[26px]" />
-              <span className="whitespace-nowrap text-[15px] font-semibold leading-none tracking-[-0.02em] text-[var(--hp-text-primary)]">
+              <span className="whitespace-nowrap text-[14px] font-semibold leading-none tracking-[-0.02em] text-[var(--hp-text-primary)]">
                 {t.brandName}
               </span>
               {!isAuthenticated && (
-                <span className="hidden rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.06em] text-[var(--hp-text-tertiary)] sm:inline-flex">
+                <span className="hidden rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-medium tracking-[0.06em] text-[var(--hp-text-tertiary)] sm:inline-flex">
                   WORKBENCH
                 </span>
               )}
@@ -328,7 +328,7 @@ export function AppHeader() {
                     aria-label={t.wsSwitchLabel}
                     aria-expanded={wsMenuOpen}
                     onClick={() => setWsMenuOpen((prev) => !prev)}
-                    className="inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)]"
+                    className="inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)]"
                   >
                     <span
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -366,7 +366,7 @@ export function AppHeader() {
             {!isAuthenticated && sysState === "offline" && (
               <span
                 title={t.statusOffline}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--hp-danger-fg)]/20 bg-[var(--hp-danger-bg)] px-2.5 text-[11px] font-medium leading-[1.4] text-[var(--hp-danger-fg)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--hp-danger-fg)]/20 bg-[var(--hp-danger-bg)] px-2.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-danger-fg)]"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--hp-danger-fg)]" />
                 <span className="hidden sm:inline">{t.statusOffline}</span>
@@ -377,7 +377,7 @@ export function AppHeader() {
               <button
                 type="button"
                 onClick={openQuotaTarget}
-                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-medium leading-[1.4] transition sm:inline-flex ${
+                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[13px] font-medium leading-[1.4] transition sm:inline-flex ${
                   quotaSummary.teamByok
                     ? "border-[var(--hp-accent)]/25 bg-[var(--hp-accent-soft)] text-[var(--hp-accent)] hover:opacity-90"
                     : quotaSummary.byokUnlocked
@@ -407,7 +407,7 @@ export function AppHeader() {
               onClick={toggleLocale}
               aria-label={t.switchLangTitle}
               title={t.switchLangTitle}
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)] hover:text-[var(--hp-text-primary)] sm:min-w-[58px] sm:px-2.5"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)] hover:text-[var(--hp-text-primary)] sm:min-w-[58px] sm:px-2.5"
             >
               <Languages className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-tertiary)]" />
               <span className="whitespace-nowrap">{t.switchLangBtn}</span>
@@ -428,14 +428,14 @@ export function AppHeader() {
                 <button
                   type="button"
                   onClick={() => setMenuOpen((prev) => !prev)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] pl-1 pr-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] pl-1 pr-2 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)]"
                 >
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--hp-action-bg)] font-mono text-[11px] font-semibold text-[var(--hp-action-fg)]">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--hp-action-bg)] font-mono text-[13px] font-semibold text-[var(--hp-action-fg)]">
                     {initials}
                   </span>
                   <span className="hidden max-w-[96px] truncate sm:inline">{user.name}</span>
                   {user.role === "guest" && (
-                    <span className="hidden rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--hp-text-secondary)] sm:inline">
+                    <span className="hidden rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] text-[var(--hp-text-secondary)] sm:inline">
                       {t.guestTag}
                     </span>
                   )}
@@ -450,20 +450,20 @@ export function AppHeader() {
                           {user.name}
                         </span>
                         {user.preferences.byok_enabled ? (
-                          <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-success-fg)]">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-success-fg)]">
                             {t.byokActiveTag}
                           </span>
                         ) : user.role === "guest" ? (
-                          <span className="shrink-0 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
                             {t.guestTag}
                           </span>
                         ) : null}
                       </div>
-                      <div className="truncate text-[12px] leading-[1.4] text-[var(--hp-text-tertiary)]">
+                      <div className="truncate text-[13px] leading-[1.4] text-[var(--hp-text-tertiary)]">
                         {user.email || t.guestTag}
                       </div>
                       {sysState !== "checking" && (
-                        <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[11px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                        <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
                               sysState === "offline"
@@ -495,7 +495,7 @@ export function AppHeader() {
                           setMenuOpen(false);
                           openQuotaTarget();
                         }}
-                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left font-mono text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left font-mono text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                       >
                         <span className="inline-flex items-center gap-2">
                           <KeyRound className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
@@ -557,7 +557,7 @@ export function AppHeader() {
                 aria-label={t.wsSwitchLabel}
                 aria-expanded={wsMenuOpen}
                 onClick={() => setWsMenuOpen((prev) => !prev)}
-                className="inline-flex h-7 max-w-[116px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2 text-[12px] font-medium leading-[1.4] text-[var(--hp-text-primary)]"
+                className="inline-flex h-7 max-w-[116px] items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)]"
               >
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -580,7 +580,7 @@ export function AppHeader() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] leading-[1.4] transition ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[13px] leading-[1.4] transition ${
                     item.active
                       ? "bg-[var(--hp-bg-subtle)] font-semibold text-[var(--hp-text-primary)]"
                       : "text-[var(--hp-text-secondary)]"

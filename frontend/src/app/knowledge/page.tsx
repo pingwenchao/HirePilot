@@ -180,10 +180,10 @@ function KnowledgeWorkspace() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
             {t.knowledgeTitle}
           </h1>
-          <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+          <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[var(--hp-text-secondary)]">
             {t.knowledgeSubtitle}
           </p>
         </div>
@@ -198,7 +198,7 @@ function KnowledgeWorkspace() {
             {seeding ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Database className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
+              <Database className="h-4 w-4 text-[var(--hp-text-secondary)]" />
             )}
             <span>{t.seedBenchmarksBtn}</span>
           </button>
@@ -242,7 +242,7 @@ function KnowledgeWorkspace() {
           aria-label={t.allRolesFilter}
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
-          className="h-9 rounded-lg border border-black/[0.08] bg-white px-4 text-[12px] leading-[1.4] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+          className="h-9 rounded-lg border border-black/[0.08] bg-white px-4 text-[13px] leading-[1.4] font-medium text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
         >
           <option value="" className="bg-white text-[#09090B] dark:bg-[#111113] dark:text-[#FAFAFA]">
             {t.allRolesFilter}
@@ -266,12 +266,12 @@ function KnowledgeWorkspace() {
               onSubmit={handleAddBenchmark}
               className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]"
             >
-            <div className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <div className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.addBenchmarkTitle}
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                   {t.roleCategoryLabel}
                 </label>
                 <select
@@ -291,7 +291,7 @@ function KnowledgeWorkspace() {
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                   {t.sectionTypeLabel}
                 </label>
                 <select
@@ -305,7 +305,7 @@ function KnowledgeWorkspace() {
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                   {t.tierLabelText}
                 </label>
                 <select
@@ -321,7 +321,7 @@ function KnowledgeWorkspace() {
               </div>
             </div>
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                 {t.contentLabelText}
               </label>
               <textarea
@@ -376,7 +376,7 @@ function KnowledgeWorkspace() {
                   className="flex items-start justify-between gap-4 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]"
                 >
                   <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[1.4]">
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] leading-[1.4]">
                       <span
                         className={`inline-flex h-5 w-5 items-center justify-center rounded-md font-bold ${
                           item.tier_label === "S"
@@ -393,7 +393,7 @@ function KnowledgeWorkspace() {
                       <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
                         {t.roleLabels[item.role_category] || item.role_category}
                       </span>
-                      <span className="text-[#71717A] dark:text-[#A1A1AA]">
+                      <span className="text-[var(--hp-text-secondary)]">
                         {item.section_type === "project"
                           ? t.benchSectionProject
                           : t.sectionLabels[item.section_type] || item.section_type}
@@ -414,7 +414,7 @@ function KnowledgeWorkspace() {
                             : t.privateBenchmarkTag}
                       </span>
                     </div>
-                    <p className="text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                    <p className="text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                       {item.content}
                     </p>
                   </div>
@@ -449,7 +449,7 @@ function KnowledgeWorkspace() {
                     type="button"
                     onClick={handleLoadMoreBenchmarks}
                     disabled={loadingMoreBenchmarks}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-4 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-4 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                   >
                     {loadingMoreBenchmarks && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span>{t.loadMoreBtn}</span>
@@ -486,18 +486,18 @@ function KnowledgeWorkspace() {
               className="flex items-start justify-between gap-4 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]"
             >
               <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5 text-[12px] leading-[1.4]">
+                <div className="flex flex-wrap items-center gap-2.5 text-[13px] leading-[1.4]">
                   <span className="tabular-nums rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-semibold text-[#09090B] dark:bg-white/[0.12] dark:text-[#FAFAFA]">
                     {rule.original_score.toFixed(1)} → {rule.adjusted_score.toFixed(1)}
                   </span>
                   <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
                     {t.roleLabels[rule.role_category] || rule.role_category}
                   </span>
-                  <span className="text-[#71717A] dark:text-[#A1A1AA]">
+                  <span className="text-[var(--hp-text-secondary)]">
                     {new Date(rule.created_at).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}
                   </span>
                 </div>
-                <p className="text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                <p className="text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                   {rule.reason}
                 </p>
               </div>

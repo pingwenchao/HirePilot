@@ -74,7 +74,7 @@ function JoinWorkspaceView({ code }: { code: string }) {
   if (loading) {
     return (
       <div className="flex justify-center py-20">
-        <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--hp-text-secondary)]" />
       </div>
     );
   }
@@ -82,7 +82,7 @@ function JoinWorkspaceView({ code }: { code: string }) {
   if (error || !preview) {
     return (
       <div className="mx-auto max-w-md space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-8 text-center dark:border-white/[0.1] dark:bg-[#111113]">
-        <h1 className="text-[17px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+        <h1 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
           {error || t.joinInvalidMsg}
         </h1>
         <Link
@@ -109,23 +109,23 @@ function JoinWorkspaceView({ code }: { code: string }) {
   return (
     <div className="mx-auto max-w-lg py-6 sm:py-10">
       <div className="space-y-6 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-8 shadow-sm dark:border-white/[0.1] dark:bg-[#111113]">
-        <div className="inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-3 py-1 text-[12px] font-medium text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+        <div className="inline-flex items-center gap-1.5 rounded-md bg-[#F4F4F5] px-3 py-1 text-[13px] font-medium text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
           <Users className="h-3.5 w-3.5" />
           <span>{t.joinPageBadge}</span>
         </div>
 
         <div className="space-y-2">
-          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
             {preview.workspace_name}
           </h1>
           {preview.description && (
-            <p className="text-[14px] leading-[1.55] text-[#71717A] dark:text-[#A1A1AA]">
+            <p className="text-[14px] leading-[1.55] text-[var(--hp-text-secondary)]">
               {preview.description}
             </p>
           )}
         </div>
 
-        <div className="flex flex-wrap gap-2 text-[12px] leading-[1.4]">
+        <div className="flex flex-wrap gap-2 text-[13px] leading-[1.4]">
           <span className="rounded-md bg-[#F4F4F5] px-3 py-1 font-medium text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
             {t.joinPageRoleHint(roleLabel)}
           </span>
@@ -136,11 +136,11 @@ function JoinWorkspaceView({ code }: { code: string }) {
 
         {authLoading ? (
           <div className="flex justify-center py-4">
-            <Loader2 className="h-5 w-5 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--hp-text-secondary)]" />
           </div>
         ) : !isAuthenticated ? (
           <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 dark:border-white/[0.1] dark:bg-[#18181B]">
-            <p className="text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+            <p className="text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
               {t.joinSignInPrompt}
             </p>
             <button
@@ -153,10 +153,10 @@ function JoinWorkspaceView({ code }: { code: string }) {
           </div>
         ) : isGuest ? (
           <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 dark:border-white/[0.1] dark:bg-[#18181B]">
-            <div className="text-[14px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+            <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
               {t.wsGuestBlockedTitle}
             </div>
-            <p className="text-[12px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+            <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
               {t.wsGuestBlockedDesc}
             </p>
             <button

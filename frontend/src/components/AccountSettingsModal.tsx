@@ -8,7 +8,6 @@ import {
   Loader2,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   User,
   X,
@@ -301,10 +300,10 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
       >
         <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 py-4 sm:px-6 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.settingsTitle}
             </h2>
-            <p className="truncate text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+            <p className="truncate text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
               {user.email || `${user.name} (${t.guestTag})`}
             </p>
           </div>
@@ -331,7 +330,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] leading-[1.4] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] leading-[1.4] font-medium transition ${
                 tab === key
                   ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   : "bg-[#F4F4F5] text-[#52525B] hover:text-[#09090B] dark:bg-black/40 dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -352,10 +351,10 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   className="space-y-4 rounded-xl border border-black/[0.1] bg-[#FAFAFA] p-4 sm:p-5 dark:border-white/[0.12] dark:bg-black/40"
                 >
                   <div>
-                    <h3 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                    <h3 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                       {t.settingsUpgradeTitle}
                     </h3>
-                    <p className="mt-1 text-[12px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
+                    <p className="mt-1 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                       {t.settingsUpgradeDesc}
                     </p>
                   </div>
@@ -394,7 +393,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
               <form onSubmit={handleSaveProfile} className="space-y-4">
                 <div>
-                  <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                     {t.authNameLabel}
                   </label>
                   <input
@@ -409,7 +408,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
                 {!isGuest && (
                   <div className="space-y-3 border-t border-black/[0.06] pt-4 dark:border-white/[0.08]">
-                    <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                    <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                       {t.settingsPasswordTitle}
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -440,7 +439,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                       type="button"
                       disabled={loggingOutAll}
                       onClick={handleLogoutAllDevices}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 px-3.5 text-[12px] leading-[1.4] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 px-3.5 text-[13px] leading-[1.4] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/30"
                     >
                       {loggingOutAll && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{t.logoutAllBtn}</span>
@@ -472,13 +471,13 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                 const aLeft = Math.max(0, aLimit - (q.free_ai_calls_used ?? 0));
                 return (
                   <div
-                    className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-[12px] leading-[1.45] font-medium ${
+                    className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-[13px] leading-[1.45] font-medium ${
                       unlocked
                         ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-300"
                         : "border-black/[0.08] bg-[#FAFAFA] text-[#09090B] dark:border-white/[0.1] dark:bg-black/40 dark:text-[#FAFAFA]"
                     }`}
                   >
-                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <KeyRound className="h-4 w-4 shrink-0" />
                     <span>
                       {unlocked
                         ? t.byokPlanStatusUnlocked
@@ -490,16 +489,16 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
               {isGuest ? (
                 <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#FAFAFA] p-4 dark:border-white/[0.1] dark:bg-black/30">
-                  <div className="text-[14px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                  <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                     {t.guestByokUpgradeTitle}
                   </div>
-                  <p className="text-[12px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                     {t.guestByokUpgradeDesc}
                   </p>
                   <button
                     type="button"
                     onClick={() => setTab("profile")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[12px] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[13px] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   >
                     <User className="h-3.5 w-3.5" />
                     <span>{t.guestByokUpgradeBtn}</span>
@@ -508,16 +507,16 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
               ) : (
               <div className="space-y-4 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.08] dark:bg-black/30">
                 <div>
-                  <h3 className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                  <h3 className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                     {t.settingsByokTitle}
                   </h3>
-                  <p className="mt-1 text-[12px] leading-[1.45] text-[#52525B] dark:text-[#A1A1AA]">
+                  <p className="mt-1 text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                     {t.settingsByokDesc}
                   </p>
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <div className="text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                     {t.byokPresetsLabel}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -533,7 +532,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                             setTestResult(null);
                             setTestError(null);
                           }}
-                          className={`rounded-lg border px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                          className={`rounded-lg border px-2.5 py-1 text-[13px] leading-[1.4] font-medium transition ${
                             active
                               ? "border-[#09090B] bg-[#09090B] text-white dark:border-[#FAFAFA] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                               : "border-black/[0.08] bg-white text-[#09090B] hover:bg-black/[0.04] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
@@ -546,7 +545,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2.5 text-[14px] leading-[1.4] text-[#09090B] dark:text-[#FAFAFA]">
+                <label className="flex cursor-pointer items-center gap-2.5 text-[14px] leading-[1.4] text-[var(--hp-text-primary)]">
                   <input
                     type="checkbox"
                     checked={byokEnabled}
@@ -558,7 +557,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                    <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                       {t.settingsByokBaseUrl}
                     </label>
                     <input
@@ -570,7 +569,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                    <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                       {t.settingsByokModel}
                     </label>
                     <input
@@ -584,8 +583,8 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                 </div>
 
                 <div>
-                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4]">
-                    <span className="font-medium text-[#71717A] dark:text-[#A1A1AA]">{t.settingsByokKeyLabel}</span>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[13px] leading-[1.4]">
+                    <span className="font-medium text-[var(--hp-text-secondary)]">{t.settingsByokKeyLabel}</span>
                     {user.preferences.byok_has_key && (
                       confirmClearByok ? (
                         <div className="inline-flex items-center gap-1.5">
@@ -595,14 +594,14 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                               setConfirmClearByok(false);
                               handleClearByokKey();
                             }}
-                            className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700"
+                            className="rounded-lg bg-rose-600 px-2.5 py-0.5 text-[13px] font-medium text-white hover:bg-rose-700"
                           >
                             {t.byokConfirmClearBtn}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmClearByok(false)}
-                            className="text-[12px] text-[#71717A] hover:underline dark:text-[#A1A1AA]"
+                            className="text-[13px] text-[#71717A] hover:underline dark:text-[#A1A1AA]"
                           >
                             {t.confirmCancelBtn}
                           </button>
@@ -638,20 +637,20 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                       type="button"
                       disabled={testingByok || (!byokApiKey.trim() && !user.preferences.byok_has_key)}
                       onClick={handleTestByok}
-                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-3.5 text-[13px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/[0.04] disabled:opacity-45 dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
                     >
                       {testingByok && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       <span>{testingByok ? t.byokTestingBtn : t.byokTestBtn}</span>
                     </button>
                   </div>
                   {testResult && (
-                    <div className="mt-2 inline-flex items-center gap-1.5 text-[12px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
+                    <div className="mt-2 inline-flex items-center gap-1.5 text-[13px] leading-[1.4] font-medium text-emerald-700 dark:text-emerald-400">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>{t.byokTestSuccess(testResult.model, testResult.latency_ms)}</span>
                     </div>
                   )}
                   {testError && (
-                    <div className="mt-2 text-[12px] leading-[1.4] text-rose-600 dark:text-rose-400">
+                    <div className="mt-2 text-[13px] leading-[1.4] text-rose-600 dark:text-rose-400">
                       {testError}
                     </div>
                   )}
@@ -660,8 +659,8 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
               )}
 
               <div className="space-y-3 rounded-xl border border-black/[0.07] bg-white p-4 dark:border-white/[0.08] dark:bg-black/30">
-                <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                  <SlidersHorizontal className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
+                  <SlidersHorizontal className="h-4 w-4 text-[var(--hp-text-primary)]" />
                   <span>{t.settingsDefaultWeightsTitle}</span>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -673,11 +672,11 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                     const pct = wTotal > 0 ? Math.round((weights[key] / wTotal) * 100) : 25;
                     return (
                       <div key={key} className="space-y-1">
-                        <div className="flex justify-between text-[12px] leading-[1.4]">
-                          <span className="text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="flex justify-between text-[13px] leading-[1.4]">
+                          <span className="text-[var(--hp-text-primary)]">
                             {formatDimension(key)}
                           </span>
-                          <span className="tabular-nums font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          <span className="tabular-nums font-semibold text-[var(--hp-text-primary)]">
                             {pct}%
                           </span>
                         </div>
@@ -715,10 +714,10 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
             <div className="space-y-6">
               <div className="space-y-4 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.08] dark:bg-black/30">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] leading-[1.4]">
-                  <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                  <span className="font-semibold text-[var(--hp-text-primary)]">
                     {t.quotaSectionTitle}
                   </span>
-                  <span className="tabular-nums text-[12px] font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  <span className="tabular-nums text-[13px] font-medium text-[var(--hp-text-secondary)]">
                     {t.quotaBatchesLabel(user.quota.batches_used, user.quota.max_batches)}
                   </span>
                 </div>
@@ -732,13 +731,13 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   return (
                     <div className="space-y-3">
                       <div className="space-y-1">
-                        <div className="flex justify-between text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="flex justify-between text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           <span>
                             {unlocked || rLimit === null
                               ? t.quotaUnlimitedLabel
                               : t.quotaResumesLabel(rUsed, rLimit)}
                           </span>
-                          <span className="tabular-nums font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <span className="tabular-nums font-medium text-[var(--hp-text-primary)]">
                             {unlocked || rLimit === null ? "∞" : `${rUsed}/${rLimit}`}
                           </span>
                         </div>
@@ -759,13 +758,13 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                       </div>
 
                       <div className="space-y-1">
-                        <div className="flex justify-between text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="flex justify-between text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           <span>
                             {unlocked || aLimit === null
                               ? t.quotaUnlimitedLabel
                               : t.quotaAiCallsLabel(aUsed, aLimit)}
                           </span>
-                          <span className="tabular-nums font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <span className="tabular-nums font-medium text-[var(--hp-text-primary)]">
                             {unlocked || aLimit === null ? "∞" : `${aUsed}/${aLimit}`}
                           </span>
                         </div>
@@ -785,22 +784,22 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                         </div>
                       </div>
 
-                      <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                      <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                         {t.quotaFilesLabel(user.quota.max_files_per_batch)}
                       </div>
 
                       {!unlocked && (
                         <div className="mt-2 space-y-2 rounded-xl border border-black/[0.08] bg-white p-3.5 dark:border-white/[0.12] dark:bg-[#111113]">
-                          <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                             {isGuest ? t.guestByokUpgradeTitle : t.quotaUnlockCtaTitle}
                           </div>
-                          <p className="text-[12px] leading-[1.45] text-[#52525B] dark:text-[#A1A1AA]">
+                          <p className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                             {isGuest ? t.guestByokUpgradeDesc : t.quotaUnlockCtaDesc}
                           </p>
                           <button
                             type="button"
                             onClick={() => setTab(isGuest ? "profile" : "byok")}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                           >
                             <KeyRound className="h-3.5 w-3.5" />
                             <span>{isGuest ? t.guestUpgradeBtn : t.connectByokBtn}</span>
@@ -813,7 +812,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
               </div>
 
               <div className="space-y-3">
-                <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                   {t.sharesListTitle}
                 </div>
                 {loadingShares ? (
@@ -821,7 +820,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                     <Loader2 className="h-5 w-5 animate-spin text-[#71717A]" />
                   </div>
                 ) : shares.length === 0 ? (
-                  <p className="rounded-xl border border-black/[0.06] p-4 text-[12px] leading-[1.5] text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
+                  <p className="rounded-xl border border-black/[0.06] p-4 text-[13px] leading-[1.5] text-[#71717A] dark:border-white/[0.08] dark:text-[#A1A1AA]">
                     {t.sharesEmpty}
                   </p>
                 ) : (
@@ -832,10 +831,10 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                         className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-white p-3.5 dark:border-white/[0.08] dark:bg-black/40"
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                          <div className="truncate text-[14px] leading-[1.4] font-medium text-[var(--hp-text-primary)]">
                             {s.task_filename || s.batch_job_title}
                           </div>
-                          <div className="font-mono text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                          <div className="font-mono text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                             /share/{s.token.slice(0, 12)}…
                           </div>
                         </div>
@@ -843,7 +842,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                           <button
                             type="button"
                             onClick={() => handleCopyShare(s.token)}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-black/[0.08] px-3 text-[12px] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-black/[0.08] px-3 text-[13px] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
                           >
                             <Copy className="h-3 w-3" />
                             <span>{t.copyBtn}</span>

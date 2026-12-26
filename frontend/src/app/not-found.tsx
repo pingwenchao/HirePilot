@@ -9,13 +9,13 @@ export default function NotFoundPage() {
   return (
     <div className="mx-auto max-w-lg py-16">
       <div className="space-y-4 rounded-2xl border border-black/[0.08] bg-white p-6 text-center shadow-sm sm:p-8 dark:border-white/[0.1] dark:bg-[#111113]">
-        <div className="font-mono text-[12px] font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#A1A1AA]">
+        <div className="font-mono text-[13px] font-semibold uppercase tracking-wider text-[var(--hp-text-secondary)]">
           404
         </div>
-        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
           {t.notFoundTitle}
         </h1>
-        <p className="text-[14px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
+        <p className="text-[14px] leading-[1.5] text-[var(--hp-text-secondary)]">
           {t.notFoundDesc}
         </p>
         <div className="pt-2">

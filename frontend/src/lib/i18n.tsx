@@ -1,10 +1,126 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { PipelineStage } from "@/lib/api";
+import { JobFamily, PipelineStage } from "@/lib/api";
 
 export type Locale = "en" | "zh";
-export type JdPresetKey = "ai_fullstack" | "backend_distributed" | "rag_llm" | "frontend_ts";
+export type JdPresetKey =
+  | "engineering"
+  | "product"
+  | "design"
+  | "sales_bd"
+  | "marketing_ops"
+  | "general";
+
+export const JOB_FAMILIES: JobFamily[] = [
+  "engineering",
+  "product",
+  "design",
+  "sales_bd",
+  "marketing_ops",
+  "general",
+];
+
+const JOB_FAMILY_LABELS: Record<Locale, Record<JobFamily, string>> = {
+  en: {
+    engineering: "Engineering & AI",
+    product: "Product",
+    design: "Design & UX",
+    sales_bd: "Sales & BD",
+    marketing_ops: "Marketing & Ops",
+    general: "General / HR",
+  },
+  zh: {
+    engineering: "研发与技术",
+    product: "产品经理",
+    design: "设计与体验",
+    sales_bd: "销售与商务",
+    marketing_ops: "市场与运营",
+    general: "通用 / 职能",
+  },
+};
+
+const DIMENSION_LABELS_BY_FAMILY: Record<
+  Locale,
+  Record<JobFamily, Record<string, string>>
+> = {
+  en: {
+    engineering: {
+      experience: "Experience",
+      project_depth: "System & Code Depth",
+      impact: "Quantified Impact",
+      originality: "Code Originality",
+    },
+    product: {
+      experience: "Domain Experience",
+      project_depth: "Strategy & Execution",
+      impact: "Business Impact",
+      originality: "Ownership Credibility",
+    },
+    design: {
+      experience: "Design Experience",
+      project_depth: "Craft & Systems",
+      impact: "UX & Business Impact",
+      originality: "Portfolio Authenticity",
+    },
+    sales_bd: {
+      experience: "Industry & Accounts",
+      project_depth: "Methodology & Deals",
+      impact: "Quota & Revenue",
+      originality: "Deal Attribution",
+    },
+    marketing_ops: {
+      experience: "Channel Experience",
+      project_depth: "Strategy & Campaigns",
+      impact: "ROI & Growth",
+      originality: "Execution Attribution",
+    },
+    general: {
+      experience: "Role Experience",
+      project_depth: "Craft & Process",
+      impact: "Measurable Outcomes",
+      originality: "Profile Credibility",
+    },
+  },
+  zh: {
+    engineering: {
+      experience: "工程经验",
+      project_depth: "系统与代码深度",
+      impact: "量化性能产出",
+      originality: "代码原创度",
+    },
+    product: {
+      experience: "业务与行业经验",
+      project_depth: "产品规划与闭环",
+      impact: "业务增长产出",
+      originality: "主导归属真实度",
+    },
+    design: {
+      experience: "设计经验",
+      project_depth: "体系与专业力",
+      impact: "体验与转化提升",
+      originality: "作品真实度",
+    },
+    sales_bd: {
+      experience: "行业与客群经验",
+      project_depth: "销售方法与成单深度",
+      impact: "业绩与达成率",
+      originality: "业绩归属真实度",
+    },
+    marketing_ops: {
+      experience: "渠道与领域经验",
+      project_depth: "策略与复盘深度",
+      impact: "ROI 与转化产出",
+      originality: "实操归属度",
+    },
+    general: {
+      experience: "岗位匹配经验",
+      project_depth: "专业与流程深度",
+      impact: "降本增效成果",
+      originality: "履历可信度",
+    },
+  },
+};
 
 const STORAGE_KEY = "hirepilot_locale";
 
@@ -21,87 +137,139 @@ export const JD_PRESETS: Record<
   Record<JdPresetKey, { label: string; title: string; jd: string }>
 > = {
   en: {
-    ai_fullstack: {
-      label: "AI Full-Stack",
-      title: "AI Full-Stack & Agent Engineer",
+    engineering: {
+      label: "Engineering & AI",
+      title: "AI & Backend Software Engineer",
       jd: `Requirements:
-- Strong foundation in Python (FastAPI) or Java (Spring Boot) and TypeScript (Next.js 15).
-- Hands-on experience building LLM Agents (LangGraph / MCP / Reflection / Memory) or Hybrid RAG (BM25 + pgvector / reranking).
-- Solid grasp of Redis (Streams / Lua), Kafka, async concurrency, Docker, and automated testing (PyTest / Testcontainers).
-- Quantifiable engineering impact (latency, throughput, retrieval accuracy, cost reduction) strongly preferred.
+- Strong foundation in Python (FastAPI) or Java/Go and SQL (PostgreSQL / Redis).
+- Hands-on experience building production APIs, async workflows, Docker, and automated testing.
+- Quantifiable engineering impact (latency, throughput, reliability, cost reduction) strongly preferred.
 Red Flags:
-- Pure CRUD / tutorial clones without concurrency, eval, or architectural depth.
+- Pure CRUD / tutorial clones without concurrency, tests, or architectural depth.
 - Unverified buzzwords without concrete engineering metrics.`,
     },
-    backend_distributed: {
-      label: "Distributed Backend",
-      title: "High-Concurrency Distributed Backend Engineer",
+    product: {
+      label: "Product",
+      title: "Senior Product Manager",
       jd: `Requirements:
-- Proficient in Java 17 (Spring Boot 3) or Go/Python with deep MySQL & Redis engineering experience.
-- Experience designing idempotent APIs, distributed locks, double-entry/transactional consistency, and Kafka event pipelines.
-- Load testing and observability experience (k6 / Prometheus / Grafana / Testcontainers).
+- 3+ years owning end-to-end product roadmap, discovery, PRD, and cross-functional launches.
+- Strong analytical foundation with A/B testing, retention, funnel conversion, and SQL/metrics literacy.
+- Proven business impact backed by baseline vs. post-launch data.
 Red Flags:
-- Toy coursework projects without deadlock prevention, concurrency tests, or SLA benchmarks.`,
+- Wireframing or task handoff only with no end-to-end ownership or outcome review.
+- Grand revenue claims lacking attribution or baseline evidence.`,
     },
-    rag_llm: {
-      label: "RAG / LLM Systems",
-      title: "LLM & Hybrid RAG Systems Engineer",
+    design: {
+      label: "Design & UX",
+      title: "Senior Product Designer (UI/UX)",
       jd: `Requirements:
-- Deep experience in document parsing, semantic chunking, BM25 + pgvector HNSW hybrid retrieval, RRF, and cross-encoder reranking.
-- Experience with grounded evaluation harnesses, prompt-injection defense, and model failover routing / circuit breakers.
+- Strong portfolio demonstrating end-to-end UI/UX problem solving in Figma and production design systems.
+- Fluency in accessibility (WCAG), responsive layouts, usability testing, and engineering collaboration.
+- Measurable UX improvements (task completion, conversion, error reduction) preferred.
 Red Flags:
-- Prompt-only wrappers lacking retrieval evaluation, hallucination checks, or latency optimization.`,
+- No portfolio link or missing design rationale explaining trade-offs.
+- Purely decorative mockups without usability validation or shipped impact.`,
     },
-    frontend_ts: {
-      label: "Product Frontend",
-      title: "TypeScript & AI Interface Engineer",
+    sales_bd: {
+      label: "Sales & BD",
+      title: "Enterprise Account Executive",
       jd: `Requirements:
-- Proficient in React 19, Next.js 15 App Router, TypeScript, Tailwind CSS, and streaming SSE/WebSocket state management.
-- Experience crafting high-density data tables, data visualizations (Recharts), and accessible multi-step workflows.
+- 4+ years closing B2B enterprise accounts with disciplined methodology (MEDDIC / BANT / CRM).
+- Documented individual quota attainment (100%+), average deal size, ARR pipeline, and renewal/expansion record.
+- Proven executive-level negotiation and multi-threaded account management.
 Red Flags:
-- Unstyled boilerplate templates lacking state resilience, error handling, or performance discipline.`,
+- Citing team-wide revenue without individual quota attribution.
+- Relationship buzzwords with zero deal size, cycle, or win-rate metrics.`,
+    },
+    marketing_ops: {
+      label: "Marketing & Ops",
+      title: "Growth & Marketing Operations Lead",
+      jd: `Requirements:
+- Proven ownership of multi-channel growth campaigns, lifecycle CRM, content, or paid acquisition.
+- Fluent in ROI, ROAS, CAC/LTV, funnel conversion, retention cohorts, and experiment attribution.
+- Track record scaling qualified pipeline or GMV with disciplined budget tracking.
+Red Flags:
+- Listing campaigns with only vanity metrics (views/impressions) and no ROI or conversion tie-in.
+- Generic execution checklists without measurable growth results.`,
+    },
+    general: {
+      label: "General / HR",
+      title: "HRBP & People Operations Partner",
+      jd: `Requirements:
+- 3+ years supporting recruiting, onboarding, performance calibration, or business operations.
+- Strong process design (SOP), cross-functional stakeholder alignment, and policy compliance skills.
+- Measurable efficiency gains (time-to-hire, retention, SLA adherence, or cost reduction) preferred.
+Red Flags:
+- Copying generic job-description duties with no concrete individual outcomes.
+- Vague claims lacking scope, team size, or quantified results.`,
     },
   },
   zh: {
-    ai_fullstack: {
-      label: "AI 全栈",
-      title: "AI 全栈与 Agent 工程研发工程师",
+    engineering: {
+      label: "研发与技术",
+      title: "AI 与后端开发工程师",
       jd: `岗位要求：
-- 扎实的 Python (FastAPI) 或 Java (Spring Boot) 与 TypeScript (Next.js 15) 全栈开发基础。
-- 具备大模型 Agent（LangGraph / MCP / Reflection / Memory）或混合检索 RAG（BM25 + pgvector / 重排）实战经验。
-- 熟悉 Redis (Streams / Lua)、Kafka、异步并发控制、Docker 及自动化测试（PyTest / Testcontainers）。
-- 具备可量化的工程性能收益（耗时、吞吐、召回率、成本下降）优先。
+- 扎实的 Python (FastAPI) 或 Java/Go 与 PostgreSQL / Redis 开发基础。
+- 具备生产级接口、异步队列、Docker 及自动化测试实战经验。
+- 具备可量化的工程收益（延迟、吞吐、稳定性、成本下降）优先。
 扣分红线：
-- 无并发、评测或架构深度的纯 CRUD / 图书管理系统 / 教程套壳项目。
+- 无并发、测试或架构深度的纯 CRUD / 教程套壳项目。
 - 堆砌技术名词但缺少真实指标支撑的简历。`,
     },
-    backend_distributed: {
-      label: "高并发后端",
-      title: "高并发分布式后端开发工程师",
+    product: {
+      label: "产品经理",
+      title: "高级产品经理",
       jd: `岗位要求：
-- 熟练掌握 Java 17 (Spring Boot 3) 或 Go/Python，具备扎实的 MySQL 事务隔离与 Redis Lua 实战经验。
-- 理解分布式幂等校验、防超扣/防死锁锁序设计、Kafka 批量持久化与对账一致性保障。
-- 具备 Testcontainers 集成测试、k6 压测与 Prometheus/Grafana 可观测性经验。
+- 3 年以上端到端产品规划经验，具备需求调研、PRD 设计与跨团队上线闭环能力。
+- 熟悉数据驱动方法论（漏斗分析、留存、转化率、A/B 测试、商业化）。
+- 能提供上线前后基数对比与可归因业务增长成果者优先。
 扣分红线：
-- 仅停留在单表增删改查、缺乏并发安全测试与性能压测数据的校园 demo。`,
+- 仅负责画原型或写文档，缺少端到端负责与上线结果复盘。
+- 缺少基数与个人贡献拆解的宏大增长宣称。`,
     },
-    rag_llm: {
-      label: "RAG / 大模型",
-      title: "大模型应用与 Hybrid RAG 工程师",
+    design: {
+      label: "设计与体验",
+      title: "高级产品设计师 (UI/UX)",
       jd: `岗位要求：
-- 熟悉复杂版面 PDF/DOCX 解析、语义分块、BM25 + pgvector HNSW 混合检索（RRF + 重排）。
-- 具备可复现的离线/在线评测闭环经验，关注幻觉率抑制、提示词注入隔离与分级路由熔断。
+- 拥有高质量作品集，熟练使用 Figma 搭建设计规范与组件库并推动线上还原。
+- 掌握可用性测试、无障碍规范、响应式布局与跨平台体验一致性。
+- 能结合转化率、任务完成率或留存提升验证设计价值者优先。
 扣分红线：
-- 仅做简单 API 转发套壳，缺少检索评测集与可靠性护栏设计。`,
+- 无作品集链接或缺少设计推导与取舍逻辑。
+- 停留在静态视觉装饰，缺乏可用性验证与业务结果。`,
     },
-    frontend_ts: {
-      label: "产品前端",
-      title: "TypeScript 与 AI 交互前端工程师",
+    sales_bd: {
+      label: "销售与商务",
+      title: "大客户销售经理 (Enterprise Sales)",
       jd: `岗位要求：
-- 精通 React 19、Next.js 15、TypeScript、Tailwind CSS 与 SSE 流式实时状态同步。
-- 具备高密度数据表格、可视化图表（Recharts）与严谨的错误处理、键盘无障碍交互工程能力。
+- 4 年以上 B2B 大客户拓客与成交经验，熟悉规范化商机管理与 CRM 流程。
+- 具备明确的个人业绩达成率（Quota 100%+）、客单价、续约增购与回款记录。
+- 具备高层谈判、复杂决策链突破及跨团队协同拿单能力。
 扣分红线：
-- 停留在静态模板拼凑，缺少异步流状态恢复与工程健壮性意识。`,
+- 仅引用团队总业绩，未明确个人贡献与独立成交归属。
+- 空谈人脉资源，缺少客单价、周期、赢单率等可核验数据。`,
+    },
+    marketing_ops: {
+      label: "市场与运营",
+      title: "增长与市场运营负责人",
+      jd: `岗位要求：
+- 具备多渠道获客、内容增长、用户生命周期运营或活动操盘实战经验。
+- 精通 ROI、ROAS、CAC/LTV、转化漏斗、留存与 GMV 等指标体系。
+- 能给出清晰的预算投入、渠道归因与可复用的增长复盘结论。
+扣分红线：
+- 仅停留在曝光/阅读量等虚荣指标，缺乏线索、ROI 或转化关联。
+- 只有执行流水账，缺少量化效果与复盘优化。`,
+    },
+    general: {
+      label: "通用 / 职能",
+      title: "HRBP 与组织运营伙伴",
+      jd: `岗位要求：
+- 3 年以上招聘、入职、绩效薪酬或业务运营支持经验。
+- 具备清晰的流程规范建设（SOP）、跨部门沟通推进与合规风控意识。
+- 能提供招聘周期缩短、留存提升、降本增效等量化成果者优先。
+扣分红线：
+- 照搬岗位职责描述，缺少具体个人产出与改进结果。
+- 表述空泛、缺乏业务规模或数据支撑。`,
     },
   },
 };
@@ -384,14 +552,14 @@ export const MESSAGES = {
     analyticsBatchAvgLabel: "Avg Score",
     analyticsNoBatchTrend: "Run or seed a screening batch to see cross-batch trends.",
     viewDetailsBtn: "View",
-    authBadge: "Technical Recruiting Workbench",
-    authHeroTitle: "Screen engineering talent with verifiable evidence.",
+    authBadge: "Evidence-First Recruiting",
+    authHeroTitle: "Hire stronger talent across every role.",
     authHeroSubtitle:
-      "Evaluate candidate batches against role rubrics, inspect verbatim resume quotes alongside GitHub signals, and calibrate decisions across your hiring team.",
+      "Evaluate engineering, product, design, sales, and operations resumes against role-specific rubrics—backed by verbatim quotes and team calibration.",
     authHighlights: [
-      "Private batch leaderboards, ATS stages, and isolated Calibration Memory",
-      "LangGraph 4-node agent trace + verbatim resume quote & GitHub MCP check",
-      "1-click Guest Sandbox for instant trial, upgradable anytime without data loss",
+      "Private leaderboards, pipeline stages, and team calibration memory",
+      "Verbatim resume evidence highlighting and credibility checks",
+      "Instant Guest Sandbox—upgrade to an email account anytime without losing data",
     ],
     authTabLogin: "Sign In",
     authTabRegister: "Create Account",
@@ -961,14 +1129,14 @@ export const MESSAGES = {
     analyticsBatchAvgLabel: "批次均分",
     analyticsNoBatchTrend: "运行评估批次后将在此展示跨批次分数趋势。",
     viewDetailsBtn: "查看",
-    authBadge: "技术招聘评估工作台",
-    authHeroTitle: "以可核验的工程证据，精准筛选技术人才。",
+    authBadge: "全岗位智能招聘工作台",
+    authHeroTitle: "用可核验的证据，为每个岗位选对人。",
     authHeroSubtitle:
-      "基于岗位评分准则批量排序候选人，逐字核对简历论据与 GitHub 开源轨迹，并在招聘团队内持续沉淀校准标准。",
+      "覆盖研发、产品、设计、销售、运营与职能岗位，基于岗位标准自动评估简历、标注原文论据，并在团队内沉淀统一用人标准。",
     authHighlights: [
-      "独立隔离的评估历史、全局人才库与 pgvector 人工校准记忆",
-      "LangGraph 四节点链路追踪 + 原文逐字高亮 + GitHub MCP 防 SSRF 核验",
-      "一键生成独立游客沙盒立即体验，支持随时绑定邮箱无损转正",
+      "独立隔离的候选人排行榜、招聘流程看板与团队校准记忆",
+      "简历原文逐字高亮核验、风险提示与结构化面试评估卡",
+      "一键进入游客沙盒免费体验，随时绑定邮箱无损保留全部数据",
     ],
     authTabLogin: "登录账号",
     authTabRegister: "注册新账号",
@@ -1366,6 +1534,8 @@ interface I18nContextValue {
   formatPipelineStage: (stage?: string | null) => string;
   formatBatchStatus: (status?: string | null) => string;
   formatDimension: (key?: string | null) => string;
+  formatDimensionForFamily: (key?: string | null, family?: string | null) => string;
+  formatJobFamily: (family?: string | null) => string;
   formatTier: (tier?: string | null) => string;
 }
 
@@ -1446,6 +1616,29 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     [locale]
   );
 
+  const formatJobFamily = useCallback(
+    (family?: string | null) => {
+      const key = (family || "engineering") as JobFamily;
+      return JOB_FAMILY_LABELS[locale][key] ?? JOB_FAMILY_LABELS[locale].general;
+    },
+    [locale]
+  );
+
+  const formatDimensionForFamily = useCallback(
+    (key?: string | null, family?: string | null) => {
+      if (!key) return locale === "zh" ? "证据" : "Evidence";
+      const fam = ((family || "engineering") as JobFamily) in DIMENSION_LABELS_BY_FAMILY[locale]
+        ? ((family || "engineering") as JobFamily)
+        : "engineering";
+      return (
+        DIMENSION_LABELS_BY_FAMILY[locale][fam][key] ??
+        DIMENSION_LABELS[locale][key] ??
+        key.replace(/_/g, " ")
+      );
+    },
+    [locale]
+  );
+
   const formatTier = useCallback(
     (tier?: string | null) => {
       if (!tier) return "-";
@@ -1464,6 +1657,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       formatPipelineStage,
       formatBatchStatus,
       formatDimension,
+      formatDimensionForFamily,
+      formatJobFamily,
       formatTier,
     }),
     [
@@ -1474,6 +1669,8 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       formatPipelineStage,
       formatBatchStatus,
       formatDimension,
+      formatDimensionForFamily,
+      formatJobFamily,
       formatTier,
     ]
   );

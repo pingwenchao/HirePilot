@@ -38,7 +38,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h2 className="text-[17px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {t.networkErrorRetryTitle}
           </h2>
           <p className="text-[14px] leading-[1.55] text-[var(--hp-text-secondary)]">
@@ -107,14 +107,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         {/* Left: Editorial Headline + 3-Stat Proof Strip + Specimen Card */}
         <div className="space-y-6 lg:col-span-7">
           <div className="space-y-3.5">
-            <div className="inline-flex items-center gap-2 rounded-full bg-[var(--hp-accent-soft)] px-3 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--hp-accent)]">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[var(--hp-accent-soft)] px-3 py-1 text-[13px] font-semibold tracking-[0.04em] text-[var(--hp-accent)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--hp-accent)]" />
               <span>{t.authBadge}</span>
             </div>
-            <h1 className="max-w-2xl text-[30px] font-semibold leading-[1.14] tracking-[-0.03em] text-[var(--hp-text-primary)] sm:text-[38px]">
+            <h1 className="max-w-2xl text-[28px] font-semibold leading-[1.14] tracking-[-0.03em] text-[var(--hp-text-primary)] sm:text-[34px]">
               {t.authHeroTitle}
             </h1>
-            <p className="max-w-xl text-[14px] leading-[1.6] text-[var(--hp-text-secondary)] sm:text-[15px]">
+            <p className="max-w-xl text-[14px] leading-[1.6] text-[var(--hp-text-secondary)] sm:text-[14px]">
               {t.authHeroSubtitle}
             </p>
           </div>
@@ -122,26 +122,26 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           {/* 3-Stat Proof Strip */}
           <div className="grid grid-cols-3 gap-4 border-y border-[var(--hp-border-subtle)] py-4">
             <div className="space-y-0.5">
-              <div className="font-mono text-[18px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
+              <div className="font-mono text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
                 0.0%
               </div>
-              <div className="text-[11px] leading-[1.35] text-[var(--hp-text-tertiary)]">
+              <div className="text-[13px] leading-[1.35] text-[var(--hp-text-tertiary)]">
                 {locale === "zh" ? "无依据幻觉率" : "Ungrounded Hallucinations"}
               </div>
             </div>
             <div className="space-y-0.5">
-              <div className="font-mono text-[18px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
+              <div className="font-mono text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
                 -81%
               </div>
-              <div className="text-[11px] leading-[1.35] text-[var(--hp-text-tertiary)]">
+              <div className="text-[13px] leading-[1.35] text-[var(--hp-text-tertiary)]">
                 {locale === "zh" ? "分级路由成本降幅" : "Tiered LLM Cost Savings"}
               </div>
             </div>
             <div className="space-y-0.5">
-              <div className="font-mono text-[18px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
+              <div className="font-mono text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--hp-text-primary)]">
                 4-Node
               </div>
-              <div className="text-[11px] leading-[1.35] text-[var(--hp-text-tertiary)]">
+              <div className="text-[13px] leading-[1.35] text-[var(--hp-text-tertiary)]">
                 {locale === "zh" ? "多智能体核验流水线" : "LangGraph + MCP Pipeline"}
               </div>
             </div>
@@ -175,7 +175,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             <div className="rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-card-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hp-border-subtle)] pb-3.5">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="font-mono text-[12px] font-medium text-[var(--hp-text-tertiary)]">
+                  <span className="font-mono text-[13px] font-medium text-[var(--hp-text-tertiary)]">
                     {isVerified ? "#01" : "#04"}
                   </span>
                   <span className="truncate text-[14px] font-semibold text-[var(--hp-text-primary)]">
@@ -184,7 +184,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.04em] ${
+                    className={`rounded-full px-2 py-0.5 font-mono text-[13px] font-semibold tracking-[0.04em] ${
                       isVerified
                         ? "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
                         : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
@@ -193,7 +193,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     {isVerified ? "S-TIER" : "C-TIER"}
                   </span>
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ${
                       isVerified
                         ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                         : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
@@ -207,7 +207,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     <span>{isVerified ? t.specimenVerifiedTag : t.specimenFlaggedTag}</span>
                   </span>
                   <span
-                    className={`rounded-lg px-2.5 py-0.5 font-mono text-[15px] font-semibold tabular-nums tracking-[-0.02em] ${
+                    className={`rounded-lg px-2.5 py-0.5 font-mono text-[14px] font-semibold tabular-nums tracking-[-0.02em] ${
                       isVerified
                         ? "bg-[var(--hp-action-bg)] text-[var(--hp-action-fg)]"
                         : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
@@ -222,7 +222,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               <div className="mt-4 space-y-2.5">
                 {activeDims.map((dim) => (
                   <div key={dim.label} className="flex items-center gap-3">
-                    <span className="w-24 shrink-0 truncate text-[12px] text-[var(--hp-text-secondary)] sm:w-28">
+                    <span className="w-24 shrink-0 truncate text-[13px] text-[var(--hp-text-secondary)] sm:w-28">
                       {dim.label}
                     </span>
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--hp-bg-subtle)]">
@@ -233,7 +233,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                         style={{ width: `${dim.pct}%` }}
                       />
                     </div>
-                    <span className="w-10 shrink-0 text-right font-mono text-[12px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                    <span className="w-10 shrink-0 text-right font-mono text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                       {dim.val}
                     </span>
                   </div>
@@ -250,7 +250,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                   {isVerified ? `“${t.specimenQuote}”` : t.specimenFlaggedQuote}
                 </p>
                 <div
-                  className={`mt-1.5 font-mono text-[11px] font-medium ${
+                  className={`mt-1.5 font-mono text-[13px] font-medium ${
                     isVerified ? "text-[var(--hp-success-fg)]" : "text-[var(--hp-danger-fg)]"
                   }`}
                 >
@@ -267,14 +267,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
             {/* Interactive Contrast Switcher Strip */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2 shadow-card-sm">
-              <span className="text-[12px] font-medium text-[var(--hp-text-tertiary)]">
+              <span className="text-[13px] font-medium text-[var(--hp-text-tertiary)]">
                 {t.specimenHeaderLabel}
               </span>
               <div className="inline-flex rounded-lg bg-[var(--hp-bg-subtle)] p-0.5">
                 <button
                   type="button"
                   onClick={() => setSpecimenMode("verified")}
-                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition ${
+                  className={`rounded-md px-2.5 py-1 font-mono text-[13px] font-medium transition ${
                     isVerified
                       ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                       : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -285,7 +285,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setSpecimenMode("flagged")}
-                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition ${
+                  className={`rounded-md px-2.5 py-1 font-mono text-[13px] font-medium transition ${
                     !isVerified
                       ? "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)] shadow-sm"
                       : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -302,14 +302,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             {t.landingPillars.map((pillar) => (
               <div key={pillar.code} className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] font-medium text-[var(--hp-accent)]">
+                  <span className="font-mono text-[13px] font-medium text-[var(--hp-accent)]">
                     {pillar.code}
                   </span>
                   <span className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
                     {pillar.title}
                   </span>
                 </div>
-                <p className="text-[12px] leading-[1.5] text-[var(--hp-text-secondary)]">
+                <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                   {pillar.desc}
                 </p>
               </div>
@@ -347,14 +347,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          <p className="mb-5 text-[12px] leading-[1.5] text-[var(--hp-text-secondary)]">
+          <p className="mb-5 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
             {mode === "login" ? t.authCardSubtitleLogin : t.authCardSubtitleRegister}
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === "register" && (
               <div>
-                <label className="mb-1.5 block text-[12px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
+                <label className="mb-1.5 block text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
                   {t.authNameLabel}
                 </label>
                 <input
@@ -370,7 +370,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
+              <label className="mb-1.5 block text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.authEmailLabel}
               </label>
               <input
@@ -384,7 +384,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
+              <label className="mb-1.5 block text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.authPasswordLabel}
               </label>
               <input
@@ -416,7 +416,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
             </button>
           </form>
 
-          <div className="my-5 flex items-center gap-3 text-[12px] leading-[1.4] text-[var(--hp-text-tertiary)]">
+          <div className="my-5 flex items-center gap-3 text-[13px] leading-[1.4] text-[var(--hp-text-tertiary)]">
             <div className="h-px flex-1 bg-[var(--hp-border-subtle)]" />
             <span>{t.authOrDivider}</span>
             <div className="h-px flex-1 bg-[var(--hp-border-subtle)]" />
@@ -436,7 +436,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               )}
               <span>{t.authGuestBtn}</span>
             </button>
-            <p className="text-[12px] leading-[1.45] text-[var(--hp-text-tertiary)]">
+            <p className="text-[13px] leading-[1.45] text-[var(--hp-text-tertiary)]">
               {t.authGuestHint}
             </p>
           </div>
@@ -449,14 +449,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     <div className="space-y-6">
       {user.role === "guest" && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-4 py-2.5 shadow-card-sm">
-          <div className="inline-flex min-w-0 items-center gap-2 text-[12px] leading-[1.4] text-[var(--hp-text-secondary)]">
+          <div className="inline-flex min-w-0 items-center gap-2 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--hp-accent)]" />
             <span>{t.guestBannerText(user.quota.batches_used, user.quota.max_batches)}</span>
           </div>
           <button
             type="button"
             onClick={() => setShowUpgradeModal(true)}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[12px] font-medium leading-[1.4] text-[var(--hp-action-fg)] transition hover:opacity-90"
+            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[13px] font-medium leading-[1.4] text-[var(--hp-action-fg)] transition hover:opacity-90"
           >
             <span>{t.guestUpgradeBtn}</span>
             <ArrowRight className="h-3 w-3" />

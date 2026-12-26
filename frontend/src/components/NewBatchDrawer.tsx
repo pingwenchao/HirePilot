@@ -11,7 +11,6 @@ import {
   Loader2,
   Search,
   SlidersHorizontal,
-  Sparkles,
   UploadCloud,
   Users,
   X,
@@ -20,6 +19,7 @@ import { useToast } from "@/components/ToastProvider";
 import {
   CustomWeights,
   JdLintResponse,
+  JobFamily,
   JobTemplateItem,
   createBatch,
   createBatchFromTalentPool,
@@ -32,16 +32,11 @@ import {
   semanticSearchCandidates,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { JD_PRESETS, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
+import { JD_PRESETS, JOB_FAMILIES, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
 import { useWorkspace } from "@/lib/workspace";
 
 const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
-const PRESET_KEYS: JdPresetKey[] = [
-  "ai_fullstack",
-  "backend_distributed",
-  "rag_llm",
-  "frontend_ts",
-];
+const PRESET_KEYS: JdPresetKey[] = [...JOB_FAMILIES];
 const DEFAULT_WEIGHTS: CustomWeights = {
   experience: 30,
   project_depth: 30,
@@ -96,13 +91,13 @@ export function NewBatchDrawer({
 }: Props) {
   const { user, refreshUser } = useAuth();
   const { activeWorkspace, canWrite } = useWorkspace();
-  const { locale, t, formatDimension } = useI18n();
+  const { locale, t, formatDimensionForFamily } = useI18n();
   const { toast } = useToast();
 
-  const [selectedPreset, setSelectedPreset] = useState<JdPresetKey>("ai_fullstack");
+  const [selectedPreset, setSelectedPreset] = useState<JdPresetKey>("engineering");
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
-  const [jobTitle, setJobTitle] = useState<string>(JD_PRESETS.en.ai_fullstack.title);
-  const [jdText, setJdText] = useState<string>(JD_PRESETS.en.ai_fullstack.jd);
+  const [jobTitle, setJobTitle] = useState<string>(JD_PRESETS.en.engineering.title);
+  const [jdText, setJdText] = useState<string>(JD_PRESETS.en.engineering.jd);
 
   const [savedTemplates, setSavedTemplates] = useState<JobTemplateItem[]>([]);
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
@@ -342,6 +337,7 @@ export function NewBatchDrawer({
           source_task_ids: selectedPoolIds,
           weights_json: normalized ? JSON.stringify(normalized) : undefined,
           blind_mode: blindMode,
+          job_family: selectedPreset as JobFamily,
         });
         setSelectedPoolIds([]);
         refreshUser().catch(() => {});
@@ -389,7 +385,14 @@ export function NewBatchDrawer({
     setQuotaBlocked(false);
     try {
       const normalized = weightsModified ? normalizeWeightsTo100(weights) : null;
-      const res = await createBatch(jobTitle.trim(), jdText.trim(), uploadFiles, normalized, blindMode);
+      const res = await createBatch(
+        jobTitle.trim(),
+        jdText.trim(),
+        uploadFiles,
+        normalized,
+        blindMode,
+        selectedPreset as JobFamily
+      );
       setFiles([]);
       setPasteContent("");
       refreshUser().catch(() => {});
@@ -423,10 +426,10 @@ export function NewBatchDrawer({
       >
         <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 py-4 sm:px-6 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.newBatchDrawerTitle}
             </h2>
-            <p className="text-[12px] leading-[1.45] text-[#71717A] dark:text-[#A1A1AA]">
+            <p className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
               {t.newBatchDrawerSubtitle}
             </p>
           </div>
@@ -450,7 +453,7 @@ export function NewBatchDrawer({
                 <button
                   type="button"
                   onClick={() => openAccountSettingsModal(quotaTabTarget)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#18181B] dark:bg-[#FAFAFA] dark:text-[#09090B]"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
                   <span>{quotaActionLabel}</span>
@@ -462,7 +465,7 @@ export function NewBatchDrawer({
           {/* Role & JD */}
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+              <span className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                 {t.sectionRoleJd}
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -471,7 +474,7 @@ export function NewBatchDrawer({
                     key={key}
                     type="button"
                     onClick={() => handleSelectPreset(key)}
-                    className={`rounded-lg px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-lg px-2.5 py-1 text-[13px] leading-[1.4] font-medium transition ${
                       selectedPreset === key && !selectedTemplateId
                         ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                         : "bg-[#F4F4F5] text-[#52525B] hover:text-[#09090B] dark:bg-white/[0.08] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -485,14 +488,14 @@ export function NewBatchDrawer({
 
             {savedTemplates.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                <div className="text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                   {t.myTemplatesLabel}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {savedTemplates.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[13px] leading-[1.4] font-medium transition ${
                         selectedTemplateId === tpl.id
                           ? "border-[#09090B] bg-[#09090B]/[0.06] text-[#09090B] dark:border-[#FAFAFA] dark:bg-white/[0.1] dark:text-[#FAFAFA]"
                           : "border-black/[0.08] bg-white text-[#09090B] dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA]"
@@ -520,7 +523,7 @@ export function NewBatchDrawer({
             )}
 
             <div>
-              <label className="mb-1.5 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              <label className="mb-1.5 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                 {t.labelJobTitle}
               </label>
               <input
@@ -535,7 +538,7 @@ export function NewBatchDrawer({
 
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <label className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                <label className="text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                   {t.labelJdAndRedFlags}
                 </label>
                 <div className="flex items-center gap-3">
@@ -547,9 +550,10 @@ export function NewBatchDrawer({
                       setJdLintQuotaBlocked(false);
                       try {
                         const res = await lintBatchJd({
-                          job_title: jobTitle.trim() || "Software Engineer",
+                          job_title: jobTitle.trim() || "Role",
                           jd_text: jdText.trim(),
                           locale,
+                          job_family: selectedPreset as JobFamily,
                         });
                         setJdLint(res);
                         setJdImprovedDraft(res.improved_jd);
@@ -565,19 +569,19 @@ export function NewBatchDrawer({
                         setLintingJd(false);
                       }
                     }}
-                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[var(--hp-accent)] hover:underline disabled:opacity-45"
+                    className="inline-flex items-center gap-1 text-[13px] leading-[1.4] font-medium text-[var(--hp-accent)] hover:underline disabled:opacity-45"
                   >
                     {lintingJd ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <Check className="h-3.5 w-3.5" />
                     )}
                     <span>{locale === "zh" ? "JD 体检" : "Check JD"}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowSaveTemplate((prev) => !prev)}
-                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
+                    className="inline-flex items-center gap-1 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5" />
                     <span>{t.saveTemplateToggle}</span>
@@ -597,7 +601,7 @@ export function NewBatchDrawer({
                     type="button"
                     disabled={savingTemplate || !templateName.trim()}
                     onClick={handleSaveTemplate}
-                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#09090B] px-3.5 text-[12px] font-medium text-white disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#09090B] px-3.5 text-[13px] font-medium text-white disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   >
                     {savingTemplate && <Loader2 className="h-3 w-3 animate-spin" />}
                     <span>{t.templateSaveBtn}</span>
@@ -612,14 +616,14 @@ export function NewBatchDrawer({
               />
 
               {jdLintQuotaBlocked && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
                   <span>{t.quotaUnlockCtaDesc}</span>
                   <button
                     type="button"
                     onClick={() =>
                       openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-2.5 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-2.5 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                   >
                     <KeyRound className="h-3 w-3" />
                     <span>{user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}</span>
@@ -635,7 +639,7 @@ export function NewBatchDrawer({
                         {locale === "zh" ? "JD 清晰度评分" : "JD Specificity Score"}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[12px] font-semibold ${
+                        className={`rounded-full px-2 py-0.5 font-mono text-[13px] font-semibold ${
                           jdLint.overall_score >= 75
                             ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                             : jdLint.overall_score >= 45
@@ -649,7 +653,7 @@ export function NewBatchDrawer({
                     <button
                       type="button"
                       onClick={() => setJdLint(null)}
-                      className="text-[12px] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                      className="text-[13px] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
                     >
                       {locale === "zh" ? "收起" : "Dismiss"}
                     </button>
@@ -661,12 +665,12 @@ export function NewBatchDrawer({
                         key={dim.key}
                         className="rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <div className="flex items-center justify-between gap-2 text-[13px]">
                           <span className="font-medium text-[var(--hp-text-primary)]">
                             {dim.label}
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            className={`rounded px-1.5 py-0.5 font-mono text-[13px] font-semibold ${
                               dim.status === "strong"
                                 ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                                 : dim.status === "partial"
@@ -677,7 +681,7 @@ export function NewBatchDrawer({
                             {dim.score}/{dim.max_score}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                        <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           {dim.suggestion}
                         </p>
                       </div>
@@ -685,14 +689,14 @@ export function NewBatchDrawer({
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-[var(--hp-text-secondary)]">
+                    <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                       {locale === "zh" ? "建议优化版 JD（可编辑）" : "Suggested Improved JD (editable)"}
                     </div>
                     <textarea
                       rows={4}
                       value={jdImprovedDraft}
                       onChange={(e) => setJdImprovedDraft(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5 text-[12px] leading-[1.5] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                      className="w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5 text-[13px] leading-[1.5] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
                     />
                     <div className="flex justify-end">
                       <button
@@ -704,7 +708,7 @@ export function NewBatchDrawer({
                             locale === "zh" ? "已应用优化版 JD" : "Applied improved JD"
                           );
                         }}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-accent)] px-3 text-[12px] font-medium text-white hover:opacity-95"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-accent)] px-3 text-[13px] font-medium text-white hover:opacity-95"
                       >
                         <Check className="h-3.5 w-3.5" />
                         <span>{locale === "zh" ? "一键应用优化版" : "Apply Improved JD"}</span>
@@ -720,12 +724,12 @@ export function NewBatchDrawer({
               <button
                 type="button"
                 onClick={() => setShowCustomWeights((prev) => !prev)}
-                className="flex w-full items-center justify-between gap-2 text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]"
+                className="flex w-full items-center justify-between gap-2 text-[14px] leading-[1.4] font-medium text-[var(--hp-text-primary)]"
               >
                 <span className="flex min-w-0 flex-wrap items-center gap-2 text-left">
-                  <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#09090B] dark:text-[#FAFAFA]" />
+                  <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--hp-text-primary)]" />
                   <span>{t.customWeightsToggle}</span>
-                  <span className="tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                  <span className="tabular-nums text-[13px] text-[var(--hp-text-secondary)]">
                     ({normalizedWeights.experience}/{normalizedWeights.project_depth}/
                     {normalizedWeights.impact}/{normalizedWeights.originality})
                   </span>
@@ -739,7 +743,7 @@ export function NewBatchDrawer({
 
               {showCustomWeights && (
                 <div className="mt-3.5 space-y-3 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                     <span>{t.customWeightsHint}</span>
                     <button
                       type="button"
@@ -759,11 +763,11 @@ export function NewBatchDrawer({
                       >
                     ).map((key) => (
                       <div key={key} className="space-y-1">
-                        <div className="flex justify-between text-[12px] leading-[1.4]">
-                          <span className="text-[#09090B] dark:text-[#FAFAFA]">
-                            {formatDimension(key)}
+                        <div className="flex justify-between text-[13px] leading-[1.4]">
+                          <span className="text-[var(--hp-text-primary)]">
+                            {formatDimensionForFamily(key, selectedPreset)}
                           </span>
-                          <span className="tabular-nums font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          <span className="tabular-nums font-semibold text-[var(--hp-text-primary)]">
                             {normalizedWeights[key]}%
                           </span>
                         </div>
@@ -791,7 +795,7 @@ export function NewBatchDrawer({
                 <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
                   {locale === "zh" ? "匿名盲审模式（Blind Mode）" : "Anonymous Blind Screening"}
                 </div>
-                <div className="text-[11px] leading-[1.45] text-[var(--hp-text-secondary)]">
+                <div className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                   {locale === "zh"
                     ? "评估前自动脱敏姓名、邮箱、电话、院校、性别与年龄；榜单展示 Candidate #01，决策后可由 Owner 一键揭盲。"
                     : "Redacts name, email, phone, school, gender & age before scoring; shows Candidate #01 until Owner reveals."}
@@ -805,8 +809,8 @@ export function NewBatchDrawer({
               />
             </label>
             {user?.quota && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2 text-[12px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#111113]">
-                <span className="text-[#52525B] dark:text-[#A1A1AA]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2 text-[13px] leading-[1.4] dark:border-white/[0.08] dark:bg-[#111113]">
+                <span className="text-[var(--hp-text-secondary)]">
                   {activeWorkspace?.byok_enabled
                     ? `${t.wsHeaderTeamByok} · ${t.drawerByokUnlimited(50)}`
                     : user.quota.byok_unlocked
@@ -834,17 +838,17 @@ export function NewBatchDrawer({
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+              <span className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                 {t.sectionCandidateInput}
               </span>
               <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5 dark:bg-[#111113]">
                 <button
                   type="button"
                   onClick={() => setInputMode("files")}
-                  className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                     inputMode === "files"
                       ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                      : "text-[#71717A] dark:text-[#A1A1AA]"
+                      : "text-[var(--hp-text-secondary)]"
                   }`}
                 >
                   {t.tabUploadFiles}
@@ -852,10 +856,10 @@ export function NewBatchDrawer({
                 <button
                   type="button"
                   onClick={() => setInputMode("paste")}
-                  className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                     inputMode === "paste"
                       ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                      : "text-[#71717A] dark:text-[#A1A1AA]"
+                      : "text-[var(--hp-text-secondary)]"
                   }`}
                 >
                   {t.tabPasteText}
@@ -863,10 +867,10 @@ export function NewBatchDrawer({
                 <button
                   type="button"
                   onClick={() => setInputMode("pool")}
-                  className={`inline-flex items-center gap-1 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                     inputMode === "pool"
                       ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                      : "text-[#71717A] dark:text-[#A1A1AA]"
+                      : "text-[var(--hp-text-secondary)]"
                   }`}
                 >
                   <Users className="h-3 w-3" />
@@ -895,11 +899,11 @@ export function NewBatchDrawer({
                       : "border-black/15 bg-[#FAFAFA] hover:border-[#09090B] dark:border-white/15 dark:bg-[#111113] dark:hover:border-[#FAFAFA]"
                   }`}
                 >
-                  <UploadCloud className="mb-2 h-7 w-7 text-[#09090B] dark:text-[#FAFAFA]" />
-                  <p className="text-[14px] leading-[1.4] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                  <UploadCloud className="mb-2 h-7 w-7 text-[var(--hp-text-primary)]" />
+                  <p className="text-[14px] leading-[1.4] font-medium text-[var(--hp-text-primary)]">
                     {t.dropzonePrimary}
                   </p>
-                  <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                  <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                     {t.dropzoneSecondary}
                   </p>
                   <input
@@ -917,7 +921,7 @@ export function NewBatchDrawer({
 
                 {files.length > 0 && (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                    <div className="flex items-center justify-between text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                       <span>{t.filesStaged(files.length)}</span>
                       <button
                         type="button"
@@ -931,11 +935,11 @@ export function NewBatchDrawer({
                       {files.map((f, idx) => (
                         <div
                           key={`${f.name}-${idx}`}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 text-[12px] leading-[1.4] text-[#09090B] dark:border-white/[0.1] dark:bg-[#111113] dark:text-[#FAFAFA]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 text-[13px] leading-[1.4] text-[#09090B] dark:border-white/[0.1] dark:bg-[#111113] dark:text-[#FAFAFA]"
                         >
-                          <FileText className="h-3 w-3 shrink-0 text-[#71717A] dark:text-[#A1A1AA]" />
+                          <FileText className="h-3 w-3 shrink-0 text-[var(--hp-text-secondary)]" />
                           <span className="max-w-[160px] truncate">{f.name}</span>
-                          <span className="rounded bg-black/[0.06] px-1 text-[12px] font-medium text-[#71717A] dark:bg-white/[0.1] dark:text-[#A1A1AA]">
+                          <span className="rounded bg-black/[0.06] px-1 text-[13px] font-medium text-[#71717A] dark:bg-white/[0.1] dark:text-[#A1A1AA]">
                             {getFileBadge(f.name)}
                           </span>
                           <button
@@ -955,7 +959,7 @@ export function NewBatchDrawer({
             ) : inputMode === "paste" ? (
               <div className="space-y-3">
                 <div>
-                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                     {t.pasteNameLabel}
                   </label>
                   <input
@@ -967,7 +971,7 @@ export function NewBatchDrawer({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                     {t.pasteTextLabel}
                   </label>
                   <textarea
@@ -1006,7 +1010,7 @@ export function NewBatchDrawer({
                     type="button"
                     disabled={poolSearching || poolQuery.trim().length < 2}
                     onClick={() => handlePoolSearch()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-3 text-[12px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
                   >
                     {poolSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                     <span>{locale === "zh" ? "检索" : "Search"}</span>
@@ -1015,14 +1019,14 @@ export function NewBatchDrawer({
                     type="button"
                     disabled={poolSearching || !jobTitle.trim()}
                     onClick={() => handlePoolSearch(`${jobTitle} ${jdText.slice(0, 260)}`)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-accent-soft)] px-3 text-[12px] font-medium text-[var(--hp-accent)] hover:opacity-90 disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-accent-soft)] px-3 text-[13px] font-medium text-[var(--hp-accent)] hover:opacity-90 disabled:opacity-50"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Check className="h-3.5 w-3.5" />
                     <span>{locale === "zh" ? "自动召回 Top 5" : "Auto-Recall Top 5"}</span>
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between text-[12px] text-[var(--hp-text-secondary)]">
+                <div className="flex items-center justify-between text-[13px] text-[var(--hp-text-secondary)]">
                   <span>
                     {locale === "zh"
                       ? `已选 ${selectedPoolIds.length} 人（跳过重复 PDF 解析，直接按新 JD 复筛）`
@@ -1074,12 +1078,12 @@ export function NewBatchDrawer({
                               <div className="truncate text-[13px] font-medium text-[var(--hp-text-primary)]">
                                 {cand.filename}
                               </div>
-                              <div className="truncate text-[11px] text-[var(--hp-text-tertiary)]">
+                              <div className="truncate text-[13px] text-[var(--hp-text-tertiary)]">
                                 {cand.job_title}
                               </div>
                             </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[13px]">
                             {cand.match_score !== undefined && (
                               <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[var(--hp-accent)]">
                                 {cand.match_score.toFixed(0)}% match

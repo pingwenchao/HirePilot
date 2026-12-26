@@ -25,10 +25,10 @@ export default function GlobalErrorPage({
           <AlertTriangle className="h-5 w-5" />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
             {t.errorBoundaryTitle}
           </h1>
-          <p className="text-[14px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
+          <p className="text-[14px] leading-[1.5] text-[var(--hp-text-secondary)]">
             {error?.message || t.errorBoundaryDesc}
           </p>
         </div>

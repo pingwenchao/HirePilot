@@ -28,7 +28,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -303,12 +302,14 @@ export function CandidateDrawer({
   currentIndex,
   totalCount,
 }: Props) {
-  const { locale, t, formatDimension, formatTier, formatPipelineStage, formatStage } = useI18n();
+  const { locale, t, formatDimensionForFamily, formatTier, formatPipelineStage, formatStage } = useI18n();
   const { user, refreshUser } = useAuth();
   const { canWrite: workspaceCanWrite, activeRole: workspaceActiveRole } = useWorkspace();
   const { toast } = useToast();
 
   const [task, setTask] = useState<TaskDetail | null>(null);
+  const formatDimension = (k?: string | null) =>
+    formatDimensionForFamily(k, task?.job_family);
   const activeRole = task?.effective_role ?? workspaceActiveRole;
   const canWrite = task?.effective_role ? task.effective_role !== "viewer" : workspaceCanWrite;
   const [feedbackHistory, setFeedbackHistory] = useState<TaskFeedbackItem[]>([]);
@@ -878,7 +879,7 @@ export function CandidateDrawer({
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 {currentIndex !== undefined && totalCount !== undefined && (
-                  <span className="tabular-nums px-1.5 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <span className="tabular-nums px-1.5 text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                     {currentIndex + 1}/{totalCount}
                   </span>
                 )}
@@ -896,11 +897,11 @@ export function CandidateDrawer({
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+              <h2 className="truncate text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                 {task ? task.filename : error ? t.drawerLoadFailed : t.drawerLoading}
               </h2>
               {task && (
-                <p className="truncate tabular-nums text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                <p className="truncate tabular-nums text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                   {t.drawerSummary(
                     task.final_score !== null ? task.final_score.toFixed(1) : "-",
                     formatTier(task.model_tier_used),
@@ -921,7 +922,7 @@ export function CandidateDrawer({
                       type="button"
                       onClick={() => setShowShareModal(true)}
                       aria-label={t.shareBtn}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                     >
                       <Share2 className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">{t.shareBtn}</span>
@@ -930,7 +931,7 @@ export function CandidateDrawer({
                       type="button"
                       disabled={rerunning}
                       onClick={handleRerun}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#09090B] px-2.5 sm:px-3 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                     >
                       <RotateCcw className={`h-3.5 w-3.5 ${rerunning ? "animate-spin" : ""}`} />
                       <span>{rerunning ? t.rerunningBtn : t.rerunBtn}</span>
@@ -941,7 +942,7 @@ export function CandidateDrawer({
                   type="button"
                   onClick={handleCopyBrief}
                   aria-label={t.copyBriefBtn}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t.copyBriefBtn}</span>
@@ -950,7 +951,7 @@ export function CandidateDrawer({
                   type="button"
                   onClick={handleDownloadBrief}
                   aria-label={t.downloadBriefBtn}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 sm:px-3 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.08]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">{t.downloadBriefBtn}</span>
@@ -970,12 +971,12 @@ export function CandidateDrawer({
 
         {loading ? (
           <div className="flex flex-1 items-center justify-center">
-            <Loader2 className="h-6 w-6 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+            <Loader2 className="h-6 w-6 animate-spin text-[var(--hp-text-secondary)]" />
           </div>
         ) : error || !task ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 sm:p-8 text-center">
             <AlertTriangle className="h-8 w-8 text-rose-500" />
-            <p className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <p className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.drawerLoadFailed}
             </p>
             <p className="max-w-md text-[14px] leading-[1.5] text-rose-600 dark:text-rose-400">
@@ -1000,7 +1001,7 @@ export function CandidateDrawer({
                     { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
                     { key: "resume", label: t.drawerTabResume, icon: Search },
                     { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
-                    { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                    { key: "copilot", label: t.drawerTabCopilot, icon: MessageSquare },
                     {
                       key: "scorecard",
                       label: locale === "zh" ? "评分卡" : "Scorecard",
@@ -1015,7 +1016,7 @@ export function CandidateDrawer({
                       setMobilePane(key);
                       if (key !== "resume") setRightTab(key);
                     }}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                       mobilePane === key
                         ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                         : "text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -1026,7 +1027,7 @@ export function CandidateDrawer({
                   </button>
                 ))}
               </div>
-              <span className="shrink-0 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+              <span className="shrink-0 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {formatStage(task.status)}
               </span>
             </div>
@@ -1045,10 +1046,10 @@ export function CandidateDrawer({
                     <button
                       type="button"
                       onClick={() => setResumeTab("pdf")}
-                      className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      className={`rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                         resumeTab === "pdf"
                           ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
-                          : "text-[#71717A] dark:text-[#A1A1AA]"
+                          : "text-[var(--hp-text-secondary)]"
                       }`}
                     >
                       {t.tabPdfPreview}
@@ -1057,10 +1058,10 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setResumeTab("full")}
-                    className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                       resumeTab === "full"
                         ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
-                        : "text-[#71717A] dark:text-[#A1A1AA]"
+                        : "text-[var(--hp-text-secondary)]"
                     }`}
                   >
                     {t.tabFullResume}
@@ -1068,10 +1069,10 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setResumeTab("sections")}
-                    className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                    className={`rounded-md px-3 py-1 text-[13px] leading-[1.4] font-medium transition ${
                       resumeTab === "sections"
                         ? "bg-white text-[#09090B] shadow-sm dark:bg-[#18181B] dark:text-[#FAFAFA]"
-                        : "text-[#71717A] dark:text-[#A1A1AA]"
+                        : "text-[var(--hp-text-secondary)]"
                     }`}
                   >
                     {t.tabParsedSections}
@@ -1082,7 +1083,7 @@ export function CandidateDrawer({
                   <button
                     type="button"
                     onClick={() => setActiveQuote(null)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-300"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-0.5 text-[13px] leading-[1.4] font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-300"
                   >
                     <span>{t.clearHighlightBtn}</span>
                     <X className="h-3 w-3" />
@@ -1094,7 +1095,7 @@ export function CandidateDrawer({
                     href={taskFileUrl(task.id, pdfResourceToken)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
+                    className="inline-flex items-center gap-1 text-[13px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
                   >
                     <span>{t.openPdfNewTab}</span>
                     <ExternalLink className="h-3 w-3" />
@@ -1113,28 +1114,28 @@ export function CandidateDrawer({
                       />
                     ) : pdfTokenError ? (
                       <div className="flex h-40 flex-col items-center justify-center gap-2 rounded-xl border border-black/[0.08] bg-white px-4 text-center dark:border-white/[0.1] dark:bg-[#18181B]">
-                        <p className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="text-[13px] text-[var(--hp-text-secondary)]">
                           {t.pdfLoadErrorMsg}
                         </p>
                         <button
                           type="button"
                           onClick={() => setResumeTab("full")}
-                          className="rounded-lg bg-[#09090B] px-3 py-1 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                          className="rounded-lg bg-[#09090B] px-3 py-1 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                         >
                           {t.tabFullResume}
                         </button>
                       </div>
                     ) : (
                       <div className="flex h-40 items-center justify-center rounded-xl border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#18181B]">
-                        <Loader2 className="h-5 w-5 animate-spin text-[#71717A] dark:text-[#A1A1AA]" />
+                        <Loader2 className="h-5 w-5 animate-spin text-[var(--hp-text-secondary)]" />
                       </div>
                     )}
-                    <p className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                    <p className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                       {t.pdfFallbackHint}
                     </p>
                   </div>
                 ) : resumeTab === "full" ? (
-                  <pre className="whitespace-pre-wrap rounded-xl border border-black/[0.06] bg-white p-4 font-mono text-[12px] leading-[1.6] text-[#09090B] dark:border-white/[0.08] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+                  <pre className="whitespace-pre-wrap rounded-xl border border-black/[0.06] bg-white p-4 font-mono text-[13px] leading-[1.6] text-[#09090B] dark:border-white/[0.08] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                     {!rawText ? (
                       t.noRawText
                     ) : matchRange ? (
@@ -1160,7 +1161,7 @@ export function CandidateDrawer({
                         key={key}
                         className="rounded-xl border border-black/[0.06] bg-white p-4 dark:border-white/[0.08] dark:bg-[#18181B]"
                       >
-                        <div className="mb-2 text-[12px] leading-[1.4] font-semibold uppercase tracking-wider text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="mb-2 text-[13px] leading-[1.4] font-semibold uppercase tracking-wider text-[var(--hp-text-secondary)]">
                           {t.sectionLabels[key] || key}
                         </div>
                         {Array.isArray(val) ? (
@@ -1168,14 +1169,14 @@ export function CandidateDrawer({
                             {val.map((s, idx) => (
                               <span
                                 key={idx}
-                                className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
+                                className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[13px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
                               >
                                 {String(s)}
                               </span>
                             ))}
                           </div>
                         ) : (
-                          <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                          <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                             {String(val)}
                           </p>
                         )}
@@ -1200,7 +1201,7 @@ export function CandidateDrawer({
                     [
                       { key: "assessment", label: t.drawerTabAssessment, icon: FileText },
                       { key: "trace", label: t.drawerTabTrace, icon: GitBranch },
-                      { key: "copilot", label: t.drawerTabCopilot, icon: Sparkles },
+                      { key: "copilot", label: t.drawerTabCopilot, icon: MessageSquare },
                       {
                         key: "scorecard",
                         label: locale === "zh" ? "评分卡" : "Scorecard",
@@ -1215,7 +1216,7 @@ export function CandidateDrawer({
                         setRightTab(key);
                         setMobilePane(key);
                       }}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1 text-[13px] leading-[1.4] font-medium transition ${
                         rightTab === key
                           ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                           : "text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -1227,7 +1228,7 @@ export function CandidateDrawer({
                   ))}
                 </div>
 
-                <span className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                <span className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                   {formatStage(task.status)}
                 </span>
               </div>
@@ -1240,7 +1241,7 @@ export function CandidateDrawer({
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                         <div>
                           <div className="font-semibold">{t.degradedBannerTitle}</div>
-                          <p className="mt-0.5 text-[12px] leading-[1.4] opacity-90">
+                          <p className="mt-0.5 text-[13px] leading-[1.4] opacity-90">
                             {t.degradedBannerDesc}
                           </p>
                         </div>
@@ -1249,7 +1250,7 @@ export function CandidateDrawer({
 
                     {/* ATS Stage + Interviewer Notes */}
                     <div className="space-y-3 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 dark:border-white/[0.1] dark:bg-[#111113]">
-                      <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                         {t.atsStageNotesTitle}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1259,7 +1260,7 @@ export function CandidateDrawer({
                             type="button"
                             disabled={savingStage || !canWrite}
                             onClick={() => handleStageSelect(stg)}
-                            className={`rounded-lg px-3 py-1 text-[12px] leading-[1.4] font-medium transition disabled:opacity-60 ${
+                            className={`rounded-lg px-3 py-1 text-[13px] leading-[1.4] font-medium transition disabled:opacity-60 ${
                               pipelineStage === stg
                                 ? "bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                                 : "border border-black/[0.08] bg-white text-[#71717A] hover:text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
@@ -1283,7 +1284,7 @@ export function CandidateDrawer({
                             type="button"
                             disabled={savingStage}
                             onClick={handleSaveNotes}
-                            className="inline-flex h-9 shrink-0 items-center rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                            className="inline-flex h-9 shrink-0 items-center rounded-lg bg-[#09090B] px-4 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                           >
                             {t.saveNotesBtn}
                           </button>
@@ -1301,10 +1302,10 @@ export function CandidateDrawer({
                               key={k}
                               className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]"
                             >
-                              <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                              <div className="text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                                 {formatDimension(k)}
                               </div>
-                              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+                              <div className="tabular-nums mt-1 text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
                                 {Number.isFinite(num) ? num.toFixed(1) : "-"}
                               </div>
                             </div>
@@ -1339,11 +1340,11 @@ export function CandidateDrawer({
                     {/* Clickable Evidence Quotes */}
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                          <Quote className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                          <Quote className="h-4 w-4 text-[var(--hp-text-primary)]" />
                           <span>{t.evidenceChainTitle}</span>
                         </div>
-                        <span className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <span className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           {t.evidenceClickHint}
                         </span>
                       </div>
@@ -1362,7 +1363,7 @@ export function CandidateDrawer({
                                   : "border-black/[0.08] bg-white hover:border-black/20 dark:border-white/[0.1] dark:bg-[#111113] dark:hover:border-white/25"
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                              <div className="flex items-center justify-between gap-2 text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                                 <span className="inline-flex items-center gap-1.5">
                                   <Search className="h-3 w-3" />
                                   {formatDimension(eq?.dimension)}
@@ -1377,7 +1378,7 @@ export function CandidateDrawer({
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-1.5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                              <p className="mt-1.5 text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                                 &ldquo;{eq?.quote || ""}&rdquo;
                               </p>
                             </button>
@@ -1386,17 +1387,23 @@ export function CandidateDrawer({
                       </div>
                     </div>
 
-                    {/* Structured GitHub MCP Verification */}
-                    <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
+                    {/* Structured GitHub Verification (Engineering roles or when GitHub URLs present) */}
+                    {(
+                      !task.job_family ||
+                      task.job_family === "engineering" ||
+                      (Array.isArray(githubReport.repos) && githubReport.repos.length > 0) ||
+                      (Array.isArray(githubReport.profiles) && githubReport.profiles.length > 0)
+                    ) && (
+                    <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                           <Github className="h-4 w-4" />
                           <span>{t.githubMcpTitle}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setShowRawGithub((prev) => !prev)}
-                          className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
+                          className="inline-flex items-center gap-1 text-[13px] leading-[1.4] font-medium text-[#71717A] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-[#FAFAFA]"
                         >
                           <span>{t.githubRawJson}</span>
                           {showRawGithub ? (
@@ -1407,7 +1414,7 @@ export function CandidateDrawer({
                         </button>
                       </div>
 
-                      <div className="mt-2 text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+                      <div className="mt-2 text-[14px] leading-[1.5] text-[var(--hp-text-secondary)]">
                         {githubReport.status === "live_verified" ? (
                           <div className="space-y-2">
                             <div className="text-emerald-700 dark:text-emerald-400">
@@ -1417,9 +1424,9 @@ export function CandidateDrawer({
                               githubReport.profiles.map((prof, idx) => (
                                 <div
                                   key={idx}
-                                  className="flex flex-wrap items-center gap-4 rounded-lg bg-[#F4F4F5] px-3.5 py-2 text-[12px] leading-[1.4] dark:bg-[#18181B]"
+                                  className="flex flex-wrap items-center gap-4 rounded-lg bg-[#F4F4F5] px-3.5 py-2 text-[13px] leading-[1.4] dark:bg-[#18181B]"
                                 >
-                                  <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                                  <span className="font-mono font-semibold text-[var(--hp-text-primary)]">
                                     @{prof.username}
                                   </span>
                                   <span className="tabular-nums">
@@ -1441,7 +1448,7 @@ export function CandidateDrawer({
                                   return (
                                     <div
                                       key={idx}
-                                      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 py-2 font-mono text-[11px]"
+                                      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 py-2 font-mono text-[13px]"
                                     >
                                       <span className="font-semibold text-[var(--hp-text-primary)]">
                                         {r.full_name || r.name || "repo"}
@@ -1450,18 +1457,18 @@ export function CandidateDrawer({
                                         ★ {r.stargazers_count ?? r.stars ?? 0}
                                       </span>
                                       {r.is_fork && (
-                                        <span className="rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--hp-warn-fg)]">
+                                        <span className="rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-warn-fg)]">
                                           Fork
                                         </span>
                                       )}
                                       {ratioPct !== null && (
-                                        <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
+                                        <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
                                           Owner {ratioPct}%
                                         </span>
                                       )}
                                       {risk && (
                                         <span
-                                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase ${
+                                          className={`rounded-full px-2 py-0.5 text-[13px] font-medium uppercase ${
                                             risk === "high"
                                               ? "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
                                               : risk === "medium"
@@ -1473,22 +1480,22 @@ export function CandidateDrawer({
                                         </span>
                                       )}
                                       {r.hygiene?.has_tests && (
-                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[13px] text-[var(--hp-accent)]">
                                           Tests
                                         </span>
                                       )}
                                       {r.hygiene?.has_ci && (
-                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[13px] text-[var(--hp-accent)]">
                                           CI
                                         </span>
                                       )}
                                       {r.hygiene?.has_docker && (
-                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--hp-accent)]">
+                                        <span className="rounded bg-[var(--hp-accent-soft)] px-1.5 py-0.5 text-[13px] text-[var(--hp-accent)]">
                                           Docker
                                         </span>
                                       )}
                                       {r.hygiene?.has_readme && (
-                                        <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--hp-text-secondary)]">
+                                        <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
                                           README
                                         </span>
                                       )}
@@ -1500,7 +1507,7 @@ export function CandidateDrawer({
                           </div>
                         ) : githubReport.status === "mock_verified" ? (
                           <div className="space-y-2">
-                            <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                            <div className="font-medium text-[var(--hp-text-primary)]">
                               {t.githubMockMode}
                             </div>
                             {Array.isArray(githubReport.urls_detected) && (
@@ -1508,7 +1515,7 @@ export function CandidateDrawer({
                                 {githubReport.urls_detected.map((u) => (
                                   <span
                                     key={u}
-                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
+                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[13px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
                                   >
                                     {u}
                                   </span>
@@ -1528,7 +1535,7 @@ export function CandidateDrawer({
                                 {githubReport.urls_detected.map((u) => (
                                   <span
                                     key={u}
-                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[12px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
+                                    className="rounded-md bg-[#F4F4F5] px-3 py-0.5 font-mono text-[13px] leading-[1.4] text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]"
                                   >
                                     {u}
                                   </span>
@@ -1542,17 +1549,18 @@ export function CandidateDrawer({
                       </div>
 
                       {showRawGithub && (
-                        <pre className="mt-3 overflow-x-auto rounded-lg bg-[#F4F4F5] p-3 font-mono text-[12px] leading-[1.5] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                        <pre className="mt-3 overflow-x-auto rounded-lg bg-[var(--hp-bg-subtle)] p-3 font-mono text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                           {JSON.stringify(task.github_verification || { verified: false }, null, 2)}
                         </pre>
                       )}
                     </div>
+                    )}
 
                     {/* Calibration History & Form */}
                     {feedbackHistory.length > 0 && (
                       <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
-                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                          <History className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
+                        <div className="flex items-center gap-2 text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
+                          <History className="h-4 w-4 text-[var(--hp-text-secondary)]" />
                           <span>{t.calibrationHistoryTitle(feedbackHistory.length)}</span>
                         </div>
                         <div className="space-y-2">
@@ -1561,18 +1569,18 @@ export function CandidateDrawer({
                               key={item.id}
                               className="rounded-lg bg-[#F4F4F5]/70 px-3.5 py-2.5 dark:bg-[#18181B]"
                             >
-                              <div className="flex items-center justify-between gap-2 text-[12px] leading-[1.4]">
-                                <span className="tabular-nums font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              <div className="flex items-center justify-between gap-2 text-[13px] leading-[1.4]">
+                                <span className="tabular-nums font-semibold text-[var(--hp-text-primary)]">
                                   {item.original_score.toFixed(1)} → {item.adjusted_score.toFixed(1)}
                                 </span>
-                                <span className="text-[#71717A] dark:text-[#A1A1AA]">
+                                <span className="text-[var(--hp-text-secondary)]">
                                   {t.roleLabels[item.role_category] || item.role_category} ·{" "}
                                   {new Date(item.created_at).toLocaleString(
                                     locale === "zh" ? "zh-CN" : "en-US"
                                   )}
                                 </span>
                               </div>
-                              <p className="mt-1 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                              <p className="mt-1 text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                                 {item.reason}
                               </p>
                             </div>
@@ -1584,17 +1592,17 @@ export function CandidateDrawer({
                     {/* Team Collaborative Review Comments */}
                     <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                          <MessageSquare className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                          <MessageSquare className="h-4 w-4 text-[var(--hp-text-primary)]" />
                           <span>{t.commentsTitle}</span>
                         </div>
-                        <span className="tabular-nums text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                        <span className="tabular-nums text-[13px] text-[var(--hp-text-secondary)]">
                           {comments.length}
                         </span>
                       </div>
 
                       {comments.length === 0 ? (
-                        <p className="text-[12px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                           {t.commentsEmpty}
                         </p>
                       ) : (
@@ -1608,17 +1616,17 @@ export function CandidateDrawer({
                                 className="flex items-start justify-between gap-2 rounded-lg bg-[#F4F4F5]/75 px-3.5 py-2.5 dark:bg-[#18181B]"
                               >
                                 <div className="min-w-0 space-y-0.5">
-                                  <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[1.4]">
-                                    <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                                  <div className="flex flex-wrap items-center gap-2 text-[13px] leading-[1.4]">
+                                    <span className="font-semibold text-[var(--hp-text-primary)]">
                                       {c.author_name}
                                     </span>
-                                    <span className="text-[#71717A] dark:text-[#A1A1AA]">
+                                    <span className="text-[var(--hp-text-secondary)]">
                                       {new Date(c.created_at).toLocaleString(
                                         locale === "zh" ? "zh-CN" : "en-US"
                                       )}
                                     </span>
                                   </div>
-                                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                                  <p className="whitespace-pre-wrap text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                                     {c.content}
                                   </p>
                                 </div>
@@ -1651,7 +1659,7 @@ export function CandidateDrawer({
                           <button
                             type="submit"
                             disabled={postingComment || !commentInput.trim()}
-                            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[12px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[13px] leading-[1.4] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B] dark:hover:bg-[#E4E4E7]"
                           >
                             {postingComment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                             <span>{t.commentsPostBtn}</span>
@@ -1665,13 +1673,13 @@ export function CandidateDrawer({
                       onSubmit={handleSaveFeedback}
                       className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]"
                     >
-                      <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                        <Brain className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                      <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                        <Brain className="h-4 w-4 text-[var(--hp-text-primary)]" />
                         <span>{t.calibrationFormTitle}</span>
                       </div>
                       <div className="grid gap-3 sm:grid-cols-4">
                         <div>
-                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                             {t.labelCalibratedScore}
                           </label>
                           <input
@@ -1685,7 +1693,7 @@ export function CandidateDrawer({
                           />
                         </div>
                         <div className="sm:col-span-3">
-                          <label className="mb-1 block text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          <label className="mb-1 block text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
                             {t.labelCalibrationReason}
                           </label>
                           <input
@@ -1723,24 +1731,24 @@ export function CandidateDrawer({
                     {/* Node 1: Planner */}
                     <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           {t.traceStepPlanner}
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {executionModeLabel && (
-                            <span className="rounded-md border border-black/[0.08] bg-[#F4F4F5] px-2 py-0.5 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]">
+                            <span className="rounded-md border border-black/[0.08] bg-[#F4F4F5] px-2 py-0.5 text-[13px] leading-[1.4] font-medium text-[#09090B] dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]">
                               {executionModeLabel}
                             </span>
                           )}
-                          <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 text-[12px] leading-[1.4] font-medium text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
+                          <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 text-[13px] leading-[1.4] font-medium text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
                             {trace?.planner_cached ? t.traceCachedTag : t.traceGeneratedTag}
                           </span>
                         </div>
                       </div>
-                      <div className="mt-2 flex flex-wrap gap-3 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                      <div className="mt-2 flex flex-wrap gap-3 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                         <span>
                           {t.roleCategoryLabel}:{" "}
-                          <strong className="font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                          <strong className="font-mono text-[var(--hp-text-primary)]">
                             {trace?.role_category
                               ? t.roleLabels[trace.role_category] || trace.role_category
                               : "-"}
@@ -1748,7 +1756,7 @@ export function CandidateDrawer({
                         </span>
                         <span>
                           {t.kpiCacheHitRate}:{" "}
-                          <strong className="text-[#09090B] dark:text-[#FAFAFA]">
+                          <strong className="text-[var(--hp-text-primary)]">
                             {task.checkpoint_state?.cache_hit ? t.traceCacheHit : t.traceCacheMiss}
                           </strong>
                         </span>
@@ -1758,10 +1766,10 @@ export function CandidateDrawer({
                     {/* Node 2: Hybrid RAG + Memory */}
                     <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex items-center justify-between">
-                        <span className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <span className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           {t.traceStepRag}
                         </span>
-                        <span className="tabular-nums text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <span className="tabular-nums text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           {trace?.rag_hits?.length ??
                             Number(task.checkpoint_state?.rag_benchmarks_used ?? 0)}{" "}
                           {t.traceHitsSuffix}
@@ -1775,47 +1783,47 @@ export function CandidateDrawer({
                               key={idx}
                               className="rounded-lg border border-black/[0.06] bg-[#F4F4F5]/70 p-3 dark:border-white/[0.08] dark:bg-[#18181B]"
                             >
-                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[1.4]">
+                              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[13px] leading-[1.4]">
                                 <div className="flex items-center gap-2">
                                   <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#09090B] font-bold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
                                     {hit.tier_label}
                                   </span>
-                                  <span className="font-mono text-[#71717A] dark:text-[#A1A1AA]">
+                                  <span className="font-mono text-[var(--hp-text-secondary)]">
                                     {t.roleLabels[hit.role_category] || hit.role_category} ·{" "}
                                     {t.sectionLabels[hit.section_type] || hit.section_type}
                                   </span>
                                 </div>
-                                <span className="tabular-nums font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                                <span className="tabular-nums font-mono text-[var(--hp-text-primary)]">
                                   RRF {hit.rrf_score.toFixed(4)}
                                   {hit.rerank_score !== null
                                     ? ` · Rerank ${hit.rerank_score.toFixed(2)}`
                                     : ""}
                                 </span>
                               </div>
-                              <p className="text-[12px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                              <p className="text-[13px] leading-[1.5] text-[var(--hp-text-primary)]">
                                 {hit.snippet}
                               </p>
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <p className="text-[12px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
                           {t.traceNoHits}
                         </p>
                       )}
 
                       <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
-                        <div className="mb-1.5 text-[12px] leading-[1.4] font-semibold text-[#71717A] dark:text-[#A1A1AA]">
+                        <div className="mb-1.5 text-[13px] leading-[1.4] font-semibold text-[var(--hp-text-secondary)]">
                           {t.traceMemoryInjected}
                         </div>
                         {trace?.memory_hints && trace.memory_hints.length > 0 ? (
-                          <ul className="space-y-1 text-[12px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                          <ul className="space-y-1 text-[13px] leading-[1.5] text-[var(--hp-text-primary)]">
                             {trace.memory_hints.map((hint, idx) => (
                               <li key={idx}>• {hint}</li>
                             ))}
                           </ul>
                         ) : (
-                          <p className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                          <p className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                             {t.traceNoMemory}
                           </p>
                         )}
@@ -1825,18 +1833,18 @@ export function CandidateDrawer({
                     {/* Node 3 & 4: Verifier + Reflector */}
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
-                        <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           {t.traceStepVerifier}
                         </div>
-                        <p className="mt-1.5 font-mono text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="mt-1.5 font-mono text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           status: {trace?.github_status || githubReport.status || "-"}
                         </p>
                       </div>
                       <div className="rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
-                        <div className="text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           {t.traceStepReflector}
                         </div>
-                        <p className="mt-1.5 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="mt-1.5 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           {formatTier(trace?.model_tier_used || task.model_tier_used)} ·{" "}
                           {t.traceLoopsLabel}:{" "}
                           {trace?.reflection_loops ??
@@ -1848,9 +1856,9 @@ export function CandidateDrawer({
                     {/* Timings Breakdown */}
                     {trace?.timings_ms && (
                       <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 dark:border-white/[0.1] dark:bg-[#111113]">
-                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="flex items-center justify-between text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                           <span>{t.traceTimingsTitle}</span>
-                          <span className="tabular-nums font-mono text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                          <span className="tabular-nums font-mono text-[13px] text-[var(--hp-text-secondary)]">
                             {trace.timings_ms.total ?? task.latency_ms} {t.traceMsTotalSuffix}
                           </span>
                         </div>
@@ -1867,10 +1875,10 @@ export function CandidateDrawer({
                               key={label}
                               className="rounded-lg bg-[#F4F4F5]/80 px-3 py-2 dark:bg-[#18181B]"
                             >
-                              <div className="text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                              <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                                 {label}
                               </div>
-                              <div className="tabular-nums text-[14px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              <div className="tabular-nums text-[14px] font-semibold text-[var(--hp-text-primary)]">
                                 {ms}ms
                               </div>
                             </div>
@@ -1886,11 +1894,11 @@ export function CandidateDrawer({
                     {/* Baseline Interview Questions */}
                     {interviewQuestions.length > 0 && (
                       <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                          <HelpCircle className="h-4 w-4 text-[#71717A] dark:text-[#A1A1AA]" />
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                          <HelpCircle className="h-4 w-4 text-[var(--hp-text-secondary)]" />
                           <span>{t.interviewQuestionsTitle}</span>
                         </div>
-                        <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[#09090B] dark:text-[#FAFAFA]">
+                        <ol className="list-decimal space-y-2 pl-5 text-[14px] leading-[1.5] text-[var(--hp-text-primary)]">
                           {interviewQuestions.map((q, idx) => (
                             <li key={idx}>{q}</li>
                           ))}
@@ -1901,17 +1909,17 @@ export function CandidateDrawer({
                     {/* Interactive Interview Copilot */}
                     <div className="space-y-3.5 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div>
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                          <MessageSquarePlus className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                          <MessageSquarePlus className="h-4 w-4 text-[var(--hp-text-primary)]" />
                           <span>{t.copilotTitle}</span>
                         </div>
-                        <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                        <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           {t.copilotSubtitle}
                         </p>
                       </div>
 
                       {!canWrite && copilotQuestions.length === 0 && (
-                        <p className="rounded-lg bg-[#F4F4F5]/70 px-3.5 py-2.5 text-[12px] leading-[1.45] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                        <p className="rounded-lg bg-[#F4F4F5]/70 px-3.5 py-2.5 text-[13px] leading-[1.45] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                           {t.viewerReadOnlyHint}
                         </p>
                       )}
@@ -1924,7 +1932,7 @@ export function CandidateDrawer({
                             type="button"
                             onClick={() => handleAskCopilot(chip)}
                             disabled={copilotLoading}
-                            className="rounded-lg bg-[#F4F4F5] px-3 py-1 text-[12px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/10 disabled:opacity-50 dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.12]"
+                            className="rounded-lg bg-[#F4F4F5] px-3 py-1 text-[13px] leading-[1.4] font-medium text-[#09090B] transition hover:bg-black/10 disabled:opacity-50 dark:bg-[#18181B] dark:text-[#FAFAFA] dark:hover:bg-white/[0.12]"
                           >
                             {chip}
                           </button>
@@ -1960,8 +1968,8 @@ export function CandidateDrawer({
                       )}
 
                       {copilotQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[12px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
-                          <span className="text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/70 px-3.5 py-2.5 text-[13px] leading-[1.45] dark:border-amber-700/40 dark:bg-amber-950/30">
+                          <span className="text-[var(--hp-text-primary)]">
                             {copilotQuotaError}
                           </span>
                           <button
@@ -1969,7 +1977,7 @@ export function CandidateDrawer({
                             onClick={() =>
                               openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
                             }
-                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                           >
                             <KeyRound className="h-3 w-3" />
                             <span>
@@ -1980,7 +1988,7 @@ export function CandidateDrawer({
                       )}
 
                       {copilotDegraded && copilotQuestions.length > 0 && (
-                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[13px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                           <div>
                             <span className="font-semibold">{t.degradedBannerTitle}: </span>
@@ -1996,18 +2004,18 @@ export function CandidateDrawer({
                               key={idx}
                               className="rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 p-3.5 dark:border-white/[0.08] dark:bg-[#18181B]"
                             >
-                              <div className="text-[14px] leading-[1.5] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                              <div className="text-[14px] leading-[1.5] font-medium text-[var(--hp-text-primary)]">
                                 {idx + 1}. {cq.question}
                               </div>
-                              <p className="mt-1 text-[12px] leading-[1.4] text-[#71717A] dark:text-[#A1A1AA]">
+                              <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                                 {cq.rationale}
                               </p>
                               <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                                <div className="rounded-lg bg-emerald-50/80 px-3 py-2 text-[12px] leading-[1.4] text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+                                <div className="rounded-lg bg-emerald-50/80 px-3 py-2 text-[13px] leading-[1.4] text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
                                   <span className="font-semibold">{t.copilotStrongSignal}: </span>
                                   {cq.strong_signal}
                                 </div>
-                                <div className="rounded-lg bg-rose-50/80 px-3 py-2 text-[12px] leading-[1.4] text-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
+                                <div className="rounded-lg bg-rose-50/80 px-3 py-2 text-[13px] leading-[1.4] text-rose-800 dark:bg-rose-950/30 dark:text-rose-300">
                                   <span className="font-semibold">{t.copilotRedFlag}: </span>
                                   {cq.red_flag}
                                 </div>
@@ -2021,13 +2029,13 @@ export function CandidateDrawer({
                     {/* AI Candidate Comms Assistant */}
                     <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
-                          <Mail className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
+                        <div className="flex items-center gap-2 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                          <Mail className="h-4 w-4 text-[var(--hp-text-primary)]" />
                           <span>
                             {locale === "zh" ? "AI 候选人沟通助手" : "AI Candidate Comms Assistant"}
                           </span>
                           {outreachModelUsed && (
-                            <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 font-mono text-[10px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                            <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 font-mono text-[13px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                               {outreachModelUsed}
                             </span>
                           )}
@@ -2044,10 +2052,10 @@ export function CandidateDrawer({
                               key={intentKey}
                               type="button"
                               onClick={() => setOutreachMode(intentKey)}
-                              className={`rounded-md px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                              className={`rounded-md px-2.5 py-1 text-[13px] leading-[1.4] font-medium transition ${
                                 outreachMode === intentKey
                                   ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                                  : "text-[#71717A] dark:text-[#A1A1AA]"
+                                  : "text-[var(--hp-text-secondary)]"
                               }`}
                             >
                               {label}
@@ -2069,10 +2077,10 @@ export function CandidateDrawer({
                               key={chKey}
                               type="button"
                               onClick={() => setOutreachChannel(chKey)}
-                              className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
+                              className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                                 outreachChannel === chKey
                                   ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                                  : "text-[#71717A] dark:text-[#A1A1AA]"
+                                  : "text-[var(--hp-text-secondary)]"
                               }`}
                             >
                               {chLabel}
@@ -2090,33 +2098,33 @@ export function CandidateDrawer({
                               ? "可选备注：如可约时间段或想确认的细节"
                               : "Optional note (e.g., time slots or focus point)"
                           }
-                          className="h-8 min-w-[180px] flex-1 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[12px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                          className="h-8 min-w-[180px] flex-1 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
                         />
 
                         <button
                           type="button"
                           disabled={!canWrite || outreachLoading}
                           onClick={handleGenerateAiDraft}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-3 text-[12px] font-medium text-[var(--hp-accent)] transition hover:opacity-90 disabled:opacity-45"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-3 text-[13px] font-medium text-[var(--hp-accent)] transition hover:opacity-90 disabled:opacity-45"
                         >
                           {outreachLoading ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <Sparkles className="h-3.5 w-3.5" />
+                            <MessageSquare className="h-3.5 w-3.5" />
                           )}
                           <span>{locale === "zh" ? "AI 生成话术" : "AI Draft"}</span>
                         </button>
                       </div>
 
                       {outreachQuotaError && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[13px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
                           <span>{outreachQuotaError}</span>
                           <button
                             type="button"
                             onClick={() =>
                               openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
                             }
-                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
                           >
                             <KeyRound className="h-3 w-3" />
                             <span>
@@ -2127,7 +2135,7 @@ export function CandidateDrawer({
                       )}
 
                       {outreachDegraded && (
-                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2 text-[13px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                           <span>
                             <span className="font-semibold">{t.degradedBannerTitle}: </span>
@@ -2141,7 +2149,7 @@ export function CandidateDrawer({
                           {outreachQuotes.map((q, i) => (
                             <span
                               key={i}
-                              className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#F4F4F5] px-2.5 py-1 text-[11px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]"
+                              className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#F4F4F5] px-2.5 py-1 text-[13px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]"
                             >
                               <Quote className="h-3 w-3 shrink-0" />
                               <span className="truncate">{q}</span>

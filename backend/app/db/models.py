@@ -271,6 +271,7 @@ class ScreeningBatch(Base):
         Index("idx_screening_batches_workspace", "workspace_id"),
         Index("idx_screening_batches_ws_created", "workspace_id", "created_at"),
         Index("idx_screening_batches_owner_created", "owner_id", "created_at"),
+        Index("idx_screening_batches_job_family", "job_family"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -289,6 +290,12 @@ class ScreeningBatch(Base):
         nullable=True,
     )
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
+    job_family: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="engineering",
+        server_default=text("'engineering'"),
+    )
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
     rubric_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True

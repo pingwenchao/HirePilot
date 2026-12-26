@@ -137,7 +137,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
               <h2 className="truncate text-[16px] font-semibold leading-[1.3] text-[var(--hp-text-primary)]">
                 {isZh ? "高管招聘简报" : "Executive Hiring Brief"}
               </h2>
-              <p className="truncate text-[12px] text-[var(--hp-text-secondary)]">
+              <p className="truncate text-[13px] text-[var(--hp-text-secondary)]">
                 {isZh
                   ? "可一键复制粘贴至飞书、钉钉、Slack 或邮件汇报"
                   : "Ready to paste into Slack, Feishu, DingTalk, or email"}
@@ -165,7 +165,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
                   type="button"
                   disabled={loading}
                   onClick={() => setTopN(n)}
-                  className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
+                  className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
                     topN === n
                       ? "bg-[var(--hp-accent)] text-white"
                       : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -177,7 +177,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
             </div>
 
             {modelUsed && (
-              <span className="rounded-full bg-[var(--hp-bg-surface)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--hp-text-secondary)] ring-1 ring-[var(--hp-border-subtle)]">
+              <span className="rounded-full bg-[var(--hp-bg-surface)] px-2.5 py-0.5 font-mono text-[13px] text-[var(--hp-text-secondary)] ring-1 ring-[var(--hp-border-subtle)]">
                 {modelUsed}
                 {topCount > 0 ? ` · ${topCount} ${isZh ? "位" : "ranked"}` : ""}
               </span>
@@ -188,7 +188,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
             type="button"
             disabled={loading}
             onClick={() => generate(topN)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2.5 text-[12px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             <span>{isZh ? "重新生成" : "Regenerate"}</span>
@@ -198,14 +198,14 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
         {/* Body */}
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           {quotaError && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[13px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
               <span>{quotaError}</span>
               <button
                 type="button"
                 onClick={() =>
                   openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
                 }
-                className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[13px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
               >
                 <KeyRound className="h-3 w-3" />
                 <span>{user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}</span>
@@ -220,7 +220,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
           )}
 
           {degraded && markdown && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+            <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[13px] leading-[1.45] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               <div>
                 <span className="font-semibold">{t.degradedBannerTitle}: </span>

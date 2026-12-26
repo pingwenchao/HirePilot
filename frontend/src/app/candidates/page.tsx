@@ -9,7 +9,6 @@ import {
   Loader2,
   Search,
   ShieldCheck,
-  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -262,7 +261,7 @@ function TalentPoolWorkspace() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[24px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)] sm:text-[26px]">
+          <h1 className="text-[24px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)] sm:text-[24px]">
             {t.talentTitle}
           </h1>
           <p className="mt-1.5 max-w-2xl text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
@@ -277,7 +276,7 @@ function TalentPoolWorkspace() {
               setSearchMode("keyword");
               setSemanticActive(false);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
               searchMode === "keyword"
                 ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                 : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -289,13 +288,13 @@ function TalentPoolWorkspace() {
           <button
             type="button"
             onClick={() => setSearchMode("semantic")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
               searchMode === "semantic"
                 ? "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)] shadow-sm"
                 : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Search className="h-3.5 w-3.5" />
             <span>{isZh ? "语义寻人 (pgvector)" : "Semantic Search"}</span>
           </button>
         </div>
@@ -332,9 +331,9 @@ function TalentPoolWorkspace() {
                 type="button"
                 disabled={semanticLoading || q.trim().length < 2}
                 onClick={runSemanticSearch}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[12px] font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[13px] font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
               >
-                {semanticLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {semanticLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                 <span>{isZh ? "语义检索" : "Search"}</span>
               </button>
             )}
@@ -344,7 +343,7 @@ function TalentPoolWorkspace() {
             <button
               type="button"
               onClick={() => setStageFilter("")}
-              className={`rounded-md px-3 py-1 text-[12px] font-medium leading-[1.4] transition ${
+              className={`rounded-md px-3 py-1 text-[13px] font-medium leading-[1.4] transition ${
                 stageFilter === ""
                   ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                   : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -357,7 +356,7 @@ function TalentPoolWorkspace() {
                 key={stg}
                 type="button"
                 onClick={() => setStageFilter(stg)}
-                className={`rounded-md px-3 py-1 text-[12px] font-medium leading-[1.4] transition ${
+                className={`rounded-md px-3 py-1 text-[13px] font-medium leading-[1.4] transition ${
                   stageFilter === stg
                     ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                     : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -371,16 +370,16 @@ function TalentPoolWorkspace() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {searchMode === "semantic" && semanticEngineMode && semanticActive && (
-            <span className="rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase text-[var(--hp-accent)]">
+            <span className="rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[13px] font-medium uppercase text-[var(--hp-accent)]">
               {semanticEngineMode === "hybrid" ? "Hybrid RRF" : "Lexical Fallback"}
             </span>
           )}
-          <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--hp-text-secondary)]">
+          <label className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
             <span>{t.talentMinScoreLabel}</span>
             <select
               value={minScore}
               onChange={(e) => setMinScore(Number(e.target.value))}
-              className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[12px] text-[var(--hp-text-primary)] outline-none"
+              className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none"
             >
               <option value={0}>0+</option>
               <option value={60}>60+</option>
@@ -389,7 +388,7 @@ function TalentPoolWorkspace() {
             </select>
           </label>
           {searchMode === "semantic" && (
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-[var(--hp-text-secondary)]">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
               <input
                 type="checkbox"
                 checked={excludeRejected}
@@ -402,7 +401,7 @@ function TalentPoolWorkspace() {
           <button
             type="button"
             onClick={() => setFlaggedOnly((prev) => !prev)}
-            className={`h-8 rounded-lg border px-3 text-[12px] font-medium transition ${
+            className={`h-8 rounded-lg border px-3 text-[13px] font-medium transition ${
               flaggedOnly
                 ? "border-[var(--hp-danger-fg)]/30 bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
                 : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
@@ -428,16 +427,16 @@ function TalentPoolWorkspace() {
             <button
               type="button"
               onClick={() => setSelectedIds([])}
-              className="text-[12px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+              className="text-[13px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
             >
               {t.clearBtn}
             </button>
             <button
               type="button"
               onClick={() => setShowRematchDrawer(true)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[12px] font-medium text-white shadow-sm hover:opacity-95"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[13px] font-medium text-white shadow-sm hover:opacity-95"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5" />
               <span>{isZh ? "一键复筛至新岗位" : "Re-Match to New JD"}</span>
             </button>
           </div>
@@ -493,7 +492,7 @@ function TalentPoolWorkspace() {
                       <Link
                         href={`/batches/${cand.batch_id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-[12px] text-[var(--hp-text-tertiary)] hover:underline"
+                        className="text-[13px] text-[var(--hp-text-tertiary)] hover:underline"
                       >
                         {cand.job_title}
                       </Link>
@@ -503,7 +502,7 @@ function TalentPoolWorkspace() {
                     </span>
                   </div>
                   {cand.matched_snippet && (
-                    <p className="rounded-lg border-l-2 border-l-[var(--hp-accent)] bg-[var(--hp-bg-canvas)] px-2.5 py-1.5 text-[12px] text-[var(--hp-text-secondary)]">
+                    <p className="rounded-lg border-l-2 border-l-[var(--hp-accent)] bg-[var(--hp-bg-canvas)] px-2.5 py-1.5 text-[13px] text-[var(--hp-text-secondary)]">
                       {cand.matched_snippet}
                     </p>
                   )}
@@ -519,7 +518,7 @@ function TalentPoolWorkspace() {
                       onChange={(e) =>
                         handleStageChange(cand.id, e.target.value as PipelineStage)
                       }
-                      className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[12px] font-medium text-[var(--hp-text-primary)] outline-none disabled:opacity-60"
+                      className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] outline-none disabled:opacity-60"
                     >
                       {PIPELINE_STAGES.map((stg) => (
                         <option key={stg} value={stg}>
@@ -528,12 +527,12 @@ function TalentPoolWorkspace() {
                       ))}
                     </select>
                     {flags.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--hp-danger-fg)]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
                         <AlertTriangle className="h-3 w-3" />
                         <span>{t.flagsCount(flags.length)}</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[11px] text-[var(--hp-success-fg)]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[13px] text-[var(--hp-success-fg)]">
                         <ShieldCheck className="h-3 w-3" />
                         <span>{t.cleanLabel}</span>
                       </span>
@@ -548,7 +547,7 @@ function TalentPoolWorkspace() {
           <div className="hidden overflow-hidden rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] shadow-card-sm sm:block">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
-                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
                   <tr>
                     {canWrite && <th className="w-10 px-4 py-3" />}
                     <th className="px-4 py-3">{t.colRankResume}</th>
@@ -598,7 +597,7 @@ function TalentPoolWorkspace() {
                               {cand.filename}
                             </span>
                             {cand.match_score !== undefined && (
-                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-accent)]">
+                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
                                 {cand.match_score.toFixed(0)}% match
                               </span>
                             )}
@@ -611,7 +610,7 @@ function TalentPoolWorkspace() {
                                     e.stopPropagation();
                                     openHistoryModal(cand.filename, cand.file_sha256!);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-accent)]"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-accent)]"
                                 >
                                   <History className="h-2.5 w-2.5" />
                                   <span>{cand.cross_role_count} roles</span>
@@ -619,12 +618,12 @@ function TalentPoolWorkspace() {
                               )}
                           </div>
                           {cand.matched_snippet ? (
-                            <div className="mt-1 line-clamp-2 max-w-md border-l-2 border-l-[var(--hp-accent)] pl-2 text-[12px] text-[var(--hp-text-secondary)]">
+                            <div className="mt-1 line-clamp-2 max-w-md border-l-2 border-l-[var(--hp-accent)] pl-2 text-[13px] text-[var(--hp-text-secondary)]">
                               {cand.matched_snippet}
                             </div>
                           ) : (
                             cand.reviewer_notes && (
-                              <div className="line-clamp-1 text-[12px] text-[var(--hp-text-tertiary)]">
+                              <div className="line-clamp-1 text-[13px] text-[var(--hp-text-tertiary)]">
                                 {cand.reviewer_notes}
                               </div>
                             )
@@ -659,7 +658,7 @@ function TalentPoolWorkspace() {
                             onChange={(e) =>
                               handleStageChange(cand.id, e.target.value as PipelineStage)
                             }
-                            className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[12px] font-medium text-[var(--hp-text-primary)] outline-none disabled:opacity-60"
+                            className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] outline-none disabled:opacity-60"
                           >
                             {PIPELINE_STAGES.map((stg) => (
                               <option key={stg} value={stg}>
@@ -673,7 +672,7 @@ function TalentPoolWorkspace() {
                             {(cand.skills || []).slice(0, 4).map((skill) => (
                               <span
                                 key={skill}
-                                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--hp-text-primary)]"
+                                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] text-[var(--hp-text-primary)]"
                               >
                                 {skill}
                               </span>
@@ -682,12 +681,12 @@ function TalentPoolWorkspace() {
                         </td>
                         <td className="px-4 py-3.5">
                           {flags.length > 0 ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--hp-danger-fg)]">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
                               <AlertTriangle className="h-3 w-3" />
                               <span>{t.flagsCount(flags.length)}</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--hp-success-fg)]">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-success-fg)]">
                               <ShieldCheck className="h-3 w-3" />
                               <span>{t.cleanLabel}</span>
                             </span>
@@ -707,7 +706,7 @@ function TalentPoolWorkspace() {
                 type="button"
                 onClick={handleLoadMore}
                 disabled={loadingMore}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-4 text-[12px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-4 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
               >
                 {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{t.loadMoreBtn}</span>
@@ -750,7 +749,7 @@ function TalentPoolWorkspace() {
                 <h3 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
                   {isZh ? "跨岗位历史评估记录" : "Cross-Role Evaluation History"}
                 </h3>
-                <p className="font-mono text-[11px] text-[var(--hp-text-tertiary)]">
+                <p className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
                   {historyModal.filename} · {historyModal.sha.slice(0, 12)}
                 </p>
               </div>
@@ -778,7 +777,7 @@ function TalentPoolWorkspace() {
                       <div className="truncate text-[13px] font-semibold text-[var(--hp-text-primary)]">
                         {h.job_title}
                       </div>
-                      <div className="font-mono text-[11px] text-[var(--hp-text-tertiary)]">
+                      <div className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
                         {formatPipelineStage(h.pipeline_stage)} ·{" "}
                         {new Date(h.created_at).toLocaleDateString(isZh ? "zh-CN" : "en-US")}
                       </div>

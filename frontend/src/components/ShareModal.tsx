@@ -108,10 +108,10 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
+            <h3 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.shareModalTitle}
             </h3>
-            <p className="mt-1 text-[12px] leading-[1.5] text-[#52525B] dark:text-[#A1A1AA]">
+            <p className="mt-1 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
               {t.shareModalSubtitle}
             </p>
           </div>
@@ -126,14 +126,14 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.06] bg-[#FAFAFA] p-3.5 dark:border-white/[0.08] dark:bg-black/40">
-          <label className="flex items-center gap-2 text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+          <label className="flex items-center gap-2 text-[13px] leading-[1.4] font-medium text-[var(--hp-text-secondary)]">
             <span>{t.shareExpiryLabel}</span>
             <select
               value={expiryHours === null ? "never" : String(expiryHours)}
               onChange={(e) =>
                 setExpiryHours(e.target.value === "never" ? null : Number(e.target.value))
               }
-              className="h-8 rounded-lg border border-black/[0.1] bg-white px-2.5 text-[12px] text-[#09090B] outline-none dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+              className="h-8 rounded-lg border border-black/[0.1] bg-white px-2.5 text-[13px] text-[#09090B] outline-none dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA]"
             >
               <option value="24" className="dark:bg-[#111113]">{t.shareExpiry24h}</option>
               <option value="168" className="dark:bg-[#111113]">{t.shareExpiry7d}</option>
@@ -153,7 +153,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
         </div>
 
         {latestUrl && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12px] dark:border-emerald-900/50 dark:bg-emerald-950/30">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] dark:border-emerald-900/50 dark:bg-emerald-950/30">
             <span className="truncate font-mono text-emerald-800 dark:text-emerald-300">
               {latestUrl}
             </span>
@@ -181,13 +181,13 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
             links.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-white px-3.5 py-2.5 text-[12px] dark:border-white/[0.08] dark:bg-black/40"
+                className="flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-white px-3.5 py-2.5 text-[13px] dark:border-white/[0.08] dark:bg-black/40"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                  <div className="truncate font-mono text-[var(--hp-text-primary)]">
                     /share/{item.token.slice(0, 14)}…
                   </div>
-                  <div className="truncate text-[#71717A] dark:text-[#A1A1AA]">
+                  <div className="truncate text-[var(--hp-text-secondary)]">
                     {item.task_filename || item.batch_job_title}
                   </div>
                 </div>
@@ -196,7 +196,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                     type="button"
                     onClick={() => handleCopy(item.token)}
                     aria-label={t.copyBtn}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] px-2.5 text-[12px] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.08] px-2.5 text-[13px] font-medium text-[#09090B] hover:bg-[#F4F4F5] dark:border-white/[0.12] dark:text-[#FAFAFA]"
                   >
                     <Copy className="h-3 w-3" />
                   </button>

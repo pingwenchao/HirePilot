@@ -18,6 +18,7 @@ from app.agent.graph import (
     normalize_role_category,
 )
 from app.agent.memory import list_task_feedback, store_calibration_feedback
+from app.agent.role_profiles import get_role_profile, normalize_job_family
 from app.auth.deps import (
     ActiveScope,
     consume_free_ai_call_quota,
@@ -271,6 +272,7 @@ async def get_task_detail(
         update={
             "workspace_id": batch.workspace_id,
             "effective_role": effective_role,
+            "job_family": getattr(batch, "job_family", "engineering") or "engineering",
             "blind_masked": is_blind_active,
         }
     )
@@ -556,11 +558,67 @@ def _build_copilot_fallback(
     *,
     focus: str,
     locale: str,
+    job_family: str = "engineering",
 ) -> dict[str, Any]:
     skills_raw = (task.parsed_sections or {}).get("skills") if isinstance(task.parsed_sections, dict) else None
-    top_skills = ", ".join(str(s) for s in (skills_raw or [])[:4]) or "the claimed stack"
+    top_skills = ", ".join(str(s) for s in (skills_raw or [])[:4]) or (
+        "核心能力" if locale == "zh" else "the stated strengths"
+    )
     flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
     has_flags = len(flags) > 0
+
+    if job_family != "engineering":
+        if locale == "zh":
+            questions = [
+                {
+                    "question": f"围绕「{focus}」，你在过往经历中遇到的最大阻力或失败案例是什么？你是如何复盘并推动解决的？",
+                    "rationale": f"验证候选人在「{focus}」上的真实主导深度，而非停留在职责复述。",
+                    "strong_signal": "能给出具体背景、个人决策边界、关键数据基数与复盘后的改进动作。",
+                    "red_flag": "只能讲宏观团队成果或标准概念，无法拆分个人具体贡献。",
+                },
+                {
+                    "question": f"如果将「{focus}」涉及的业务目标提升一倍或资源砍半，你会优先调整哪一环？",
+                    "rationale": "考察优先级判断、资源权衡与可复制的方法论。",
+                    "strong_signal": "能清晰区分高杠杆动作、成本风险与衡量指标。",
+                    "red_flag": "仅给出空泛口号（如「多沟通/加大投入」），缺少取舍依据。",
+                },
+                {
+                    "question": (
+                        f"简历中涉及「{focus}」的描述存在待核验指标，请具体说明你的计算口径与原始基数。"
+                        if has_flags
+                        else f"在推进「{focus}」过程中，你做过最关键的一次跨团队取舍（Trade-off）是什么？"
+                    ),
+                    "rationale": "核验成果真实归属度并评估专业严谨度。",
+                    "strong_signal": "能还原完整数据来源、协同对象与结果归因。",
+                    "red_flag": "前后数据矛盾或无法说明关键细节。",
+                },
+            ]
+        else:
+            questions = [
+                {
+                    "question": f"Regarding '{focus}', what was the toughest obstacle or setback you personally owned, and how did you resolve it?",
+                    "rationale": f"Verifies hands-on ownership in '{focus}' beyond surface responsibilities.",
+                    "strong_signal": "Shares clear context, individual actions, baseline numbers, and concrete lessons.",
+                    "red_flag": "Speaks only in vague team-wide generalities without individual attribution.",
+                },
+                {
+                    "question": f"If the target for '{focus}' doubled with the same resources, what would you cut or double down on first?",
+                    "rationale": "Tests prioritization discipline, commercial judgment, and repeatable methodology.",
+                    "strong_signal": "Identifies high-leverage levers, risks, and clear success metrics.",
+                    "red_flag": "Generic advice with no trade-off reasoning.",
+                },
+                {
+                    "question": (
+                        f"Some claims around '{focus}' need verification—walk through your exact baseline, methodology, and personal attribution."
+                        if has_flags
+                        else f"What was the hardest stakeholder trade-off you made while driving '{focus}'?"
+                    ),
+                    "rationale": "Guards against overstated claims while evaluating judgment under constraints.",
+                    "strong_signal": "Transparent attribution, verifiable numbers, and clear alignment narrative.",
+                    "red_flag": "Inconsistent numbers or inability to defend decisions.",
+                },
+            ]
+        return {"questions": questions}
 
     if locale == "zh":
         questions = [
@@ -628,12 +686,21 @@ async def run_interview_copilot(
         db, task_id, current_user, require_write=True
     )
     focus = payload.focus.strip()
-    fallback_payload = _build_copilot_fallback(task, focus=focus, locale=payload.locale)
+    job_family = normalize_job_family(
+        getattr(batch, "job_family", None),
+        job_title=batch.job_title,
+        jd_text=getattr(batch, "jd_text", ""),
+    )
+    profile = get_role_profile(job_family)
+    fallback_payload = _build_copilot_fallback(
+        task, focus=focus, locale=payload.locale, job_family=job_family
+    )
 
     lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
     safe_raw = escape_resume_delimiters((task.raw_text or "")[:3500])
     user_prompt = (
         f"Target Role: {batch.job_title}\n"
+        f"Job Family: {profile.label_en}\n"
         f"Interviewer Focus Topic: {focus}\n"
         f"Candidate Score: {task.final_score}\n"
         f"Inflation Flags: {task.inflation_flags or []}\n"
@@ -641,9 +708,9 @@ async def run_interview_copilot(
         f"<resume_text>\n{safe_raw}\n</resume_text>"
     )
     system_prompt = (
-        "You are a senior staff interviewer assistant. Generate 3 sharp, non-generic technical "
-        f"follow-up questions in {lang_hint} focused strictly on the interviewer's topic and grounded "
-        f"in the candidate's resume. {PROMPT_INJECTION_GUARD} "
+        f"You are a senior interviewer assistant for {profile.label_en} roles. Generate 3 sharp, "
+        f"non-generic follow-up questions in {lang_hint} focused strictly on the interviewer's topic "
+        f"and grounded in the candidate's resume. {PROMPT_INJECTION_GUARD} "
         "Return strict JSON: {\"questions\": [{\"question\": str, \"rationale\": str, "
         "\"strong_signal\": str, \"red_flag\": str}]}."
     )
@@ -740,31 +807,41 @@ def _build_draft_message_fallback(
     quotes: list[str],
     skills: list[str],
     custom_context: str | None,
+    job_family: str = "engineering",
 ) -> dict[str, str | None]:
+    profile = get_role_profile(job_family)
+    is_eng = job_family == "engineering"
+    team_name = profile.hiring_team_zh if locale == "zh" else profile.hiring_team_en
+    interview_fmt = profile.interview_format_zh if locale == "zh" else profile.interview_format_en
     top_skills = ", ".join(skills[:3])
     q1 = quotes[0] if quotes else ""
     q2 = quotes[1] if len(quotes) > 1 else ""
     note = (custom_context or "").strip()
 
     if locale == "zh":
+        domain_noun = "工程" if is_eng else "业务"
         highlight_zh = (
             f"尤其是你在简历中提到的「{q1}」"
             + (f"以及「{q2}」" if q2 else "")
             if q1
-            else (f"你在 {top_skills} 方向的工程实践" if top_skills else f"你与「{job_title}」岗位相关的工程经历")
+            else (
+                f"你在 {top_skills} 方向的{domain_noun}实践"
+                if top_skills
+                else f"你与「{job_title}」岗位相关的经历"
+            )
         )
         note_line_zh = f"\n补充说明：{note}" if note else ""
 
         if intent == "invite":
             if channel == "email":
                 return {
-                    "subject": f"技术面试邀约 — {job_title}（{candidate_name}）",
+                    "subject": f"{'技术' if is_eng else ''}面试邀约 — {job_title}（{candidate_name}）",
                     "body": (
                         f"{candidate_name}，你好！\n\n"
-                        f"感谢投递我们的「{job_title}」岗位。团队认真阅读了你的简历，{highlight_zh}与我们当前的业务和架构需求高度契合。\n\n"
-                        "诚挚邀请你参加一轮 45 分钟的线上技术沟通（围绕过往项目深挖与系统设计交流）。"
+                        f"感谢投递我们的「{job_title}」岗位。团队认真阅读了你的简历，{highlight_zh}与我们当前的岗位需求高度契合。\n\n"
+                        f"诚挚邀请你参加一轮 {interview_fmt}。"
                         f"方便的话请回复 2–3 个近期可安排的时间段，我们将第一时间发送会议邀请。{note_line_zh}\n\n"
-                        "期待与你交流！\n工程招聘团队"
+                        f"期待与你交流！\n{team_name}"
                     ),
                 }
             if channel == "wechat":
@@ -773,26 +850,27 @@ def _build_draft_message_fallback(
                     "body": (
                         f"{candidate_name} 你好～我是「{job_title}」招聘这边的。"
                         f"看了你的简历，{highlight_zh}特别贴合我们团队。"
-                        f"想约一个 45 分钟线上技术初面，你看这几天什么时候方便呀？{note_line_zh}"
+                        f"想约一个 {interview_fmt}，你看这几天什么时候方便呀？{note_line_zh}"
                     ),
                 }
             return {
                 "subject": None,
                 "body": (
                     f"你好，我们正在招聘「{job_title}」，仔细看了你的简历后觉得{highlight_zh}非常匹配。"
-                    f"想邀请你约一场 45 分钟线上技术交流，方便的话发我你近期的空闲时段或联系方式。{note_line_zh}"
+                    f"想邀请你约一场 {interview_fmt}，方便的话发我你近期的空闲时段或联系方式。{note_line_zh}"
                 ),
             }
 
         if intent == "follow_up":
+            detail_hint = "核心职责边界、线上规模或关键技术指标" if is_eng else "个人核心分工、数据基数或关键业务成果"
             if channel == "email":
                 return {
                     "subject": f"简历细节进一步沟通 — {job_title}（{candidate_name}）",
                     "body": (
                         f"{candidate_name}，你好！\n\n"
                         f"感谢投递「{job_title}」。团队对你的背景很有兴趣，尤其是{highlight_zh}。"
-                        f"在推进面试安排前，方便简单补充一下你的核心职责边界、线上规模或关键技术指标吗？{note_line_zh}\n\n"
-                        "感谢回复，期待进一步交流！\n工程招聘团队"
+                        f"在推进面试安排前，方便简单补充一下你的{detail_hint}吗？{note_line_zh}\n\n"
+                        f"感谢回复，期待进一步交流！\n{team_name}"
                     ),
                 }
             if channel == "wechat":
@@ -807,7 +885,7 @@ def _build_draft_message_fallback(
                 "subject": None,
                 "body": (
                     f"你好！看了你投递「{job_title}」的简历，对{highlight_zh}很感兴趣。"
-                    f"方便补充一下该项目的个人核心贡献和关键技术取舍吗？收到后我们尽快推进后续沟通。{note_line_zh}"
+                    f"方便补充一下该项目的个人核心贡献和关键取舍吗？收到后我们尽快推进后续沟通。{note_line_zh}"
                 ),
             }
 
@@ -821,7 +899,7 @@ def _build_draft_message_fallback(
                     f"{f'我们非常欣赏你在 {top_skills} 等方向的积累，' if top_skills else ''}"
                     "但结合团队当前阶段的岗位侧重点综合评估后，很遗憾暂时无法推进至下一轮面试。\n\n"
                     f"经你同意，我们会将资料保留在人才库中，后续有更契合的机会会第一时间联系你。{note_line_zh}\n\n"
-                    "祝你求职与工作一切顺利！\n工程招聘团队"
+                    f"祝你求职与工作一切顺利！\n{team_name}"
                 ),
             }
         if channel == "wechat":
@@ -851,7 +929,7 @@ def _build_draft_message_fallback(
         else (
             f"your hands-on background in {top_skills}"
             if top_skills
-            else f"your engineering experience relevant to {job_title}"
+            else f"your experience relevant to {job_title}"
         )
     )
     note_line_en = f"\nAdditional note: {note}" if note else ""
@@ -859,13 +937,13 @@ def _build_draft_message_fallback(
     if intent == "invite":
         if channel == "email":
             return {
-                "subject": f"Technical Interview Invitation — {job_title} ({candidate_name})",
+                "subject": f"{'Technical ' if is_eng else ''}Interview Invitation — {job_title} ({candidate_name})",
                 "body": (
                     f"Hi {candidate_name},\n\n"
                     f"Thank you for applying for our {job_title} role. Our team reviewed your resume and was especially impressed by {highlight_en}.\n\n"
-                    "We would love to invite you to a 45-minute online technical conversation covering project deep-dives and engineering problem solving. "
+                    f"We would love to invite you to a {interview_fmt}. "
                     f"Please reply with 2–3 time slots that work well for you over the next few days, and we will send over a calendar invite.{note_line_en}\n\n"
-                    "Looking forward to speaking with you!\nEngineering Hiring Team"
+                    f"Looking forward to speaking with you!\n{team_name}"
                 ),
             }
         if channel == "wechat":
@@ -873,7 +951,7 @@ def _build_draft_message_fallback(
                 "subject": None,
                 "body": (
                     f"Hi {candidate_name}, reaching out from the {job_title} hiring team! "
-                    f"We really liked {highlight_en} on your resume and would love to schedule a quick 45-min technical chat. "
+                    f"We really liked {highlight_en} on your resume and would love to schedule a {interview_fmt}. "
                     f"What times work best for you this week?{note_line_en}"
                 ),
             }
@@ -881,20 +959,21 @@ def _build_draft_message_fallback(
             "subject": None,
             "body": (
                 f"Hi {candidate_name}, thanks for applying to {job_title}. Our team stood out on {highlight_en} "
-                f"and would love to invite you to a 45-min video technical interview. "
+                f"and would love to invite you to a {interview_fmt}. "
                 f"Feel free to share 2–3 slots that work for you!{note_line_en}"
             ),
         }
 
     if intent == "follow_up":
+        outcome_label = "technical outcome" if is_eng else "key business outcome"
         if channel == "email":
             return {
                 "subject": f"Quick Follow-Up on Your {job_title} Application — {candidate_name}",
                 "body": (
                     f"Hi {candidate_name},\n\n"
                     f"Thank you for applying for the {job_title} position. Our team is interested in learning more about {highlight_en}.\n\n"
-                    f"Before scheduling the next step, could you briefly share your specific ownership scope and how you validated the technical outcome?{note_line_en}\n\n"
-                    "Best regards,\nEngineering Hiring Team"
+                    f"Before scheduling the next step, could you briefly share your specific ownership scope and how you validated the {outcome_label}?{note_line_en}\n\n"
+                    f"Best regards,\n{team_name}"
                 ),
             }
         if channel == "wechat":
@@ -902,14 +981,14 @@ def _build_draft_message_fallback(
                 "subject": None,
                 "body": (
                     f"Hi {candidate_name}, quick question on your {job_title} application—regarding {highlight_en}, "
-                    f"could you briefly share your exact ownership and key engineering outcomes?{note_line_en}"
+                    f"could you briefly share your exact ownership and measurable outcomes?{note_line_en}"
                 ),
             }
         return {
             "subject": None,
             "body": (
                 f"Hi {candidate_name}, thanks for sharing your resume for {job_title}. "
-                f"We're curious to learn a bit more about {highlight_en}—specifically your personal scope and production impact. "
+                f"We're curious to learn a bit more about {highlight_en}—specifically your personal scope and measurable impact. "
                 f"Happy to move quickly once we hear back!{note_line_en}"
             ),
         }
@@ -924,7 +1003,7 @@ def _build_draft_message_fallback(
                 f"{f'We appreciate your experience with {top_skills}, and ' if top_skills else ''}"
                 "after carefully reviewing our current role priorities, we will not be moving forward to the interview stage at this time.\n\n"
                 f"We will keep your profile in our talent pool for future openings that better match your strengths.{note_line_en}\n\n"
-                "Wishing you all the best in your next steps,\nEngineering Hiring Team"
+                f"Wishing you all the best in your next steps,\n{team_name}"
             ),
         }
     if channel == "wechat":
@@ -961,6 +1040,13 @@ async def draft_candidate_message(
         db, task_id, current_user, require_write=True
     )
 
+    job_family = normalize_job_family(
+        getattr(batch, "job_family", None),
+        job_title=batch.job_title,
+        jd_text=getattr(batch, "jd_text", ""),
+    )
+    profile = get_role_profile(job_family)
+
     blind_masked = bool(batch.blind_mode and batch.blind_revealed_at is None)
     if blind_masked:
         candidate_name = "候选人" if payload.locale == "zh" else "Candidate"
@@ -989,6 +1075,7 @@ async def draft_candidate_message(
         quotes=grounded_quotes,
         skills=skills,
         custom_context=safe_custom_context,
+        job_family=job_family,
     )
 
     lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
@@ -1003,7 +1090,7 @@ async def draft_candidate_message(
             "respectful, constructive, non-discriminatory rejection — "
             "NEVER reveal raw numeric scores, rankings, or internal anti-inflation flags"
         ),
-        "follow_up": "polite follow-up asking for clarification on ownership, scale, or technical details",
+        "follow_up": "polite follow-up asking for clarification on ownership, scale, or measurable details",
     }[payload.intent]
 
     quotes_block = "\n".join(f"- {q}" for q in grounded_quotes) if grounded_quotes else "(none)"
@@ -1011,6 +1098,7 @@ async def draft_candidate_message(
     escaped_custom = escape_resume_delimiters(safe_custom_context or "")
     user_prompt = (
         f"Job Title: {batch.job_title}\n"
+        f"Job Family: {profile.label_en}\n"
         f"Candidate Display Name: {candidate_name}\n"
         f"Intent: {payload.intent} ({intent_hint})\n"
         f"Channel: {payload.channel} ({channel_hint})\n"
@@ -1022,7 +1110,7 @@ async def draft_candidate_message(
         f"Recruiter Extra Note: {escaped_custom or 'None'}"
     )
     system_prompt = (
-        "You are an experienced technical recruiting coordinator. Draft a natural, human, concise "
+        f"You are an experienced recruiting coordinator for {profile.label_en} roles. Draft a natural, human, concise "
         f"message in {lang_hint} grounded STRICTLY in the verified quotes and skills provided. "
         "Do NOT invent employers, numbers, projects, or claims. If intent is 'reject', keep the tone "
         "warm and respectful and NEVER disclose internal scores or anti-inflation flags. "

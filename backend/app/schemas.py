@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class BatchCreateResponse(BaseModel):
     batch_id: UUID
     job_title: str
+    job_family: str = "engineering"
     billing_mode: str = "free"
     status: str
     total_files: int
@@ -44,6 +45,7 @@ class BatchDetailResponse(BaseModel):
     workspace_id: UUID | None = None
     effective_role: str = "owner"
     job_title: str
+    job_family: str = "engineering"
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
@@ -76,6 +78,7 @@ class TaskDetailResponse(BaseModel):
     batch_id: UUID
     workspace_id: UUID | None = None
     effective_role: str = "owner"
+    job_family: str = "engineering"
     blind_masked: bool = False
     filename: str
     file_sha256: str
@@ -109,6 +112,7 @@ class RetryFailedResponse(BaseModel):
 class BatchListItem(BaseModel):
     id: str
     job_title: str
+    job_family: str = "engineering"
     billing_mode: str = "free"
     blind_mode: bool = False
     blind_revealed: bool = False
@@ -376,6 +380,7 @@ class PublicShareTaskOut(BaseModel):
 class PublicShareBatchOut(BaseModel):
     id: UUID
     job_title: str
+    job_family: str = "engineering"
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
@@ -471,6 +476,7 @@ class JdLintRequest(BaseModel):
     job_title: str = Field(..., min_length=2, max_length=128)
     jd_text: str = Field(..., min_length=15, max_length=12000)
     locale: Literal["en", "zh"] = "en"
+    job_family: str | None = Field(default=None, max_length=32)
 
 
 class JdLintResponse(BaseModel):
