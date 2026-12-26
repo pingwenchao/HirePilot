@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -588,3 +588,36 @@ class CandidateHistoryResponse(BaseModel):
     file_sha256: str
     count: int
     items: list[CandidateCrossRoleItem]
+
+
+class DraftMessageRequest(BaseModel):
+    intent: Literal["invite", "reject", "follow_up"] = "invite"
+    channel: Literal["email", "recruiter_chat", "wechat"] = "email"
+    locale: Literal["en", "zh"] = "en"
+    custom_context: str | None = Field(default=None, max_length=400)
+
+
+class DraftMessageResponse(BaseModel):
+    task_id: UUID
+    intent: str
+    channel: str
+    locale: str
+    subject: str | None = None
+    body: str
+    grounded_quotes: list[str] = Field(default_factory=list)
+    model_used: str
+    degraded: bool = False
+
+
+class ExecutiveBriefRequest(BaseModel):
+    locale: Literal["en", "zh"] = "en"
+    top_n: int = Field(default=3, ge=1, le=5)
+
+
+class ExecutiveBriefResponse(BaseModel):
+    batch_id: UUID
+    locale: str
+    markdown: str
+    top_candidates_count: int
+    model_used: str
+    degraded: bool = False

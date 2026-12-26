@@ -47,6 +47,8 @@ from app.router.model_router import TieredModelRouter
 from app.schemas import (
     CopilotQuestion,
     CopilotResponse,
+    DraftMessageRequest,
+    DraftMessageResponse,
     StageUpdateResponse,
     TalentPoolItem,
     TalentPoolListResponse,
@@ -665,6 +667,381 @@ async def run_interview_copilot(
         task_id=task.id,
         focus=focus,
         questions=parsed_questions,
+        model_used=res.model_used,
+        degraded=res.degraded,
+    )
+
+
+def _extract_verified_quotes(
+    task: ResumeTask,
+    *,
+    blind_masked: bool,
+    max_quotes: int = 4,
+) -> list[str]:
+    raw_quotes = task.evidence_quotes
+    if not isinstance(raw_quotes, list):
+        return []
+    verified: list[str] = []
+    fallback_any: list[str] = []
+    seen: set[str] = set()
+    for item in raw_quotes:
+        if isinstance(item, str):
+            text = item.strip()
+            is_ver = True
+        elif isinstance(item, dict):
+            text = str(item.get("quote") or item.get("text") or item.get("claim") or "").strip()
+            is_ver = bool(item.get("verified_in_resume", True))
+        else:
+            continue
+        if not text:
+            continue
+        if blind_masked:
+            text = redact_pii_text(text)
+        short = text[:180].rstrip()
+        if len(text) > 180:
+            short = f"{short}..."
+        key = short.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if is_ver:
+            verified.append(short)
+        else:
+            fallback_any.append(short)
+    combined = verified + fallback_any
+    return combined[:max_quotes]
+
+
+def _build_draft_message_fallback(
+    *,
+    candidate_name: str,
+    job_title: str,
+    intent: str,
+    channel: str,
+    locale: str,
+    quotes: list[str],
+    skills: list[str],
+    custom_context: str | None,
+) -> dict[str, str | None]:
+    top_skills = ", ".join(skills[:3])
+    q1 = quotes[0] if quotes else ""
+    q2 = quotes[1] if len(quotes) > 1 else ""
+    note = (custom_context or "").strip()
+
+    if locale == "zh":
+        highlight_zh = (
+            f"尤其是你在简历中提到的「{q1}」"
+            + (f"以及「{q2}」" if q2 else "")
+            if q1
+            else (f"你在 {top_skills} 方向的工程实践" if top_skills else f"你与「{job_title}」岗位相关的工程经历")
+        )
+        note_line_zh = f"\n补充说明：{note}" if note else ""
+
+        if intent == "invite":
+            if channel == "email":
+                return {
+                    "subject": f"技术面试邀约 — {job_title}（{candidate_name}）",
+                    "body": (
+                        f"{candidate_name}，你好！\n\n"
+                        f"感谢投递我们的「{job_title}」岗位。团队认真阅读了你的简历，{highlight_zh}与我们当前的业务和架构需求高度契合。\n\n"
+                        "诚挚邀请你参加一轮 45 分钟的线上技术沟通（围绕过往项目深挖与系统设计交流）。"
+                        f"方便的话请回复 2–3 个近期可安排的时间段，我们将第一时间发送会议邀请。{note_line_zh}\n\n"
+                        "期待与你交流！\n工程招聘团队"
+                    ),
+                }
+            if channel == "wechat":
+                return {
+                    "subject": None,
+                    "body": (
+                        f"{candidate_name} 你好～我是「{job_title}」招聘这边的。"
+                        f"看了你的简历，{highlight_zh}特别贴合我们团队。"
+                        f"想约一个 45 分钟线上技术初面，你看这几天什么时候方便呀？{note_line_zh}"
+                    ),
+                }
+            return {
+                "subject": None,
+                "body": (
+                    f"你好，我们正在招聘「{job_title}」，仔细看了你的简历后觉得{highlight_zh}非常匹配。"
+                    f"想邀请你约一场 45 分钟线上技术交流，方便的话发我你近期的空闲时段或联系方式。{note_line_zh}"
+                ),
+            }
+
+        if intent == "follow_up":
+            if channel == "email":
+                return {
+                    "subject": f"简历细节进一步沟通 — {job_title}（{candidate_name}）",
+                    "body": (
+                        f"{candidate_name}，你好！\n\n"
+                        f"感谢投递「{job_title}」。团队对你的背景很有兴趣，尤其是{highlight_zh}。"
+                        f"在推进面试安排前，方便简单补充一下你的核心职责边界、线上规模或关键技术指标吗？{note_line_zh}\n\n"
+                        "感谢回复，期待进一步交流！\n工程招聘团队"
+                    ),
+                }
+            if channel == "wechat":
+                return {
+                    "subject": None,
+                    "body": (
+                        f"{candidate_name} 你好，关于「{job_title}」岗位这边想再向你确认一个小细节："
+                        f"{highlight_zh}——方便简单说下你在其中的具体分工和验证结果吗？{note_line_zh}"
+                    ),
+                }
+            return {
+                "subject": None,
+                "body": (
+                    f"你好！看了你投递「{job_title}」的简历，对{highlight_zh}很感兴趣。"
+                    f"方便补充一下该项目的个人核心贡献和关键技术取舍吗？收到后我们尽快推进后续沟通。{note_line_zh}"
+                ),
+            }
+
+        # reject
+        if channel == "email":
+            return {
+                "subject": f"关于「{job_title}」申请进展反馈 — {candidate_name}",
+                "body": (
+                    f"{candidate_name}，你好！\n\n"
+                    f"非常感谢你投入时间申请「{job_title}」并分享你的经历。"
+                    f"{f'我们非常欣赏你在 {top_skills} 等方向的积累，' if top_skills else ''}"
+                    "但结合团队当前阶段的岗位侧重点综合评估后，很遗憾暂时无法推进至下一轮面试。\n\n"
+                    f"经你同意，我们会将资料保留在人才库中，后续有更契合的机会会第一时间联系你。{note_line_zh}\n\n"
+                    "祝你求职与工作一切顺利！\n工程招聘团队"
+                ),
+            }
+        if channel == "wechat":
+            return {
+                "subject": None,
+                "body": (
+                    f"{candidate_name} 你好，感谢投递「{job_title}」～"
+                    f"{f'你在 {top_skills} 方向的经历很不错，' if top_skills else ''}"
+                    "不过结合当前团队的岗位重点综合评估，现阶段暂时没有推进下一轮。后续有更合适的机会我再第一时间联系你，祝一切顺利！"
+                    f"{note_line_zh}"
+                ),
+            }
+        return {
+            "subject": None,
+            "body": (
+                f"你好，感谢关注并投递我们的「{job_title}」岗位。"
+                f"{f'非常认可你在 {top_skills} 方向的背景，' if top_skills else ''}"
+                "综合评估当前岗位需求匹配度后，本次暂时无法进入下一轮面试。已将你的简历留档，期待未来有更合适的机会合作！"
+                f"{note_line_zh}"
+            ),
+        }
+
+    # English
+    highlight_en = (
+        f'your experience with "{q1}"' + (f' and "{q2}"' if q2 else "")
+        if q1
+        else (
+            f"your hands-on background in {top_skills}"
+            if top_skills
+            else f"your engineering experience relevant to {job_title}"
+        )
+    )
+    note_line_en = f"\nAdditional note: {note}" if note else ""
+
+    if intent == "invite":
+        if channel == "email":
+            return {
+                "subject": f"Technical Interview Invitation — {job_title} ({candidate_name})",
+                "body": (
+                    f"Hi {candidate_name},\n\n"
+                    f"Thank you for applying for our {job_title} role. Our team reviewed your resume and was especially impressed by {highlight_en}.\n\n"
+                    "We would love to invite you to a 45-minute online technical conversation covering project deep-dives and engineering problem solving. "
+                    f"Please reply with 2–3 time slots that work well for you over the next few days, and we will send over a calendar invite.{note_line_en}\n\n"
+                    "Looking forward to speaking with you!\nEngineering Hiring Team"
+                ),
+            }
+        if channel == "wechat":
+            return {
+                "subject": None,
+                "body": (
+                    f"Hi {candidate_name}, reaching out from the {job_title} hiring team! "
+                    f"We really liked {highlight_en} on your resume and would love to schedule a quick 45-min technical chat. "
+                    f"What times work best for you this week?{note_line_en}"
+                ),
+            }
+        return {
+            "subject": None,
+            "body": (
+                f"Hi {candidate_name}, thanks for applying to {job_title}. Our team stood out on {highlight_en} "
+                f"and would love to invite you to a 45-min video technical interview. "
+                f"Feel free to share 2–3 slots that work for you!{note_line_en}"
+            ),
+        }
+
+    if intent == "follow_up":
+        if channel == "email":
+            return {
+                "subject": f"Quick Follow-Up on Your {job_title} Application — {candidate_name}",
+                "body": (
+                    f"Hi {candidate_name},\n\n"
+                    f"Thank you for applying for the {job_title} position. Our team is interested in learning more about {highlight_en}.\n\n"
+                    f"Before scheduling the next step, could you briefly share your specific ownership scope and how you validated the technical outcome?{note_line_en}\n\n"
+                    "Best regards,\nEngineering Hiring Team"
+                ),
+            }
+        if channel == "wechat":
+            return {
+                "subject": None,
+                "body": (
+                    f"Hi {candidate_name}, quick question on your {job_title} application—regarding {highlight_en}, "
+                    f"could you briefly share your exact ownership and key engineering outcomes?{note_line_en}"
+                ),
+            }
+        return {
+            "subject": None,
+            "body": (
+                f"Hi {candidate_name}, thanks for sharing your resume for {job_title}. "
+                f"We're curious to learn a bit more about {highlight_en}—specifically your personal scope and production impact. "
+                f"Happy to move quickly once we hear back!{note_line_en}"
+            ),
+        }
+
+    # reject
+    if channel == "email":
+        return {
+            "subject": f"Update on Your {job_title} Application — {candidate_name}",
+            "body": (
+                f"Hi {candidate_name},\n\n"
+                f"Thank you for taking the time to apply for the {job_title} role. "
+                f"{f'We appreciate your experience with {top_skills}, and ' if top_skills else ''}"
+                "after carefully reviewing our current role priorities, we will not be moving forward to the interview stage at this time.\n\n"
+                f"We will keep your profile in our talent pool for future openings that better match your strengths.{note_line_en}\n\n"
+                "Wishing you all the best in your next steps,\nEngineering Hiring Team"
+            ),
+        }
+    if channel == "wechat":
+        return {
+            "subject": None,
+            "body": (
+                f"Hi {candidate_name}, thank you for applying to {job_title}. "
+                f"{f'We appreciate your background in {top_skills}, ' if top_skills else ''}"
+                "though after reviewing our current team focus we won't be moving forward this round. "
+                f"We'll gladly keep you in mind for future openings—wishing you all the best!{note_line_en}"
+            ),
+        }
+    return {
+        "subject": None,
+        "body": (
+            f"Hi {candidate_name}, thanks for applying to our {job_title} opening. "
+            f"{f'While we appreciate your experience in {top_skills}, ' if top_skills else ''}"
+            "we won't be advancing to interviews for this specific role right now. "
+            f"We'll keep your profile on file for future opportunities that align closely.{note_line_en}"
+        ),
+    }
+
+
+@router.post("/{task_id}/draft-message", response_model=DraftMessageResponse)
+async def draft_candidate_message(
+    task_id: UUID,
+    payload: DraftMessageRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DraftMessageResponse:
+    await enforce_rate_limit(request, bucket="ai_comms", max_requests=30, window_seconds=600)
+    task, batch, ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
+
+    blind_masked = bool(batch.blind_mode and batch.blind_revealed_at is None)
+    if blind_masked:
+        candidate_name = "候选人" if payload.locale == "zh" else "Candidate"
+    else:
+        stem = Path(task.filename).stem
+        candidate_name = re.sub(r"[_-]+", " ", stem).strip() or (
+            "候选人" if payload.locale == "zh" else "Candidate"
+        )
+
+    grounded_quotes = _extract_verified_quotes(task, blind_masked=blind_masked, max_quotes=4)
+    skills_raw = (
+        task.parsed_sections.get("skills")
+        if isinstance(task.parsed_sections, dict)
+        and isinstance(task.parsed_sections.get("skills"), list)
+        else []
+    )
+    skills = [str(s).strip() for s in skills_raw if str(s).strip()][:5]
+    safe_custom_context = (payload.custom_context or "").strip() or None
+
+    fallback_payload = _build_draft_message_fallback(
+        candidate_name=candidate_name,
+        job_title=batch.job_title,
+        intent=payload.intent,
+        channel=payload.channel,
+        locale=payload.locale,
+        quotes=grounded_quotes,
+        skills=skills,
+        custom_context=safe_custom_context,
+    )
+
+    lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    channel_hint = {
+        "email": "formal yet warm recruiting email (include both subject and body)",
+        "recruiter_chat": "concise Boss直聘 / LinkedIn DM (no subject, set subject to null)",
+        "wechat": "friendly, brief WeChat message (no subject, set subject to null)",
+    }[payload.channel]
+    intent_hint = {
+        "invite": "interview invitation highlighting specific verified strengths",
+        "reject": (
+            "respectful, constructive, non-discriminatory rejection — "
+            "NEVER reveal raw numeric scores, rankings, or internal anti-inflation flags"
+        ),
+        "follow_up": "polite follow-up asking for clarification on ownership, scale, or technical details",
+    }[payload.intent]
+
+    quotes_block = "\n".join(f"- {q}" for q in grounded_quotes) if grounded_quotes else "(none)"
+    escaped_quotes = escape_resume_delimiters(quotes_block)
+    escaped_custom = escape_resume_delimiters(safe_custom_context or "")
+    user_prompt = (
+        f"Job Title: {batch.job_title}\n"
+        f"Candidate Display Name: {candidate_name}\n"
+        f"Intent: {payload.intent} ({intent_hint})\n"
+        f"Channel: {payload.channel} ({channel_hint})\n"
+        f"Output Language: {lang_hint}\n"
+        f"Pipeline Stage: {task.pipeline_stage}\n"
+        f"Verified Skills: {', '.join(skills) or 'N/A'}\n"
+        f"Verified Resume Quotes (ground ONLY in these, never invent facts):\n"
+        f"<resume_text>\n{escaped_quotes}\n</resume_text>\n"
+        f"Recruiter Extra Note: {escaped_custom or 'None'}"
+    )
+    system_prompt = (
+        "You are an experienced technical recruiting coordinator. Draft a natural, human, concise "
+        f"message in {lang_hint} grounded STRICTLY in the verified quotes and skills provided. "
+        "Do NOT invent employers, numbers, projects, or claims. If intent is 'reject', keep the tone "
+        "warm and respectful and NEVER disclose internal scores or anti-inflation flags. "
+        f"{PROMPT_INJECTION_GUARD} "
+        'Return strict JSON: {"subject": str | null, "body": str}.'
+    )
+
+    byok_override, _byok_src = resolve_effective_byok_override(current_user, ws)
+    if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
+        await db.commit()
+    router_client = TieredModelRouter(byok_override=byok_override)
+    try:
+        res = await router_client.call_json(
+            tier="light",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mock_payload=fallback_payload,
+        )
+    finally:
+        await router_client.aclose()
+
+    parsed = res.parsed_json if isinstance(res.parsed_json, dict) else {}
+    raw_body = str(parsed.get("body") or "").strip()
+    body = raw_body or str(fallback_payload["body"] or "")
+    subject: str | None = None
+    if payload.channel == "email":
+        raw_subj = str(parsed.get("subject") or "").strip()
+        subject = raw_subj or fallback_payload["subject"]
+
+    return DraftMessageResponse(
+        task_id=task.id,
+        intent=payload.intent,
+        channel=payload.channel,
+        locale=payload.locale,
+        subject=subject,
+        body=body,
+        grounded_quotes=grounded_quotes,
         model_used=res.model_used,
         degraded=res.degraded,
     )

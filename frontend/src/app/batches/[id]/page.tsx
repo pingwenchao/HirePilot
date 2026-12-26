@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  FileText,
   GripVertical,
   Kanban,
   Loader2,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
+import { ExecutiveBriefModal } from "@/components/ExecutiveBriefModal";
 import { RadarComparePanel } from "@/components/RadarComparePanel";
 import { ShareModal } from "@/components/ShareModal";
 import { KpiRowSkeleton, TableSkeleton } from "@/components/Skeletons";
@@ -106,7 +108,7 @@ export default function BatchDetailPage() {
 }
 
 function BatchDetailWorkspace() {
-  const { t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
+  const { locale, t, formatBatchStatus, formatStage, formatPipelineStage, formatTier, formatDimension } =
     useI18n();
   const { canWrite: workspaceCanWrite, workspaceVersion } = useWorkspace();
   const { toast } = useToast();
@@ -143,6 +145,7 @@ function BatchDetailWorkspace() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showRadar, setShowRadar] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showBriefModal, setShowBriefModal] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
 
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -664,14 +667,25 @@ function BatchDetailWorkspace() {
               {t.wsViewerReadOnlyBadge}
             </span>
           ) : (
-            <button
-              type="button"
-              onClick={() => setShowShareModal(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)]"
-            >
-              <Share2 className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
-              <span>{t.shareBtn}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={batch.completed_files === 0}
+                onClick={() => setShowBriefModal(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-45"
+              >
+                <FileText className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
+                <span>{locale === "zh" ? "高管简报" : "Executive Brief"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)]"
+              >
+                <Share2 className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
+                <span>{t.shareBtn}</span>
+              </button>
+            </>
           )}
 
           <button
@@ -1491,6 +1505,13 @@ function BatchDetailWorkspace() {
         open={showShareModal}
         batchId={batch.id}
         onClose={() => setShowShareModal(false)}
+      />
+
+      <ExecutiveBriefModal
+        open={showBriefModal}
+        batchId={batch.id}
+        jobTitle={batch.job_title}
+        onClose={() => setShowBriefModal(false)}
       />
     </div>
   );

@@ -1565,3 +1565,58 @@ export async function revealBatchIdentities(batchId: string): Promise<{
   if (!res.ok) throw await buildApiError(res, "Failed to reveal candidate identities");
   return res.json();
 }
+
+export type DraftMessageIntent = "invite" | "reject" | "follow_up";
+export type DraftMessageChannel = "email" | "recruiter_chat" | "wechat";
+
+export interface DraftMessageResponse {
+  task_id: string;
+  intent: DraftMessageIntent | string;
+  channel: DraftMessageChannel | string;
+  locale: "en" | "zh" | string;
+  subject: string | null;
+  body: string;
+  grounded_quotes: string[];
+  model_used: string;
+  degraded: boolean;
+}
+
+export interface ExecutiveBriefResponse {
+  batch_id: string;
+  locale: "en" | "zh" | string;
+  markdown: string;
+  top_candidates_count: number;
+  model_used: string;
+  degraded: boolean;
+}
+
+export async function draftTaskMessage(
+  taskId: string,
+  payload: {
+    intent: DraftMessageIntent;
+    channel: DraftMessageChannel;
+    locale: "en" | "zh";
+    custom_context?: string;
+  }
+): Promise<DraftMessageResponse> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/draft-message`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to draft candidate message");
+  return res.json();
+}
+
+export async function generateBatchExecutiveBrief(
+  batchId: string,
+  payload: { locale: "en" | "zh"; top_n?: number }
+): Promise<ExecutiveBriefResponse> {
+  const res = await apiFetch(`/api/v1/batches/${batchId}/executive-brief`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to generate executive brief");
+  return res.json();
+}

@@ -38,6 +38,8 @@ import { useToast } from "@/components/ToastProvider";
 import {
   AgentTrace,
   CopilotQuestion,
+  DraftMessageChannel,
+  DraftMessageIntent,
   PipelineStage,
   TaskCommentItem,
   TaskDetail,
@@ -45,6 +47,7 @@ import {
   askTaskCopilot,
   createTaskComment,
   deleteTaskComment,
+  draftTaskMessage,
   getResourceToken,
   getTaskDetail,
   getTaskFeedback,
@@ -155,10 +158,15 @@ function buildMarkdownBrief(
 
 function buildOutreachEmailDraft(
   task: TaskDetail,
-  mode: "invite" | "reject",
-  locale: Locale
-): string {
-  const cleanName = task.filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+  mode: DraftMessageIntent,
+  locale: Locale,
+  channel: DraftMessageChannel = "email"
+): { subject: string; body: string } {
+  const cleanName = task.blind_masked
+    ? locale === "zh"
+      ? "候选人"
+      : "Candidate"
+    : task.filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
   const skillsRaw =
     task.parsed_sections && Array.isArray(task.parsed_sections.skills)
       ? (task.parsed_sections.skills as unknown[])
@@ -168,60 +176,100 @@ function buildOutreachEmailDraft(
   const highlightQuote = quotes.find((q) => q?.verified_in_resume)?.quote || quotes[0]?.quote || "";
 
   if (locale === "zh") {
+    const highlightLine = highlightQuote
+      ? `尤其是你在简历中提到的「${highlightQuote.slice(0, 90)}${highlightQuote.length > 90 ? "..." : ""}」`
+      : topSkills
+        ? `你在 ${topSkills} 方向的工程实践`
+        : "你的工程背景";
+
     if (mode === "invite") {
-      const highlightLine = highlightQuote
-        ? `\n尤其你在简历中提到的「${highlightQuote.slice(0, 90)}${highlightQuote.length > 90 ? "..." : ""}」与我们团队当前的技术架构方向非常契合。`
-        : topSkills
-          ? `\n你在 ${topSkills} 方向的工程实践与我们团队当前需求非常匹配。`
-          : "";
-      return `主题：技术面试邀约 — ${cleanName}
-
-你好，感谢投递并分享你的技术简历。我们非常认可你的工程背景。${highlightLine}
-
-我们诚挚邀请你参加第一轮 45 分钟线上技术沟通（包含项目深挖与系统设计/编码交流）。
-请回复你本周二至周五方便的时间段，我们将尽快为你发送腾讯会议链接。
-
-期待交流！`;
+      if (channel === "email") {
+        return {
+          subject: `技术面试邀约 — ${cleanName}`,
+          body: `你好，感谢投递并分享你的技术简历。我们非常认可你的工程背景，${highlightLine}与我们团队当前的技术架构方向非常契合。\n\n我们诚挚邀请你参加第一轮 45 分钟线上技术沟通（包含项目深挖与系统设计/编码交流）。\n请回复你本周二至周五方便的时间段，我们将尽快为你发送腾讯会议链接。\n\n期待交流！`,
+        };
+      }
+      return {
+        subject: "",
+        body: `${cleanName} 你好，看了你的简历，${highlightLine}非常匹配我们团队！方便约个 45 分钟线上技术交流吗？发我你近期的空闲时间即可。`,
+      };
     }
-    return `主题：关于你的职位申请进展反馈 — ${cleanName}
 
-你好，非常感谢你投入时间申请我们的研发岗位并分享简历。${
-      topSkills ? `你在 ${topSkills} 等方向的积累给我们留下了印象，` : ""
-    }但经团队结合当前岗位重点（如高并发工程深度与量产经验匹配度）综合评估，现阶段暂未能进入下一轮面试。
+    if (mode === "follow_up") {
+      if (channel === "email") {
+        return {
+          subject: `简历细节进一步沟通 — ${cleanName}`,
+          body: `你好，感谢投递我们的研发岗位。团队对你的背景很有兴趣，特别是${highlightLine}。\n\n在安排面试前，方便简单补充一下你的核心职责边界、线上规模以及关键技术验证指标吗？\n\n感谢回复，期待进一步交流！`,
+        };
+      }
+      return {
+        subject: "",
+        body: `${cleanName} 你好，关于简历中的${highlightLine}，方便简单补充下你的个人核心分工和验证指标吗？收到后我们尽快推进面试！`,
+      };
+    }
 
-我们已将你的资料保留在人才库中，后续若有更契合的团队空缺将第一时间联系。祝工作与求职一切顺利！`;
+    if (channel === "email") {
+      return {
+        subject: `关于你的职位申请进展反馈 — ${cleanName}`,
+        body: `你好，非常感谢你投入时间申请我们的研发岗位并分享简历。${
+          topSkills ? `你在 ${topSkills} 等方向的积累给我们留下了印象，` : ""
+        }但经团队结合当前岗位重点综合评估，现阶段暂未能进入下一轮面试。\n\n我们已将你的资料保留在人才库中，后续若有更契合的团队空缺将第一时间联系。祝工作与求职一切顺利！`,
+      };
+    }
+    return {
+      subject: "",
+      body: `${cleanName} 你好，感谢投递！${
+        topSkills ? `非常认可你在 ${topSkills} 方向的积累，` : ""
+      }但结合当前岗位重点综合评估，本次暂未能进入下一轮。后续有更合适的机会会第一时间联系你，祝顺利！`,
+    };
   }
+
+  const highlightEn = highlightQuote
+    ? `your work on "${highlightQuote.slice(0, 95)}${highlightQuote.length > 95 ? "..." : ""}"`
+    : topSkills
+      ? `your hands-on background in ${topSkills}`
+      : "your engineering background";
 
   if (mode === "invite") {
-    const highlightLine = highlightQuote
-      ? `\nIn particular, your work on "${highlightQuote.slice(0, 95)}${highlightQuote.length > 95 ? "..." : ""}" stood out to our engineering team.`
-      : topSkills
-        ? `\nYour hands-on background in ${topSkills} aligns closely with what we are building.`
-        : "";
-    return `Subject: Technical Interview Invitation — ${cleanName}
-
-Hi,
-
-Thank you for sharing your resume with us. Our engineering team reviewed your background and would love to invite you to a 45-minute first-round technical interview.${highlightLine}
-
-Could you share two or three time slots over the next few days that work well for a video call? We'll send over a calendar invite promptly.
-
-Best regards,
-Engineering Hiring Team`;
+    if (channel === "email") {
+      return {
+        subject: `Technical Interview Invitation — ${cleanName}`,
+        body: `Hi,\n\nThank you for sharing your resume with us. Our engineering team reviewed your background and would love to invite you to a 45-minute first-round technical interview. In particular, ${highlightEn} stood out to our team.\n\nCould you share two or three time slots over the next few days that work well for a video call? We'll send over a calendar invite promptly.\n\nBest regards,\nEngineering Hiring Team`,
+      };
+    }
+    return {
+      subject: "",
+      body: `Hi ${cleanName}, we loved ${highlightEn} on your resume and would like to invite you to a 45-min technical chat. What time slots work best for you this week?`,
+    };
   }
 
-  return `Subject: Update on your Engineering Application — ${cleanName}
+  if (mode === "follow_up") {
+    if (channel === "email") {
+      return {
+        subject: `Quick Follow-Up on Your Engineering Application — ${cleanName}`,
+        body: `Hi,\n\nThank you for sharing your engineering background. Our team is interested in learning more about ${highlightEn}.\n\nBefore scheduling the next step, could you briefly share your specific ownership scope and how you verified the outcome?\n\nBest regards,\nEngineering Hiring Team`,
+      };
+    }
+    return {
+      subject: "",
+      body: `Hi ${cleanName}, quick follow-up regarding ${highlightEn}—could you briefly share your personal scope and production impact? Happy to move fast once we hear back!`,
+    };
+  }
 
-Hi,
-
-Thank you for taking the time to apply and share your engineering background with us. ${
-    topSkills ? `While we appreciate your experience with ${topSkills}, ` : ""
-  }after careful review against our current role requirements, we won't be moving forward to the interview stage at this time.
-
-We'll keep your profile in our talent pool for future openings that better match your strengths. Wishing you the very best in your next steps.
-
-Best regards,
-Engineering Hiring Team`;
+  if (channel === "email") {
+    return {
+      subject: `Update on your Engineering Application — ${cleanName}`,
+      body: `Hi,\n\nThank you for taking the time to apply and share your engineering background with us. ${
+        topSkills ? `While we appreciate your experience with ${topSkills}, ` : ""
+      }after careful review against our current role requirements, we won't be moving forward to the interview stage at this time.\n\nWe'll keep your profile in our talent pool for future openings that better match your strengths. Wishing you the very best in your next steps.\n\nBest regards,\nEngineering Hiring Team`,
+    };
+  }
+  return {
+    subject: "",
+    body: `Hi ${cleanName}, thank you for applying! ${
+      topSkills ? `We appreciate your experience in ${topSkills}, ` : ""
+    }though we won't be moving forward for this role right now. We'll keep your profile on file for future openings!`,
+  };
 }
 
 function findQuoteRange(text: string, quote: string | null): { start: number; end: number } | null {
@@ -294,8 +342,16 @@ export function CandidateDrawer({
   const [copilotDegraded, setCopilotDegraded] = useState(false);
   const [copilotQuotaError, setCopilotQuotaError] = useState<string | null>(null);
 
-  const [outreachMode, setOutreachMode] = useState<"invite" | "reject">("invite");
+  const [outreachMode, setOutreachMode] = useState<DraftMessageIntent>("invite");
+  const [outreachChannel, setOutreachChannel] = useState<DraftMessageChannel>("email");
+  const [outreachNote, setOutreachNote] = useState("");
+  const [outreachSubject, setOutreachSubject] = useState("");
   const [outreachDraft, setOutreachDraft] = useState("");
+  const [outreachQuotes, setOutreachQuotes] = useState<string[]>([]);
+  const [outreachLoading, setOutreachLoading] = useState(false);
+  const [outreachDegraded, setOutreachDegraded] = useState(false);
+  const [outreachQuotaError, setOutreachQuotaError] = useState<string | null>(null);
+  const [outreachModelUsed, setOutreachModelUsed] = useState<string | null>(null);
   const outreachSeedKeyRef = useRef<string>("");
 
   const [adjustedScore, setAdjustedScore] = useState("");
@@ -348,10 +404,18 @@ export function CandidateDrawer({
       const stage = (detail.pipeline_stage as PipelineStage) || "NEW";
       setPipelineStage(stage);
       setReviewerNotes(detail.reviewer_notes || "");
-      const defaultMode = stage === "REJECTED" ? "reject" : "invite";
+      const defaultMode: DraftMessageIntent = stage === "REJECTED" ? "reject" : "invite";
       setOutreachMode(defaultMode);
-      outreachSeedKeyRef.current = `${detail.id}:${defaultMode}:${localeRef.current}`;
-      setOutreachDraft(buildOutreachEmailDraft(detail, defaultMode, localeRef.current));
+      setOutreachChannel("email");
+      setOutreachNote("");
+      setOutreachQuotes([]);
+      setOutreachDegraded(false);
+      setOutreachQuotaError(null);
+      setOutreachModelUsed(null);
+      outreachSeedKeyRef.current = `${detail.id}:${defaultMode}:email:${localeRef.current}`;
+      const seeded = buildOutreachEmailDraft(detail, defaultMode, localeRef.current, "email");
+      setOutreachSubject(seeded.subject);
+      setOutreachDraft(seeded.body);
       const isPdf = detail.filename.toLowerCase().endsWith(".pdf") && !detail.blind_masked;
       setResumeTab(isPdf ? "pdf" : "full");
       if (isPdf) {
@@ -392,12 +456,18 @@ export function CandidateDrawer({
 
   useEffect(() => {
     if (!task) return;
-    const seedKey = `${task.id}:${outreachMode}:${locale}`;
+    const seedKey = `${task.id}:${outreachMode}:${outreachChannel}:${locale}`;
     if (outreachSeedKeyRef.current !== seedKey) {
       outreachSeedKeyRef.current = seedKey;
-      setOutreachDraft(buildOutreachEmailDraft(task, outreachMode, locale));
+      const seeded = buildOutreachEmailDraft(task, outreachMode, locale, outreachChannel);
+      setOutreachSubject(seeded.subject);
+      setOutreachDraft(seeded.body);
+      setOutreachQuotes([]);
+      setOutreachModelUsed(null);
+      setOutreachDegraded(false);
+      setOutreachQuotaError(null);
     }
-  }, [task, outreachMode, locale]);
+  }, [task, outreachMode, outreachChannel, locale]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -596,11 +666,50 @@ export function CandidateDrawer({
   };
 
   const handleCopyOutreach = async () => {
+    const textToCopy =
+      outreachChannel === "email" && outreachSubject.trim()
+        ? `${locale === "zh" ? "主题" : "Subject"}: ${outreachSubject.trim()}\n\n${outreachDraft}`
+        : outreachDraft;
     try {
-      await navigator.clipboard.writeText(outreachDraft);
+      await navigator.clipboard.writeText(textToCopy);
       toast.success(t.outreachCopiedMsg);
     } catch {
       toast.error("Clipboard access denied.");
+    }
+  };
+
+  const handleGenerateAiDraft = async () => {
+    if (!task) return;
+    const targetId = task.id;
+    setOutreachLoading(true);
+    setOutreachQuotaError(null);
+    setOutreachDegraded(false);
+    try {
+      const res = await draftTaskMessage(targetId, {
+        intent: outreachMode,
+        channel: outreachChannel,
+        locale,
+        custom_context: outreachNote.trim() || undefined,
+      });
+      if (activeTaskIdRef.current !== targetId) return;
+      setOutreachSubject(res.subject || "");
+      setOutreachDraft(res.body);
+      setOutreachQuotes(Array.isArray(res.grounded_quotes) ? res.grounded_quotes : []);
+      setOutreachModelUsed(res.model_used || null);
+      setOutreachDegraded(Boolean(res.degraded));
+      toast.success(
+        locale === "zh" ? "已生成基于证据的 AI 沟通话术" : "AI message draft generated"
+      );
+      refreshUser().catch(() => {});
+    } catch (err) {
+      if (activeTaskIdRef.current !== targetId) return;
+      const msg = err instanceof Error ? err.message : "Failed to draft message.";
+      toast.error(msg);
+      if (isQuotaExceededError(err)) {
+        setOutreachQuotaError(msg);
+      }
+    } finally {
+      if (activeTaskIdRef.current === targetId) setOutreachLoading(false);
     }
   };
 
@@ -1909,41 +2018,150 @@ export function CandidateDrawer({
                       )}
                     </div>
 
-                    {/* One-Click Outreach Email Generator */}
+                    {/* AI Candidate Comms Assistant */}
                     <div className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-[17px] font-semibold leading-[1.35] text-[#09090B] dark:text-[#FAFAFA]">
                           <Mail className="h-4 w-4 text-[#09090B] dark:text-[#FAFAFA]" />
-                          <span>{t.outreachTitle}</span>
+                          <span>
+                            {locale === "zh" ? "AI 候选人沟通助手" : "AI Candidate Comms Assistant"}
+                          </span>
+                          {outreachModelUsed && (
+                            <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 font-mono text-[10px] font-medium text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                              {outreachModelUsed}
+                            </span>
+                          )}
                         </div>
                         <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5 dark:bg-[#18181B]">
-                          <button
-                            type="button"
-                            onClick={() => setOutreachMode("invite")}
-                            className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
-                              outreachMode === "invite"
-                                ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                                : "text-[#71717A] dark:text-[#A1A1AA]"
-                            }`}
-                          >
-                            {t.outreachInviteMode}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOutreachMode("reject")}
-                            className={`rounded-md px-3 py-1 text-[12px] leading-[1.4] font-medium transition ${
-                              outreachMode === "reject"
-                                ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
-                                : "text-[#71717A] dark:text-[#A1A1AA]"
-                            }`}
-                          >
-                            {t.outreachRejectMode}
-                          </button>
+                          {(
+                            [
+                              ["invite", locale === "zh" ? "邀约" : "Invite"],
+                              ["follow_up", locale === "zh" ? "补问" : "Follow-up"],
+                              ["reject", locale === "zh" ? "婉拒" : "Reject"],
+                            ] as const
+                          ).map(([intentKey, label]) => (
+                            <button
+                              key={intentKey}
+                              type="button"
+                              onClick={() => setOutreachMode(intentKey)}
+                              className={`rounded-md px-2.5 py-1 text-[12px] leading-[1.4] font-medium transition ${
+                                outreachMode === intentKey
+                                  ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                                  : "text-[#71717A] dark:text-[#A1A1AA]"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
                         </div>
                       </div>
 
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-lg border border-black/[0.08] bg-[#F4F4F5]/70 p-0.5 dark:border-white/[0.08] dark:bg-[#18181B]">
+                          {(
+                            [
+                              ["email", locale === "zh" ? "邮件" : "Email"],
+                              ["recruiter_chat", locale === "zh" ? "Boss/领英直聊" : "Recruiter DM"],
+                              ["wechat", locale === "zh" ? "微信" : "WeChat"],
+                            ] as const
+                          ).map(([chKey, chLabel]) => (
+                            <button
+                              key={chKey}
+                              type="button"
+                              onClick={() => setOutreachChannel(chKey)}
+                              className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
+                                outreachChannel === chKey
+                                  ? "bg-white text-[#09090B] shadow-sm dark:bg-[#27272A] dark:text-[#FAFAFA]"
+                                  : "text-[#71717A] dark:text-[#A1A1AA]"
+                              }`}
+                            >
+                              {chLabel}
+                            </button>
+                          ))}
+                        </div>
+
+                        <input
+                          type="text"
+                          value={outreachNote}
+                          maxLength={400}
+                          onChange={(e) => setOutreachNote(e.target.value)}
+                          placeholder={
+                            locale === "zh"
+                              ? "可选备注：如可约时间段或想确认的细节"
+                              : "Optional note (e.g., time slots or focus point)"
+                          }
+                          className="h-8 min-w-[180px] flex-1 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[12px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                        />
+
+                        <button
+                          type="button"
+                          disabled={!canWrite || outreachLoading}
+                          onClick={handleGenerateAiDraft}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-3 text-[12px] font-medium text-[var(--hp-accent)] transition hover:opacity-90 disabled:opacity-45"
+                        >
+                          {outreachLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          )}
+                          <span>{locale === "zh" ? "AI 生成话术" : "AI Draft"}</span>
+                        </button>
+                      </div>
+
+                      {outreachQuotaError && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                          <span>{outreachQuotaError}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-3 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                          >
+                            <KeyRound className="h-3 w-3" />
+                            <span>
+                              {user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
+                      {outreachDegraded && (
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3.5 py-2 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>
+                            <span className="font-semibold">{t.degradedBannerTitle}: </span>
+                            {t.degradedBannerDesc}
+                          </span>
+                        </div>
+                      )}
+
+                      {outreachQuotes.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {outreachQuotes.map((q, i) => (
+                            <span
+                              key={i}
+                              className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#F4F4F5] px-2.5 py-1 text-[11px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]"
+                            >
+                              <Quote className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{q}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {outreachChannel === "email" && (
+                        <input
+                          type="text"
+                          value={outreachSubject}
+                          onChange={(e) => setOutreachSubject(e.target.value)}
+                          placeholder={locale === "zh" ? "邮件主题" : "Email subject"}
+                          className="h-9 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] font-medium text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                        />
+                      )}
+
                       <textarea
-                        rows={8}
+                        rows={outreachChannel === "email" ? 8 : 5}
                         value={outreachDraft}
                         onChange={(e) => setOutreachDraft(e.target.value)}
                         className="w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 p-3.5 text-[14px] leading-[1.55] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"

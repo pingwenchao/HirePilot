@@ -69,10 +69,12 @@ from app.schemas import (
     BatchRevealResponse,
     BulkStageResponse,
     CandidateCompareHighlight,
+    ExecutiveBriefRequest,
+    ExecutiveBriefResponse,
     RetryFailedResponse,
     TaskSummary,
 )
-from app.services.pii_redactor import blind_candidate_label
+from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 from app.services.storage import (
     StagedUpload,
     compute_sha256,
@@ -1637,4 +1639,342 @@ async def retry_failed_tasks(
         batch_id=batch_id,
         requeued_count=len(requeued_ids),
         task_ids=requeued_ids,
+    )
+
+
+def _extract_task_brief_quotes(
+    task: ResumeTask,
+    *,
+    should_mask: bool,
+    max_quotes: int = 2,
+) -> list[str]:
+    raw_quotes = task.evidence_quotes
+    if not isinstance(raw_quotes, list):
+        return []
+    out: list[str] = []
+    for item in raw_quotes:
+        if isinstance(item, str):
+            text = item.strip()
+        elif isinstance(item, dict):
+            text = str(item.get("quote") or item.get("text") or item.get("claim") or "").strip()
+        else:
+            continue
+        if not text:
+            continue
+        if should_mask:
+            text = redact_pii_text(text)
+        snippet = text[:160].rstrip()
+        if len(text) > 160:
+            snippet = f"{snippet}..."
+        out.append(snippet)
+        if len(out) >= max_quotes:
+            break
+    return out
+
+
+def _format_flag_label(flag: Any) -> str:
+    if isinstance(flag, dict):
+        return str(flag.get("type") or flag.get("reason") or flag.get("message") or flag).strip()
+    return str(flag).strip()
+
+
+def _build_executive_brief_fallback(
+    *,
+    batch: ScreeningBatch,
+    should_mask: bool,
+    locale: str,
+    total_count: int,
+    succeeded_count: int,
+    failed_count: int,
+    avg_score: float | None,
+    flagged_count: int,
+    tier1_count: int,
+    tier2_count: int,
+    stage_counts: dict[str, int],
+    top_entries: list[dict[str, Any]],
+    flag_summary: list[tuple[str, int]],
+) -> str:
+    is_zh = locale == "zh"
+    avg_label = f"{avg_score:.1f}" if avg_score is not None else "N/A"
+    blind_note = (
+        (" · 匿名盲评模式（已脱敏）" if is_zh else " · Blind Mode (Masked)")
+        if should_mask
+        else ""
+    )
+
+    lines: list[str] = []
+    if is_zh:
+        lines.append(f"# 高管招聘简报 — {batch.job_title}{blind_note}")
+        lines.append("")
+        lines.append("## 1. 批次概览")
+        lines.append(f"- **批次状态**：{batch.status}")
+        lines.append(f"- **评估进度**：{succeeded_count}/{total_count} 成功，{failed_count} 失败")
+        lines.append(f"- **平均综合分**：{avg_label}")
+        lines.append(f"- **风险警示候选人**：{flagged_count} 位")
+        lines.append(f"- **模型分层路由**：Tier-1 轻量 {tier1_count} / Tier-2 旗舰 {tier2_count}")
+        stage_str = " · ".join(f"{k}: {v}" for k, v in stage_counts.items() if v > 0)
+        lines.append(f"- **流程分布**：{stage_str or '暂无记录'}")
+        lines.append("")
+
+        lines.append(f"## 2. Top {len(top_entries)} 推荐候选人")
+        if not top_entries:
+            lines.append("- 当前暂无已完成的评估记录。")
+        else:
+            for entry in top_entries:
+                score_txt = f"{entry['score']:.1f}" if entry["score"] is not None else "N/A"
+                lines.append(
+                    f"### #{entry['rank']} {entry['label']} — **{score_txt}**（{entry['stage']}）"
+                )
+                if entry["skills"]:
+                    lines.append(f"- **核心技能**：{', '.join(entry['skills'])}")
+                if entry["quotes"]:
+                    for q in entry["quotes"]:
+                        lines.append(f"- **核验证据**：「{q}」")
+                else:
+                    lines.append("- **核验证据**：已完成结构化评分，暂无摘录。")
+                if entry["flags"]:
+                    lines.append(f"- **风险提示**：{', '.join(entry['flags'])}")
+                lines.append("")
+
+        lines.append("## 3. 灌水与风险汇总")
+        if flagged_count == 0:
+            lines.append("- 本批次暂未触发灌水或源码归属风险警示。")
+        else:
+            lines.append(f"- 共 **{flagged_count}** 位候选人触发风险警示，面试阶段建议重点核验真实产出与代码归属。")
+            for label, cnt in flag_summary[:5]:
+                lines.append(f"  - `{label}`：{cnt} 位")
+        lines.append("")
+
+        lines.append("## 4. 建议下一步动作")
+        if top_entries:
+            names = "、".join(e["label"] for e in top_entries[:3])
+            lines.append(f"1. **优先安排一面**：尽快邀约 {names} 进入 45 分钟技术深挖。")
+        else:
+            lines.append("1. **补充样本**：等待当前批次完成评估或导入更多简历。")
+        if flagged_count > 0:
+            lines.append("2. **核验重点风险项**：对含警示标记的候选人使用面试 Copilot 定向追问与代码核验。")
+        else:
+            lines.append("2. **统一评分校准**：面试结束后填写结构化评估卡，持续沉淀团队校准记忆。")
+        if should_mask:
+            lines.append("3. **盲评揭盲**：待初筛名单确认后，由工作区 Owner 点击 Reveal Identities 揭盲。")
+    else:
+        lines.append(f"# Executive Hiring Brief — {batch.job_title}{blind_note}")
+        lines.append("")
+        lines.append("## 1. Batch Overview")
+        lines.append(f"- **Status**: {batch.status}")
+        lines.append(f"- **Progress**: {succeeded_count}/{total_count} succeeded, {failed_count} failed")
+        lines.append(f"- **Average Score**: {avg_label}")
+        lines.append(f"- **Flagged Candidates**: {flagged_count}")
+        lines.append(f"- **Model Routing**: Tier-1 Light {tier1_count} / Tier-2 Flagship {tier2_count}")
+        stage_str = " · ".join(f"{k}: {v}" for k, v in stage_counts.items() if v > 0)
+        lines.append(f"- **Pipeline Breakdown**: {stage_str or 'No candidates yet'}")
+        lines.append("")
+
+        lines.append(f"## 2. Top {len(top_entries)} Recommended Candidates")
+        if not top_entries:
+            lines.append("- No completed evaluations available yet.")
+        else:
+            for entry in top_entries:
+                score_txt = f"{entry['score']:.1f}" if entry["score"] is not None else "N/A"
+                lines.append(
+                    f"### #{entry['rank']} {entry['label']} — **{score_txt}** ({entry['stage']})"
+                )
+                if entry["skills"]:
+                    lines.append(f"- **Core Skills**: {', '.join(entry['skills'])}")
+                if entry["quotes"]:
+                    for q in entry["quotes"]:
+                        lines.append(f'- **Verified Evidence**: "{q}"')
+                else:
+                    lines.append("- **Verified Evidence**: Scored successfully; no quote snippets attached.")
+                if entry["flags"]:
+                    lines.append(f"- **Risk Flags**: {', '.join(entry['flags'])}")
+                lines.append("")
+
+        lines.append("## 3. Risk & Anti-Inflation Summary")
+        if flagged_count == 0:
+            lines.append("- No anti-inflation or authorship risks were triggered in this batch.")
+        else:
+            lines.append(
+                f"- **{flagged_count}** candidate(s) triggered risk flags; verify hands-on ownership during interviews."
+            )
+            for label, cnt in flag_summary[:5]:
+                lines.append(f"  - `{label}`: {cnt} candidate(s)")
+        lines.append("")
+
+        lines.append("## 4. Suggested Next Steps")
+        if top_entries:
+            names = ", ".join(e["label"] for e in top_entries[:3])
+            lines.append(f"1. **Schedule Technical Screens**: Prioritize {names} for 45-min engineering deep-dives.")
+        else:
+            lines.append("1. **Complete Screening**: Wait for tasks to finish or upload additional resumes.")
+        if flagged_count > 0:
+            lines.append("2. **Verify Flagged Claims**: Use Interview Copilot & Scorecards to probe ownership on flagged profiles.")
+        else:
+            lines.append("2. **Calibrate After Interviews**: Submit structured scorecards to feed team calibration memory.")
+        if should_mask:
+            lines.append("3. **Reveal Blind Identities**: After shortlist lock, the Owner may click Reveal Identities.")
+
+    return "\n".join(lines).strip()
+
+
+@router.post("/{batch_id}/executive-brief", response_model=ExecutiveBriefResponse)
+async def generate_executive_brief(
+    batch_id: UUID,
+    payload: ExecutiveBriefRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ExecutiveBriefResponse:
+    await enforce_rate_limit(request, bucket="ai_brief", max_requests=20, window_seconds=600)
+    batch = await db.get(ScreeningBatch, batch_id)
+    ws = await verify_batch_access(db, batch, current_user, require_write=True)
+
+    result = await db.execute(
+        select(ResumeTask)
+        .where(ResumeTask.batch_id == batch_id)
+        .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
+    )
+    tasks = list(result.scalars().all())
+
+    is_blind = bool(getattr(batch, "blind_mode", False))
+    is_revealed = getattr(batch, "blind_revealed_at", None) is not None
+    should_mask = is_blind and not is_revealed
+
+    label_by_id: dict[UUID, str] = {}
+    for idx, t in enumerate(tasks, start=1):
+        label_by_id[t.id] = blind_candidate_label(idx) if should_mask else t.filename
+
+    succeeded_tasks = [t for t in tasks if t.status == "SUCCEEDED"]
+    failed_count = sum(1 for t in tasks if t.status == "FAILED")
+    scored_vals = [float(t.final_score) for t in succeeded_tasks if t.final_score is not None]
+    avg_score = round(sum(scored_vals) / len(scored_vals), 1) if scored_vals else None
+
+    tier1_count = 0
+    tier2_count = 0
+    flagged_count = 0
+    stage_counts: dict[str, int] = {
+        "NEW": 0,
+        "SHORTLISTED": 0,
+        "INTERVIEWING": 0,
+        "OFFER": 0,
+        "REJECTED": 0,
+    }
+    flag_freq: dict[str, int] = {}
+
+    for t in tasks:
+        stage_key = str(getattr(t, "pipeline_stage", "NEW") or "NEW").upper()
+        stage_counts[stage_key] = stage_counts.get(stage_key, 0) + 1
+        tier_val = str(getattr(t, "model_tier_used", "") or "").lower()
+        if "tier-1" in tier_val or "light" in tier_val:
+            tier1_count += 1
+        elif "tier-2" in tier_val or "flagship" in tier_val or "heavy" in tier_val:
+            tier2_count += 1
+        flags = t.inflation_flags if isinstance(t.inflation_flags, list) else []
+        if flags:
+            flagged_count += 1
+            seen_for_task: set[str] = set()
+            for fl in flags:
+                fl_name = _format_flag_label(fl)[:60]
+                if fl_name and fl_name not in seen_for_task:
+                    seen_for_task.add(fl_name)
+                    flag_freq[fl_name] = flag_freq.get(fl_name, 0) + 1
+
+    flag_summary = sorted(flag_freq.items(), key=lambda kv: (-kv[1], kv[0]))
+
+    top_tasks = succeeded_tasks[: payload.top_n]
+    top_entries: list[dict[str, Any]] = []
+    for rank_idx, t in enumerate(top_tasks, start=1):
+        skills_raw = (
+            t.parsed_sections.get("skills")
+            if isinstance(t.parsed_sections, dict)
+            and isinstance(t.parsed_sections.get("skills"), list)
+            else []
+        )
+        skills = [str(s).strip() for s in skills_raw if str(s).strip()][:5]
+        flags_raw = t.inflation_flags if isinstance(t.inflation_flags, list) else []
+        flags = [_format_flag_label(f)[:60] for f in flags_raw if _format_flag_label(f)][:3]
+        top_entries.append(
+            {
+                "rank": rank_idx,
+                "label": label_by_id[t.id],
+                "score": float(t.final_score) if t.final_score is not None else None,
+                "stage": str(getattr(t, "pipeline_stage", "NEW") or "NEW"),
+                "skills": skills,
+                "quotes": _extract_task_brief_quotes(t, should_mask=should_mask, max_quotes=2),
+                "flags": flags,
+            }
+        )
+
+    fallback_md = _build_executive_brief_fallback(
+        batch=batch,
+        should_mask=should_mask,
+        locale=payload.locale,
+        total_count=len(tasks),
+        succeeded_count=len(succeeded_tasks),
+        failed_count=failed_count,
+        avg_score=avg_score,
+        flagged_count=flagged_count,
+        tier1_count=tier1_count,
+        tier2_count=tier2_count,
+        stage_counts=stage_counts,
+        top_entries=top_entries,
+        flag_summary=flag_summary,
+    )
+
+    lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    digest = {
+        "job_title": batch.job_title,
+        "batch_status": batch.status,
+        "blind_mode_masked": should_mask,
+        "stats": {
+            "total": len(tasks),
+            "succeeded": len(succeeded_tasks),
+            "failed": failed_count,
+            "avg_score": avg_score,
+            "flagged_count": flagged_count,
+            "tier1_count": tier1_count,
+            "tier2_count": tier2_count,
+            "stage_counts": stage_counts,
+        },
+        "top_candidates": top_entries,
+        "flag_summary": [{"flag": k, "count": v} for k, v in flag_summary[:6]],
+    }
+    safe_digest = escape_resume_delimiters(json.dumps(digest, ensure_ascii=False))
+    system_prompt = (
+        "You are a VP of Engineering hiring chief-of-staff. Produce a crisp, executive-ready "
+        f"Markdown hiring brief in {lang_hint}, formatted cleanly for pasting into Feishu, DingTalk, "
+        "Slack, or email. Use ONLY the provided stats, candidate labels, and verified quotes—never "
+        "invent numbers or reveal masked identities if blind_mode_masked is true. "
+        f"{PROMPT_INJECTION_GUARD} "
+        'Return strict JSON: {"markdown": str}.'
+    )
+    user_prompt = (
+        f"Output Language: {lang_hint}\n"
+        f"Batch Digest JSON:\n<resume_text>\n{safe_digest}\n</resume_text>"
+    )
+
+    byok_override, _byok_src = resolve_effective_byok_override(current_user, ws)
+    if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
+        await db.commit()
+    router_client = TieredModelRouter(byok_override=byok_override)
+    try:
+        res = await router_client.call_json(
+            tier="light",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mock_payload={"markdown": fallback_md},
+        )
+    finally:
+        await router_client.aclose()
+
+    parsed = res.parsed_json if isinstance(res.parsed_json, dict) else {}
+    markdown = str(parsed.get("markdown") or "").strip() or fallback_md
+
+    return ExecutiveBriefResponse(
+        batch_id=batch_id,
+        locale=payload.locale,
+        markdown=markdown,
+        top_candidates_count=len(top_entries),
+        model_used=res.model_used,
+        degraded=res.degraded,
     )
