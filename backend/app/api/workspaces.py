@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
@@ -25,7 +25,14 @@ from app.auth.deps import (
 from app.auth.rate_limit import enforce_rate_limit
 from app.auth.security import SecretDecryptError, decrypt_secret, encrypt_secret, mask_api_key
 from app.config import get_settings
-from app.db.models import ScreeningBatch, User, Workspace, WorkspaceInvite, WorkspaceMember
+from app.db.models import (
+    AuditLog,
+    ScreeningBatch,
+    User,
+    Workspace,
+    WorkspaceInvite,
+    WorkspaceMember,
+)
 from app.db.redis_client import get_redis
 from app.db.session import get_db
 from app.mcp_tools.ssrf import (
@@ -37,6 +44,8 @@ from app.mcp_tools.ssrf import (
 from app.queue.streams import purge_workspace_parse_cache
 from app.router.model_router import _is_reasoning_model
 from app.schemas import (
+    AuditLogItemOut,
+    AuditLogListResponse,
     ByokTestResponse,
     PublicInvitePreviewOut,
     WorkspaceByokOut,
@@ -46,6 +55,17 @@ from app.schemas import (
     WorkspaceListResponse,
     WorkspaceMemberOut,
     WorkspaceSummaryOut,
+    WorkspaceWebhookOut,
+    WorkspaceWebhookTestRequest,
+    WorkspaceWebhookTestResponse,
+    WorkspaceWebhookUpdateRequest,
+)
+from app.services.audit import record_audit_event
+from app.services.webhooks import (
+    VALID_WEBHOOK_EVENTS,
+    detect_webhook_provider,
+    mask_webhook_url,
+    send_webhook_request,
 )
 
 logger = logging.getLogger("hirepilot.api.workspaces")
@@ -101,6 +121,23 @@ def _sanitize_ws_byok(raw: dict[str, Any] | None) -> WorkspaceByokOut:
         byok_model=str(prefs.get("byok_model") or ""),
         byok_has_key=has_key,
         byok_key_hint=str(prefs.get("byok_key_hint") or "") if has_key else "",
+    )
+
+
+def _sanitize_ws_webhook(raw: dict[str, Any] | None) -> WorkspaceWebhookOut:
+    cfg = raw if isinstance(raw, dict) else {}
+    has_url = bool(cfg.get("webhook_url_enc"))
+    raw_events = cfg.get("events")
+    if isinstance(raw_events, list) and raw_events:
+        events = [str(ev) for ev in raw_events if str(ev) in VALID_WEBHOOK_EVENTS]
+    else:
+        events = ["batch_completed", "s_tier_candidate_found"]
+    return WorkspaceWebhookOut(
+        enabled=bool(cfg.get("enabled", False)),
+        provider=str(cfg.get("provider") or "feishu"),
+        has_url=has_url,
+        url_hint=str(cfg.get("webhook_url_hint") or "") if has_url else "",
+        events=events,
     )
 
 
@@ -160,7 +197,8 @@ async def _build_workspace_detail(
         description=ws.description,
         role=role,
         created_by=ws.created_by,
-        byok=_sanitize_ws_byok(ws.byok_preferences_json),
+        byok=_sanitize_ws_byok(getattr(ws, "byok_preferences_json", None)),
+        webhook=_sanitize_ws_webhook(getattr(ws, "webhook_config_json", None)),
         members=members,
         created_at=ws.created_at,
         updated_at=ws.updated_at,
@@ -368,10 +406,198 @@ async def update_workspace(
             prefs["byok_enabled"] = b.byok_enabled
 
         ws.byok_preferences_json = prefs
+        record_audit_event(
+            db,
+            workspace_id=ws.id,
+            actor=current_user,
+            action="workspace.byok_updated",
+            target_type="workspace",
+            target_id=ws.id,
+            summary=(
+                "Cleared workspace BYOK API key"
+                if b.clear_byok_key
+                else f"Updated workspace BYOK ({'enabled' if prefs.get('byok_enabled') else 'disabled'})"
+            ),
+            metadata={
+                "enabled": bool(prefs.get("byok_enabled", False)),
+                "model": str(prefs.get("byok_model") or ""),
+                "cleared": bool(b.clear_byok_key),
+            },
+        )
 
     await db.commit()
     await db.refresh(ws)
     return await _build_workspace_detail(db, ws, member.role)
+
+
+@router.patch("/{workspace_id}/webhook", response_model=WorkspaceDetailOut)
+async def update_workspace_webhook(
+    workspace_id: UUID,
+    payload: WorkspaceWebhookUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceDetailOut:
+    ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    raw_existing = getattr(ws, "webhook_config_json", None)
+    cfg: dict[str, Any] = dict(raw_existing) if isinstance(raw_existing, dict) else {}
+
+    if payload.clear_webhook_url:
+        cfg.pop("webhook_url_enc", None)
+        cfg.pop("webhook_url_hint", None)
+        cfg["enabled"] = False
+    elif payload.webhook_url is not None and payload.webhook_url.strip():
+        clean_url = payload.webhook_url.strip()
+        try:
+            validated_url = await validate_public_api_base_url_async(clean_url)
+        except SSRFBlockedError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        cfg["webhook_url_enc"] = encrypt_secret(validated_url)
+        cfg["webhook_url_hint"] = mask_webhook_url(validated_url)
+        cfg["provider"] = detect_webhook_provider(validated_url, preferred=payload.provider)
+        if payload.enabled is None:
+            cfg["enabled"] = True
+
+    if payload.provider is not None:
+        cfg["provider"] = payload.provider
+
+    if payload.events is not None:
+        cfg["events"] = list(dict.fromkeys(payload.events))
+    elif "events" not in cfg:
+        cfg["events"] = ["batch_completed", "s_tier_candidate_found"]
+
+    if payload.enabled is not None:
+        if payload.enabled and not cfg.get("webhook_url_enc"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please configure a valid HTTPS webhook URL before enabling notifications.",
+            )
+        cfg["enabled"] = payload.enabled
+
+    ws.webhook_config_json = cfg
+    record_audit_event(
+        db,
+        workspace_id=ws.id,
+        actor=current_user,
+        action="workspace.webhook_updated",
+        target_type="workspace",
+        target_id=ws.id,
+        summary=(
+            "Cleared workspace webhook URL"
+            if payload.clear_webhook_url
+            else f"Updated webhook ({cfg.get('provider', 'feishu')}, {'enabled' if cfg.get('enabled') else 'disabled'})"
+        ),
+        metadata={
+            "provider": str(cfg.get("provider") or "feishu"),
+            "enabled": bool(cfg.get("enabled", False)),
+            "events": list(cfg.get("events") or []),
+            "cleared": bool(payload.clear_webhook_url),
+        },
+    )
+    await db.commit()
+    await db.refresh(ws)
+    return await _build_workspace_detail(db, ws, member.role)
+
+
+@router.post("/{workspace_id}/webhook/test", response_model=WorkspaceWebhookTestResponse)
+async def test_workspace_webhook(
+    workspace_id: UUID,
+    payload: WorkspaceWebhookTestRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceWebhookTestResponse:
+    await enforce_rate_limit(request, bucket="ws_webhook_test", max_requests=12, window_seconds=600)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    raw_cfg = getattr(ws, "webhook_config_json", None)
+    cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+
+    webhook_url = (payload.webhook_url or "").strip()
+    if not webhook_url:
+        enc_url = str(cfg.get("webhook_url_enc") or "").strip()
+        if enc_url:
+            try:
+                webhook_url = decrypt_secret(enc_url).strip()
+            except SecretDecryptError:
+                webhook_url = ""
+    if not webhook_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter or save a webhook URL before sending a test ping.",
+        )
+
+    provider = payload.provider or str(cfg.get("provider") or "").strip() or None
+    try:
+        result = await send_webhook_request(
+            webhook_url,
+            provider=provider,
+            title=f"Test Notification · {ws.name}",
+            lines=[
+                f"Triggered by: {current_user.name}",
+                "Your HirePilot workspace webhook is connected and ready.",
+            ],
+        )
+    except SSRFBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Webhook test failed: {str(exc).splitlines()[0][:180]}",
+        ) from exc
+
+    return WorkspaceWebhookTestResponse(
+        ok=bool(result["ok"]),
+        status_code=int(result["status_code"]),
+        provider=str(result["provider"]),
+        latency_ms=int(result["latency_ms"]),
+        message=(
+            "Test notification delivered successfully."
+            if result["ok"]
+            else f"Endpoint responded with HTTP {result['status_code']}."
+        ),
+    )
+
+
+@router.get("/{workspace_id}/audit-logs", response_model=AuditLogListResponse)
+async def list_workspace_audit_logs(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    action: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+) -> AuditLogListResponse:
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    filters = [AuditLog.workspace_id == workspace_id]
+    if action and action.strip():
+        filters.append(AuditLog.action == action.strip())
+
+    total = int(
+        (await db.execute(select(func.count(AuditLog.id)).where(*filters))).scalar_one()
+    )
+    rows = list(
+        (
+            await db.execute(
+                select(AuditLog)
+                .where(*filters)
+                .order_by(desc(AuditLog.created_at))
+                .limit(limit)
+                .offset(offset)
+            )
+        ).scalars().all()
+    )
+    return AuditLogListResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(rows)) < total,
+        items=[AuditLogItemOut.model_validate(r, from_attributes=True) for r in rows],
+    )
 
 
 @router.post("/{workspace_id}/byok/test", response_model=ByokTestResponse)
@@ -535,7 +761,18 @@ async def update_member_role(
                 detail="A workspace must keep at least one owner.",
             )
 
+    old_role = target.role
     target.role = payload.role
+    record_audit_event(
+        db,
+        workspace_id=workspace_id,
+        actor=current_user,
+        action="member.role_updated",
+        target_type="member",
+        target_id=member_user_id,
+        summary=f"Changed member role from {old_role} to {payload.role}",
+        metadata={"old_role": old_role, "new_role": payload.role},
+    )
     await db.commit()
     role_for_actor = payload.role if target.user_id == current_user.id else actor.role
     return await _build_workspace_detail(db, ws, role_for_actor)
@@ -584,7 +821,22 @@ async def remove_member(
                 detail="Cannot remove the sole workspace owner. Dissolve the workspace instead.",
             )
 
+    removed_role = target.role
     await db.delete(target)
+    record_audit_event(
+        db,
+        workspace_id=workspace_id,
+        actor=current_user,
+        action="member.removed",
+        target_type="member",
+        target_id=member_user_id,
+        summary=(
+            f"Left workspace ({removed_role})"
+            if is_self
+            else f"Removed member ({removed_role}) from workspace"
+        ),
+        metadata={"role": removed_role, "self_leave": is_self},
+    )
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

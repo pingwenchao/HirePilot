@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bell,
   CheckCircle2,
   Copy,
+  History,
   KeyRound,
   Link2,
   Loader2,
@@ -17,22 +19,29 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ToastProvider";
 import {
+  AuditLogItem,
   ByokTestResult,
+  WebhookEventType,
+  WebhookProvider,
   WorkspaceDetail,
   WorkspaceInviteItem,
+  WorkspaceWebhookTestResult,
   createWorkspace,
   createWorkspaceInvite,
   deleteWorkspace,
   getWorkspaceDetail,
   isQuotaExceededError,
   joinWorkspaceByCode,
+  listWorkspaceAuditLogs,
   listWorkspaceInvites,
   openAccountSettingsModal,
   removeWorkspaceMember,
   revokeWorkspaceInvite,
   testWorkspaceByok,
+  testWorkspaceWebhook,
   updateWorkspace,
   updateWorkspaceMemberRole,
+  updateWorkspaceWebhook,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
@@ -57,7 +66,7 @@ const TEAM_BYOK_PRESETS = [
 interface Props {
   open: boolean;
   mode: "create" | "join" | "settings";
-  initialTab?: "members" | "byok" | "general";
+  initialTab?: "members" | "byok" | "webhooks" | "audit" | "general";
   onClose: () => void;
 }
 
@@ -80,7 +89,7 @@ export function WorkspaceModal({
   const [createQuotaBlocked, setCreateQuotaBlocked] = useState(false);
 
   // Settings mode state
-  const [tab, setTab] = useState<"members" | "byok" | "general">(initialTab);
+  const [tab, setTab] = useState<"members" | "byok" | "webhooks" | "audit" | "general">(initialTab);
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [invites, setInvites] = useState<WorkspaceInviteItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -107,6 +116,26 @@ export function WorkspaceModal({
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
   const [confirmClearByok, setConfirmClearByok] = useState(false);
 
+  // Webhooks
+  const [whEnabled, setWhEnabled] = useState(false);
+  const [whProvider, setWhProvider] = useState<WebhookProvider>("feishu");
+  const [whUrl, setWhUrl] = useState("");
+  const [whEvents, setWhEvents] = useState<WebhookEventType[]>([
+    "batch_completed",
+    "s_tier_candidate_found",
+  ]);
+  const [savingWebhook, setSavingWebhook] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [whTestResult, setWhTestResult] = useState<WorkspaceWebhookTestResult | null>(null);
+  const [whTestError, setWhTestError] = useState<string | null>(null);
+
+  // Audit logs
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditActionFilter, setAuditActionFilter] = useState("");
+  const [loadingAudit, setLoadingAudit] = useState(false);
+
   const loadSettingsData = useCallback(async () => {
     if (!activeWorkspaceId) return;
     setDetail(null);
@@ -121,6 +150,16 @@ export function WorkspaceModal({
       setByokBaseUrl(ws.byok.byok_base_url || "https://api.openai.com/v1");
       setByokModel(ws.byok.byok_model || "gpt-4o-mini");
       setByokApiKey("");
+      if (ws.webhook) {
+        setWhEnabled(ws.webhook.enabled);
+        setWhProvider((ws.webhook.provider as WebhookProvider) || "feishu");
+        setWhEvents(
+          (ws.webhook.events?.length
+            ? ws.webhook.events
+            : ["batch_completed", "s_tier_candidate_found"]) as WebhookEventType[]
+        );
+        setWhUrl("");
+      }
       if (ws.role === "owner") {
         const inv = await listWorkspaceInvites(activeWorkspaceId);
         setInvites(inv);
@@ -144,6 +183,9 @@ export function WorkspaceModal({
     setConfirmClearByok(false);
     setTestResult(null);
     setTestError(null);
+    setWhTestResult(null);
+    setWhTestError(null);
+    setAuditOffset(0);
     if (mode === "settings") {
       setTab(initialTab);
       loadSettingsData();
@@ -163,6 +205,33 @@ export function WorkspaceModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, submitting, onClose]);
+
+  const loadAuditLogs = useCallback(
+    async (offsetVal: number, actionFilter: string) => {
+      if (!activeWorkspaceId || detail?.role !== "owner") return;
+      setLoadingAudit(true);
+      try {
+        const res = await listWorkspaceAuditLogs(activeWorkspaceId, {
+          action: actionFilter || undefined,
+          limit: 15,
+          offset: offsetVal,
+        });
+        setAuditLogs(res.items);
+        setAuditTotal(res.total);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to load audit logs.");
+      } finally {
+        setLoadingAudit(false);
+      }
+    },
+    [activeWorkspaceId, detail?.role, toast]
+  );
+
+  useEffect(() => {
+    if (open && mode === "settings" && tab === "audit" && detail?.role === "owner") {
+      loadAuditLogs(auditOffset, auditActionFilter);
+    }
+  }, [open, mode, tab, detail?.role, auditOffset, auditActionFilter, loadAuditLogs]);
 
   if (!open || !user) return null;
 
@@ -555,11 +624,15 @@ export function WorkspaceModal({
             <div className="flex flex-wrap gap-1.5 border-b border-black/[0.08] px-4 py-2.5 sm:px-6 dark:border-white/[0.1]">
               {(
                 [
-                  { key: "members", label: t.wsTabMembers, icon: Users },
-                  { key: "byok", label: t.wsTabByok, icon: KeyRound },
-                  { key: "general", label: t.wsTabGeneral, icon: Settings2 },
+                  { key: "members", label: t.wsTabMembers, icon: Users, ownerOnly: false },
+                  { key: "byok", label: t.wsTabByok, icon: KeyRound, ownerOnly: false },
+                  { key: "webhooks", label: "Webhooks", icon: Bell, ownerOnly: true },
+                  { key: "audit", label: "Audit Log", icon: History, ownerOnly: true },
+                  { key: "general", label: t.wsTabGeneral, icon: Settings2, ownerOnly: false },
                 ] as const
-              ).map(({ key, label, icon: Icon }) => (
+              )
+                .filter((item) => !item.ownerOnly || isOwner)
+                .map(({ key, label, icon: Icon }) => (
                 <button
                   key={key}
                   type="button"
@@ -948,6 +1021,312 @@ export function WorkspaceModal({
                         </div>
                       )}
                     </form>
+                  )}
+
+                  {tab === "webhooks" && isOwner && (
+                    <div className="space-y-5">
+                      <div className="rounded-xl border border-black/[0.08] bg-[#F4F4F5]/60 p-4 text-[12px] leading-[1.5] text-[#52525B] dark:border-white/[0.1] dark:bg-[#18181B]/70 dark:text-[#A1A1AA]">
+                        Connect a public HTTPS webhook for Feishu, DingTalk, WeCom, or Slack to receive proactive screening alerts. All URLs enforce DNS-pinned SSRF protection.
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-xl border border-black/[0.08] px-4 py-3 dark:border-white/[0.1]">
+                        <div>
+                          <div className="text-[14px] font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                            Enable Webhook Notifications
+                          </div>
+                          <div className="text-[12px] text-[#71717A] dark:text-[#A1A1AA]">
+                            {detail.webhook?.has_url
+                              ? `Saved: ${detail.webhook.url_hint}`
+                              : "No webhook URL configured yet"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setWhEnabled((p) => !p)}
+                          className={`relative h-6 w-11 rounded-full transition ${
+                            whEnabled
+                              ? "bg-[#09090B] dark:bg-[#FAFAFA]"
+                              : "bg-black/[0.15] dark:bg-white/[0.2]"
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition dark:bg-[#09090B] ${
+                              whEnabled ? "left-[22px]" : "left-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                            Provider
+                          </label>
+                          <select
+                            value={whProvider}
+                            onChange={(e) => setWhProvider(e.target.value as WebhookProvider)}
+                            className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                          >
+                            <option value="feishu">Feishu / Lark</option>
+                            <option value="dingtalk">DingTalk</option>
+                            <option value="wecom">WeCom</option>
+                            <option value="slack">Slack</option>
+                            <option value="generic">Generic JSON</option>
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                            HTTPS Webhook URL
+                          </label>
+                          <input
+                            type="url"
+                            value={whUrl}
+                            onChange={(e) => setWhUrl(e.target.value)}
+                            placeholder={
+                              detail.webhook?.has_url
+                                ? "Leave blank to keep saved URL"
+                                : "https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                            }
+                            className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3 text-[13px] text-[#09090B] outline-none focus:border-[#09090B] dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="text-[12px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                          Trigger Events
+                        </div>
+                        <div className="flex flex-wrap gap-3">
+                          {(
+                            [
+                              ["batch_completed", "Batch Completed"],
+                              ["s_tier_candidate_found", "S-Tier Candidate Found (≥ 85)"],
+                            ] as const
+                          ).map(([evKey, evLabel]) => {
+                            const checked = whEvents.includes(evKey);
+                            return (
+                              <label
+                                key={evKey}
+                                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-black/[0.08] px-3 py-2 text-[13px] text-[#09090B] dark:border-white/[0.12] dark:text-[#FAFAFA]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setWhEvents((prev) =>
+                                      checked
+                                        ? prev.filter((x) => x !== evKey)
+                                        : [...prev, evKey]
+                                    )
+                                  }
+                                />
+                                <span>{evLabel}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {whTestResult && (
+                        <div
+                          className={`rounded-xl px-3.5 py-2.5 text-[12px] ${
+                            whTestResult.ok
+                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
+                              : "bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+                          }`}
+                        >
+                          {whTestResult.message} (HTTP {whTestResult.status_code} ·{" "}
+                          {whTestResult.latency_ms}ms)
+                        </div>
+                      )}
+                      {whTestError && (
+                        <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700 dark:bg-rose-950/30 dark:text-rose-300">
+                          {whTestError}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={testingWebhook}
+                            onClick={async () => {
+                              if (!activeWorkspaceId) return;
+                              setTestingWebhook(true);
+                              setWhTestResult(null);
+                              setWhTestError(null);
+                              try {
+                                const res = await testWorkspaceWebhook(activeWorkspaceId, {
+                                  provider: whProvider,
+                                  webhook_url: whUrl.trim() || undefined,
+                                });
+                                setWhTestResult(res);
+                              } catch (err) {
+                                setWhTestError(
+                                  err instanceof Error ? err.message : "Test ping failed."
+                                );
+                              } finally {
+                                setTestingWebhook(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.1] px-3.5 text-[13px] font-medium text-[#09090B] hover:bg-[#F4F4F5] disabled:opacity-50 dark:border-white/[0.14] dark:text-[#FAFAFA] dark:hover:bg-white/[0.06]"
+                          >
+                            {testingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>Send Test Ping</span>
+                          </button>
+
+                          {detail.webhook?.has_url && (
+                            <button
+                              type="button"
+                              disabled={savingWebhook}
+                              onClick={async () => {
+                                if (!activeWorkspaceId) return;
+                                setSavingWebhook(true);
+                                try {
+                                  const updated = await updateWorkspaceWebhook(
+                                    activeWorkspaceId,
+                                    { clear_webhook_url: true }
+                                  );
+                                  setDetail(updated);
+                                  setWhEnabled(false);
+                                  setWhUrl("");
+                                  toast.success("Webhook URL cleared.");
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error ? err.message : "Failed to clear."
+                                  );
+                                } finally {
+                                  setSavingWebhook(false);
+                                }
+                              }}
+                              className="inline-flex h-9 items-center rounded-lg px-3 text-[12px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                            >
+                              Clear URL
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={savingWebhook}
+                          onClick={async () => {
+                            if (!activeWorkspaceId) return;
+                            setSavingWebhook(true);
+                            try {
+                              const updated = await updateWorkspaceWebhook(activeWorkspaceId, {
+                                enabled: whEnabled,
+                                provider: whProvider,
+                                webhook_url: whUrl.trim() || undefined,
+                                events: whEvents,
+                              });
+                              setDetail(updated);
+                              setWhUrl("");
+                              toast.success("Webhook settings saved.");
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error ? err.message : "Failed to save webhook."
+                              );
+                            } finally {
+                              setSavingWebhook(false);
+                            }
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[13px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                        >
+                          {savingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>Save Webhook</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {tab === "audit" && isOwner && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[13px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          Immutable Audit Trail ({auditTotal})
+                        </div>
+                        <select
+                          value={auditActionFilter}
+                          onChange={(e) => {
+                            setAuditOffset(0);
+                            setAuditActionFilter(e.target.value);
+                          }}
+                          className="h-8 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-2.5 text-[12px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"
+                        >
+                          <option value="">All Actions</option>
+                          <option value="score.overridden">Score Overrides</option>
+                          <option value="batch.deleted">Batch Deletions</option>
+                          <option value="batch.blind_revealed">Blind Reveals</option>
+                          <option value="workspace.byok_updated">BYOK Updates</option>
+                          <option value="workspace.webhook_updated">Webhook Updates</option>
+                          <option value="member.role_updated">Role Changes</option>
+                          <option value="member.removed">Member Removals</option>
+                        </select>
+                      </div>
+
+                      {loadingAudit ? (
+                        <div className="flex justify-center py-8">
+                          <Loader2 className="h-5 w-5 animate-spin text-[#71717A]" />
+                        </div>
+                      ) : auditLogs.length === 0 ? (
+                        <div className="rounded-xl border border-black/[0.08] py-8 text-center text-[13px] text-[#71717A] dark:border-white/[0.1] dark:text-[#A1A1AA]">
+                          No audit events recorded yet.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-black/[0.06] overflow-hidden rounded-xl border border-black/[0.08] dark:divide-white/[0.08] dark:border-white/[0.1]">
+                          {auditLogs.map((log) => (
+                            <div
+                              key={log.id}
+                              className="flex flex-wrap items-start justify-between gap-2 px-3.5 py-2.5 text-[12px]"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                                    {log.actor_name}
+                                  </span>
+                                  <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[10px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                                    {log.action}
+                                  </span>
+                                </div>
+                                <div className="text-[#52525B] dark:text-[#A1A1AA]">
+                                  {log.summary}
+                                </div>
+                              </div>
+                              <div className="shrink-0 font-mono text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
+                                {new Date(log.created_at).toLocaleString()}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {auditTotal > 15 && (
+                        <div className="flex items-center justify-between text-[12px] text-[#71717A]">
+                          <span>
+                            {auditOffset + 1}–{Math.min(auditTotal, auditOffset + auditLogs.length)} /{" "}
+                            {auditTotal}
+                          </span>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={auditOffset === 0}
+                              onClick={() => setAuditOffset((p) => Math.max(0, p - 15))}
+                              className="h-8 rounded-lg border border-black/[0.1] px-3 disabled:opacity-40 dark:border-white/[0.14]"
+                            >
+                              Prev
+                            </button>
+                            <button
+                              type="button"
+                              disabled={auditOffset + 15 >= auditTotal}
+                              onClick={() => setAuditOffset((p) => p + 15)}
+                              className="h-8 rounded-lg border border-black/[0.1] px-3 disabled:opacity-40 dark:border-white/[0.14]"
+                            >
+                              Next
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {tab === "general" && (

@@ -59,6 +59,7 @@ from app.schemas import (
     TaskFeedbackListResponse,
     TaskRerunResponse,
 )
+from app.services.audit import record_audit_event
 from app.services.pii_redactor import (
     blind_candidate_label,
     redact_parsed_sections,
@@ -488,6 +489,23 @@ async def submit_task_feedback(
             owner_id=current_user.id,
             workspace_id=getattr(batch, "workspace_id", None),
         )
+        ws_id = getattr(batch, "workspace_id", None)
+        if ws_id is not None:
+            record_audit_event(
+                db,
+                workspace_id=ws_id,
+                actor=current_user,
+                action="score.overridden",
+                target_type="task",
+                target_id=task.id,
+                summary=f"Adjusted score to {payload.adjusted_score:.1f} ({payload.reason.strip()[:80]})",
+                metadata={
+                    "original_score": float(memory.original_score),
+                    "adjusted_score": float(payload.adjusted_score),
+                    "batch_id": str(batch.id),
+                },
+            )
+            await db.commit()
     except EmbeddingServiceError as exc:
         logger.warning("Calibration feedback embedding failed: %s", exc)
         raise HTTPException(

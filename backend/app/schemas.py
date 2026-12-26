@@ -405,6 +405,83 @@ class WorkspaceByokOut(BaseModel):
     byok_key_hint: str = ""
 
 
+class WorkspaceWebhookOut(BaseModel):
+    enabled: bool = False
+    provider: str = "feishu"
+    has_url: bool = False
+    url_hint: str = ""
+    events: list[str] = Field(
+        default_factory=lambda: ["batch_completed", "s_tier_candidate_found"]
+    )
+
+
+class WorkspaceWebhookUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    provider: Literal["feishu", "dingtalk", "wecom", "slack", "generic"] | None = None
+    webhook_url: str | None = Field(default=None, max_length=512)
+    clear_webhook_url: bool = False
+    events: list[Literal["batch_completed", "s_tier_candidate_found"]] | None = None
+
+
+class WorkspaceWebhookTestRequest(BaseModel):
+    provider: Literal["feishu", "dingtalk", "wecom", "slack", "generic"] | None = None
+    webhook_url: str | None = Field(default=None, max_length=512)
+
+
+class WorkspaceWebhookTestResponse(BaseModel):
+    ok: bool
+    status_code: int
+    provider: str
+    latency_ms: int
+    message: str
+
+
+class AuditLogItemOut(BaseModel):
+    id: UUID
+    workspace_id: UUID
+    actor_id: UUID | None = None
+    actor_name: str
+    actor_email: str | None = None
+    action: str
+    target_type: str
+    target_id: str | None = None
+    summary: str
+    metadata_json: dict[str, Any] | None = None
+    created_at: datetime
+
+
+class AuditLogListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+    items: list[AuditLogItemOut]
+
+
+class JdLintDimensionOut(BaseModel):
+    key: str
+    label: str
+    score: int
+    max_score: int = 25
+    status: Literal["strong", "partial", "missing"]
+    suggestion: str
+
+
+class JdLintRequest(BaseModel):
+    job_title: str = Field(..., min_length=2, max_length=128)
+    jd_text: str = Field(..., min_length=15, max_length=12000)
+    locale: Literal["en", "zh"] = "en"
+
+
+class JdLintResponse(BaseModel):
+    overall_score: int
+    dimensions: list[JdLintDimensionOut]
+    missing_items: list[str]
+    improved_jd: str
+    model_used: str
+    degraded: bool = False
+
+
 class WorkspaceSummaryOut(BaseModel):
     id: UUID
     name: str
@@ -436,6 +513,7 @@ class WorkspaceDetailOut(BaseModel):
     role: str
     created_by: UUID | None = None
     byok: WorkspaceByokOut
+    webhook: WorkspaceWebhookOut = Field(default_factory=WorkspaceWebhookOut)
     members: list[WorkspaceMemberOut]
     created_at: datetime
     updated_at: datetime

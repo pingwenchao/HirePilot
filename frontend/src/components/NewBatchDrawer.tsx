@@ -19,12 +19,14 @@ import {
 import { useToast } from "@/components/ToastProvider";
 import {
   CustomWeights,
+  JdLintResponse,
   JobTemplateItem,
   createBatch,
   createBatchFromTalentPool,
   createJobTemplate,
   deleteJobTemplate,
   isQuotaExceededError,
+  lintBatchJd,
   listJobTemplates,
   openAccountSettingsModal,
   semanticSearchCandidates,
@@ -106,6 +108,11 @@ export function NewBatchDrawer({
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [savingTemplate, setSavingTemplate] = useState(false);
+
+  const [lintingJd, setLintingJd] = useState(false);
+  const [jdLint, setJdLint] = useState<JdLintResponse | null>(null);
+  const [jdImprovedDraft, setJdImprovedDraft] = useState("");
+  const [jdLintQuotaBlocked, setJdLintQuotaBlocked] = useState(false);
 
   const [showCustomWeights, setShowCustomWeights] = useState(false);
   const [weightsModified, setWeightsModified] = useState(false);
@@ -531,14 +538,51 @@ export function NewBatchDrawer({
                 <label className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
                   {t.labelJdAndRedFlags}
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setShowSaveTemplate((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
-                >
-                  <BookmarkPlus className="h-3.5 w-3.5" />
-                  <span>{t.saveTemplateToggle}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={!canWrite || lintingJd || jdText.trim().length < 15}
+                    onClick={async () => {
+                      setLintingJd(true);
+                      setJdLintQuotaBlocked(false);
+                      try {
+                        const res = await lintBatchJd({
+                          job_title: jobTitle.trim() || "Software Engineer",
+                          jd_text: jdText.trim(),
+                          locale,
+                        });
+                        setJdLint(res);
+                        setJdImprovedDraft(res.improved_jd);
+                        refreshUser().catch(() => {});
+                      } catch (err) {
+                        toast.error(
+                          err instanceof Error ? err.message : "JD analysis failed."
+                        );
+                        if (isQuotaExceededError(err)) {
+                          setJdLintQuotaBlocked(true);
+                        }
+                      } finally {
+                        setLintingJd(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[var(--hp-accent)] hover:underline disabled:opacity-45"
+                  >
+                    {lintingJd ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>{locale === "zh" ? "JD 体检" : "Check JD"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveTemplate((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[12px] leading-[1.4] font-medium text-[#09090B] hover:underline dark:text-[#FAFAFA]"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    <span>{t.saveTemplateToggle}</span>
+                  </button>
+                </div>
               </div>
               {showSaveTemplate && (
                 <div className="mb-2.5 flex flex-wrap gap-2">
@@ -566,6 +610,109 @@ export function NewBatchDrawer({
                 onChange={(e) => setJdText(e.target.value)}
                 className="w-full rounded-lg border border-black/[0.1] bg-[#FAFAFA] px-3.5 py-2.5 text-[14px] leading-[1.5] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.12] dark:bg-[#111113] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
+
+              {jdLintQuotaBlocked && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+                  <span>{t.quotaUnlockCtaDesc}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAccountSettingsModal(user?.role === "guest" ? "profile" : "byok")
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#09090B] px-2.5 text-[12px] font-medium text-white dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    <span>{user?.role === "guest" ? t.guestUpgradeBtn : t.connectByokBtn}</span>
+                  </button>
+                </div>
+              )}
+
+              {jdLint && (
+                <div className="mt-3 space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/55 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                        {locale === "zh" ? "JD 清晰度评分" : "JD Specificity Score"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[12px] font-semibold ${
+                          jdLint.overall_score >= 75
+                            ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                            : jdLint.overall_score >= 45
+                              ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
+                              : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
+                        }`}
+                      >
+                        {jdLint.overall_score}/100
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setJdLint(null)}
+                      className="text-[12px] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                    >
+                      {locale === "zh" ? "收起" : "Dismiss"}
+                    </button>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {jdLint.dimensions.map((dim) => (
+                      <div
+                        key={dim.key}
+                        className="rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="font-medium text-[var(--hp-text-primary)]">
+                            {dim.label}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              dim.status === "strong"
+                                ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                                : dim.status === "partial"
+                                  ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
+                                  : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
+                            }`}
+                          >
+                            {dim.score}/{dim.max_score}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                          {dim.suggestion}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[var(--hp-text-secondary)]">
+                      {locale === "zh" ? "建议优化版 JD（可编辑）" : "Suggested Improved JD (editable)"}
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={jdImprovedDraft}
+                      onChange={(e) => setJdImprovedDraft(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5 text-[12px] leading-[1.5] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJdText(jdImprovedDraft);
+                          setJdLint(null);
+                          toast.success(
+                            locale === "zh" ? "已应用优化版 JD" : "Applied improved JD"
+                          );
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-accent)] px-3 text-[12px] font-medium text-white hover:opacity-95"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>{locale === "zh" ? "一键应用优化版" : "Apply Improved JD"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Collapsible Custom Weights */}

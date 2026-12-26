@@ -248,6 +248,7 @@ export interface WorkspaceDetail {
   role: "owner" | "member" | "viewer" | string;
   created_by: string;
   byok: WorkspaceByokInfo;
+  webhook?: WorkspaceWebhookInfo;
   members: WorkspaceMember[];
   created_at: string;
   updated_at: string;
@@ -1762,4 +1763,122 @@ export async function deleteEvalRun(runId: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw await buildApiError(res, "Failed to delete eval run");
+}
+
+export type WebhookProvider = "feishu" | "dingtalk" | "wecom" | "slack" | "generic";
+export type WebhookEventType = "batch_completed" | "s_tier_candidate_found";
+
+export interface WorkspaceWebhookInfo {
+  enabled: boolean;
+  provider: WebhookProvider | string;
+  has_url: boolean;
+  url_hint: string;
+  events: WebhookEventType[] | string[];
+}
+
+export interface WorkspaceWebhookTestResult {
+  ok: boolean;
+  status_code: number;
+  provider: string;
+  latency_ms: number;
+  message: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  workspace_id: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_email: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  summary: string;
+  metadata_json: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface AuditLogListResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  items: AuditLogItem[];
+}
+
+export interface JdLintDimension {
+  key: string;
+  label: string;
+  score: number;
+  max_score: number;
+  status: "strong" | "partial" | "missing";
+  suggestion: string;
+}
+
+export interface JdLintResponse {
+  overall_score: number;
+  dimensions: JdLintDimension[];
+  missing_items: string[];
+  improved_jd: string;
+  model_used: string;
+  degraded: boolean;
+}
+
+export async function updateWorkspaceWebhook(
+  workspaceId: string,
+  payload: {
+    enabled?: boolean;
+    provider?: WebhookProvider;
+    webhook_url?: string;
+    clear_webhook_url?: boolean;
+    events?: WebhookEventType[];
+  }
+): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/webhook`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update webhook settings");
+  return res.json();
+}
+
+export async function testWorkspaceWebhook(
+  workspaceId: string,
+  payload: { provider?: WebhookProvider; webhook_url?: string }
+): Promise<WorkspaceWebhookTestResult> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/webhook/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Webhook test failed");
+  return res.json();
+}
+
+export async function listWorkspaceAuditLogs(
+  workspaceId: string,
+  params?: { action?: string; limit?: number; offset?: number }
+): Promise<AuditLogListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.action) qs.set("action", params.action);
+  qs.set("limit", String(params?.limit ?? 20));
+  qs.set("offset", String(params?.offset ?? 0));
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/audit-logs?${qs.toString()}`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load audit logs");
+  return res.json();
+}
+
+export async function lintBatchJd(payload: {
+  job_title: string;
+  jd_text: string;
+  locale: "en" | "zh";
+}): Promise<JdLintResponse> {
+  const res = await apiFetch("/api/v1/batches/lint-jd", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to analyze JD");
+  return res.json();
 }

@@ -131,6 +131,7 @@ class ResumeWorker:
         self.max_observed_concurrency = 0
         self._in_flight_task_ids: set[str] = set()
         self._in_flight_message_ids: set[str] = set()
+        self._bg_webhook_tasks: set[asyncio.Task[Any]] = set()
 
     async def ensure_group(self) -> None:
         await ensure_consumer_group(self.redis, self.stream_key, self.group_name)
@@ -548,6 +549,12 @@ class ResumeWorker:
                     completed, failed, total, batch_status = await self._recompute_batch_stats(
                         done_session, batch_id, locked_batch=done_batch
                     )
+                    ws_id = getattr(done_batch, "workspace_id", None)
+                    batch_job_title = str(getattr(done_batch, "job_title", "") or "")
+                    is_blind_masked = bool(
+                        getattr(done_batch, "blind_mode", False)
+                        and getattr(done_batch, "blind_revealed_at", None) is None
+                    )
                     await done_session.commit()
 
                 await publish_batch_event(
@@ -567,6 +574,43 @@ class ResumeWorker:
                         "cached": bool(result.checkpoint_state.get("cache_hit", False)),
                     },
                 )
+                if ws_id is not None:
+                    from app.services.webhooks import dispatch_workspace_webhook
+
+                    score_val = float(result.final_score)
+                    has_flags = bool(result.inflation_flags)
+                    if score_val >= 85.0 and not has_flags:
+                        cand_label = "Blind Candidate" if is_blind_masked else task_filename
+                        t_s = asyncio.create_task(
+                            dispatch_workspace_webhook(
+                                self.session_factory,
+                                workspace_id=ws_id,
+                                event_type="s_tier_candidate_found",
+                                title=f"S-Tier Candidate Found · {batch_job_title}",
+                                lines=[
+                                    f"Candidate: {cand_label}",
+                                    f"Score: {score_val:.1f} / 100",
+                                    f"Batch ID: {batch_id}",
+                                ],
+                            )
+                        )
+                        self._bg_webhook_tasks.add(t_s)
+                        t_s.add_done_callback(self._bg_webhook_tasks.discard)
+                    if batch_status in {"COMPLETED", "PARTIAL_FAILED"}:
+                        t_b = asyncio.create_task(
+                            dispatch_workspace_webhook(
+                                self.session_factory,
+                                workspace_id=ws_id,
+                                event_type="batch_completed",
+                                title=f"Batch {batch_status} · {batch_job_title}",
+                                lines=[
+                                    f"Progress: {completed}/{total} succeeded, {failed} failed",
+                                    f"Batch ID: {batch_id}",
+                                ],
+                            )
+                        )
+                        self._bg_webhook_tasks.add(t_b)
+                        t_b.add_done_callback(self._bg_webhook_tasks.discard)
                 await self.redis.xack(self.stream_key, self.group_name, message_id)
                 try:
                     await self.redis.delete(enqueued_dedup_key(str(task_id)))

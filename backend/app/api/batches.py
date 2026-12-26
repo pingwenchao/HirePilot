@@ -71,9 +71,13 @@ from app.schemas import (
     CandidateCompareHighlight,
     ExecutiveBriefRequest,
     ExecutiveBriefResponse,
+    JdLintDimensionOut,
+    JdLintRequest,
+    JdLintResponse,
     RetryFailedResponse,
     TaskSummary,
 )
+from app.services.audit import record_audit_event
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 from app.services.storage import (
     StagedUpload,
@@ -1052,6 +1056,18 @@ async def delete_batch(
     await verify_batch_access(db, batch, current_user, require_write=True)
 
     settings = get_settings()
+    ws_id = getattr(batch, "workspace_id", None)
+    if ws_id is not None:
+        record_audit_event(
+            db,
+            workspace_id=ws_id,
+            actor=current_user,
+            action="batch.deleted",
+            target_type="batch",
+            target_id=batch.id,
+            summary=f"Deleted batch '{batch.job_title}'",
+            metadata={"job_title": batch.job_title, "total_files": int(batch.total_files or 0)},
+        )
     await db.delete(batch)
     await db.commit()
 
@@ -1368,6 +1384,18 @@ async def reveal_batch_identities(
         )
     if getattr(batch, "blind_mode", False) and getattr(batch, "blind_revealed_at", None) is None:
         batch.blind_revealed_at = datetime.now(UTC)
+        ws_id = getattr(batch, "workspace_id", None)
+        if ws_id is not None:
+            record_audit_event(
+                db,
+                workspace_id=ws_id,
+                actor=current_user,
+                action="batch.blind_revealed",
+                target_type="batch",
+                target_id=batch.id,
+                summary=f"Revealed blind identities for '{batch.job_title}'",
+                metadata={"job_title": batch.job_title},
+            )
         await db.commit()
         await db.refresh(batch)
     revealed_at = getattr(batch, "blind_revealed_at", None)
@@ -1815,6 +1843,250 @@ def _build_executive_brief_fallback(
             lines.append("3. **Reveal Blind Identities**: After shortlist lock, the Owner may click Reveal Identities.")
 
     return "\n".join(lines).strip()
+
+
+def _dim_status(score: int) -> Literal["strong", "partial", "missing"]:
+    if score >= 18:
+        return "strong"
+    if score >= 9:
+        return "partial"
+    return "missing"
+
+
+def _analyze_jd_heuristic(job_title: str, jd_text: str, locale: str) -> dict[str, Any]:
+    text_lower = f"{job_title}\n{jd_text}".lower()
+    is_zh = locale == "zh"
+
+    tech_tokens = (
+        "python", "fastapi", "django", "go", "golang", "java", "spring", "rust",
+        "typescript", "javascript", "react", "next.js", "nextjs", "vue", "node",
+        "postgresql", "postgres", "mysql", "redis", "kafka", "pgvector", "docker",
+        "kubernetes", "k8s", "pytest", "playwright", "langgraph", "rag", "llm", "mcp",
+        "graphql", "sql", "aws", "gcp", "terraform", "ci/cd", "elasticsearch",
+    )
+    tech_hits = sum(1 for tok in tech_tokens if tok in text_lower)
+    tech_score = min(25, tech_hits * 5)
+
+    seniority_tokens = (
+        "intern", "junior", "senior", "staff", "principal", "lead", "years", "year",
+        "experience", "ownership", "architect", "production", "internship",
+        "实习", "应届", "初级", "高级", "资深", "架构", "主导", "独立负责", "年经验", "量产", "线上",
+    )
+    sen_hits = sum(1 for tok in seniority_tokens if tok in text_lower)
+    sen_score = min(25, sen_hits * 6)
+
+    outcome_tokens = (
+        "latency", "p99", "p95", "throughput", "tps", "qps", "cost", "recall",
+        "accuracy", "sla", "slo", "metric", "quantif", "benchmark", "test", "coverage",
+        "%", "延迟", "吞吐", "成本", "召回", "准确率", "量化", "压测", "指标", "测试覆盖",
+    )
+    out_hits = sum(1 for tok in outcome_tokens if tok in text_lower)
+    out_score = min(25, out_hits * 6)
+
+    red_flag_tokens = (
+        "red flag", "avoid", "not a fit", "clone", "crud", "buzzword", "unverified",
+        "tutorial", "anti-pattern", "must not", "prefer not", "without",
+        "红旗", "风险", "排除", "扣分", "套壳", "教程", "堆砌", "无压测", "无测试", "不接受",
+    )
+    rf_hits = sum(1 for tok in red_flag_tokens if tok in text_lower)
+    rf_score = min(25, rf_hits * 9)
+
+    dims: list[dict[str, Any]] = [
+        {
+            "key": "tech_stack",
+            "label": "技术栈具体度" if is_zh else "Tech Stack Specificity",
+            "score": tech_score,
+            "max_score": 25,
+            "status": _dim_status(tech_score),
+            "suggestion": (
+                "核心技术栈表述清晰，可继续区分「必备」与「加分」。"
+                if tech_score >= 18
+                else "请明确列出 4–6 项核心语言、框架、数据库或中间件（如 FastAPI、PostgreSQL、Redis、PyTest）。"
+            )
+            if is_zh
+            else (
+                "Stack is concrete; consider separating must-haves from nice-to-haves."
+                if tech_score >= 18
+                else "Specify 4–6 concrete languages, frameworks, datastores, and test tools (e.g., FastAPI, PostgreSQL, Redis, PyTest)."
+            ),
+        },
+        {
+            "key": "seniority_bar",
+            "label": "资历与职责边界" if is_zh else "Seniority & Ownership Bar",
+            "score": sen_score,
+            "max_score": 25,
+            "status": _dim_status(sen_score),
+            "suggestion": (
+                "职级与职责要求明确，便于评分模型拉开层级。"
+                if sen_score >= 18
+                else "补充目标职级（实习/初级/高级/Staff）、独立负责范围及生产环境经验门槛。"
+            )
+            if is_zh
+            else (
+                "Seniority expectations are clear for rubric calibration."
+                if sen_score >= 18
+                else "Clarify level expectations (intern/senior/staff), ownership scope, and production exposure."
+            ),
+        },
+        {
+            "key": "quantified_outcomes",
+            "label": "量化产出标准" if is_zh else "Quantified Outcome Criteria",
+            "score": out_score,
+            "max_score": 25,
+            "status": _dim_status(out_score),
+            "suggestion": (
+                "已包含可验证的指标导向，利于反灌水识别。"
+                if out_score >= 18
+                else "加入期望的工程指标类型（如 P99 延迟、QPS/TPS、成本下降、Recall@K 或测试覆盖率）。"
+            )
+            if is_zh
+            else (
+                "Outcome metrics are well-specified to anchor scoring."
+                if out_score >= 18
+                else "Define concrete success metrics (e.g., P99 latency, TPS, cost reduction, retrieval recall, or test coverage)."
+            ),
+        },
+        {
+            "key": "red_flags",
+            "label": "扣分红旗项" if is_zh else "Anti-Inflation Red Flags",
+            "score": rf_score,
+            "max_score": 25,
+            "status": _dim_status(rf_score),
+            "suggestion": (
+                "已定义明确红旗信号，能有效拦截包装型简历。"
+                if rf_score >= 18
+                else "补充 2–3 条明确扣分红旗项（如纯 CRUD/教程套壳、无压测无测试、缺乏量化指标的大词堆砌）。"
+            )
+            if is_zh
+            else (
+                "Clear red flags will strengthen anti-inflation screening."
+                if rf_score >= 18
+                else "Add 2–3 explicit red flags (e.g., tutorial clones, pure CRUD without trade-offs, unverified buzzwords)."
+            ),
+        },
+    ]
+
+    overall = sum(d["score"] for d in dims)
+    missing_items = [d["suggestion"] for d in dims if d["status"] != "strong"]
+
+    clean_jd = jd_text.strip()
+    if is_zh:
+        additions: list[str] = []
+        if tech_score < 18:
+            additions.append("- 必备技术栈：请替换为实际核心技术（例：Python/FastAPI、PostgreSQL、Redis、Docker、PyTest）。")
+        if sen_score < 18:
+            additions.append("- 职级与职责：明确期望职级、项目独立主导深度以及线上生产环境运维经验要求。")
+        if out_score < 18:
+            additions.append("- 量化产出偏好：优先考虑能给出 P99 延迟、吞吐量（QPS/TPS）、成本降低或测试覆盖率实证的候选人。")
+        if rf_score < 18:
+            additions.append("- 风险红旗项（Red Flags）：纯 CRUD / 教程套壳项目；缺乏自动化测试与并发边界思考；无实证支撑的大词堆砌。")
+        improved_jd = clean_jd if not additions else f"{clean_jd}\n\n【补充评估标准】\n" + "\n".join(additions)
+    else:
+        additions = []
+        if tech_score < 18:
+            additions.append("- Core Stack (Must-Have): Specify concrete languages, frameworks, databases, and testing tools (e.g., Python/FastAPI, PostgreSQL, Redis, Docker, PyTest).")
+        if sen_score < 18:
+            additions.append("- Seniority & Ownership: Define target level, independent design ownership, and production debugging expectations.")
+        if out_score < 18:
+            additions.append("- Quantified Outcomes: Strongly prefer measurable impact across P99 latency, throughput (TPS/QPS), cloud/LLM cost, or test coverage.")
+        if rf_score < 18:
+            additions.append("- Red Flags: Pure CRUD or tutorial clones without architectural depth; unverified buzzwords with zero measurable metrics; missing tests.")
+        improved_jd = clean_jd if not additions else f"{clean_jd}\n\nCalibration Additions:\n" + "\n".join(additions)
+
+    return {
+        "overall_score": overall,
+        "dimensions": dims,
+        "missing_items": missing_items,
+        "improved_jd": improved_jd,
+    }
+
+
+@router.post("/lint-jd", response_model=JdLintResponse)
+async def lint_batch_jd(
+    payload: JdLintRequest,
+    request: Request,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JdLintResponse:
+    await enforce_rate_limit(request, bucket="jd_lint", max_requests=30, window_seconds=600)
+    require_scope_write(scope)
+
+    fallback = _analyze_jd_heuristic(payload.job_title.strip(), payload.jd_text.strip(), payload.locale)
+    lang_hint = "Simplified Chinese" if payload.locale == "zh" else "English"
+    safe_jd = escape_resume_delimiters(payload.jd_text.strip()[:5000])
+    system_prompt = (
+        "You are a principal engineering recruiting strategist. Critique the job description "
+        f"for screening clarity in {lang_hint}. Score 4 dimensions (0–25 each): tech_stack, "
+        "seniority_bar, quantified_outcomes, red_flags. Return an improved, rubric-ready JD "
+        f"keeping the user's real requirements intact. {PROMPT_INJECTION_GUARD} "
+        'Return strict JSON: {"overall_score": int, "dimensions": [{"key": str, "label": str, '
+        '"score": int, "max_score": 25, "status": "strong"|"partial"|"missing", "suggestion": str}], '
+        '"missing_items": [str], "improved_jd": str}.'
+    )
+    user_prompt = (
+        f"Job Title: {payload.job_title.strip()}\n"
+        f"Output Language: {lang_hint}\n"
+        f"<resume_text>\n{safe_jd}\n</resume_text>"
+    )
+
+    byok_override, _src = resolve_effective_byok_override(scope.user, scope.workspace)
+    if await consume_free_ai_call_quota(db, scope.user, 1, workspace=scope.workspace):
+        await db.commit()
+
+    router_client = TieredModelRouter(byok_override=byok_override)
+    try:
+        res = await router_client.call_json(
+            tier="light",
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mock_payload=fallback,
+        )
+    finally:
+        await router_client.aclose()
+
+    parsed = res.parsed_json if isinstance(res.parsed_json, dict) else {}
+    raw_dims = parsed.get("dimensions")
+    dims_out: list[JdLintDimensionOut] = []
+    if isinstance(raw_dims, list) and len(raw_dims) == 4:
+        for item, fb_item in zip(raw_dims, fallback["dimensions"], strict=True):
+            if not isinstance(item, dict):
+                dims_out.append(JdLintDimensionOut(**fb_item))
+                continue
+            raw_score = item.get("score", fb_item["score"])
+            try:
+                sc = max(0, min(25, round(float(raw_score))))
+            except (TypeError, ValueError):
+                sc = fb_item["score"]
+            dims_out.append(
+                JdLintDimensionOut(
+                    key=str(item.get("key") or fb_item["key"]),
+                    label=str(item.get("label") or fb_item["label"]),
+                    score=sc,
+                    max_score=25,
+                    status=_dim_status(sc),
+                    suggestion=str(item.get("suggestion") or fb_item["suggestion"]).strip()
+                    or fb_item["suggestion"],
+                )
+            )
+    else:
+        dims_out = [JdLintDimensionOut(**d) for d in fallback["dimensions"]]
+
+    overall = sum(d.score for d in dims_out)
+    missing = (
+        [str(x).strip() for x in parsed.get("missing_items", []) if str(x).strip()]
+        if isinstance(parsed.get("missing_items"), list)
+        else list(fallback["missing_items"])
+    )
+    improved = str(parsed.get("improved_jd") or "").strip() or str(fallback["improved_jd"])
+
+    return JdLintResponse(
+        overall_score=overall,
+        dimensions=dims_out,
+        missing_items=missing,
+        improved_jd=improved,
+        model_used=res.model_used,
+        degraded=res.degraded,
+    )
 
 
 @router.post("/{batch_id}/executive-brief", response_model=ExecutiveBriefResponse)
