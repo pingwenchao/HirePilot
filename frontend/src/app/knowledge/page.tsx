@@ -266,7 +266,7 @@ function KnowledgeWorkspace() {
               onSubmit={handleAddBenchmark}
               className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]"
             >
-            <div className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <div className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.addBenchmarkTitle}
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
@@ -390,7 +390,7 @@ function KnowledgeWorkspace() {
                       >
                         {item.tier_label}
                       </span>
-                      <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
+                      <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
                         {t.roleLabels[item.role_category] || item.role_category}
                       </span>
                       <span className="text-[var(--hp-text-secondary)]">
@@ -490,7 +490,7 @@ function KnowledgeWorkspace() {
                   <span className="tabular-nums rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-semibold text-[#09090B] dark:bg-white/[0.12] dark:text-[#FAFAFA]">
                     {rule.original_score.toFixed(1)} → {rule.adjusted_score.toFixed(1)}
                   </span>
-                  <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 font-mono text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
+                  <span className="rounded-md bg-[#F4F4F5] px-2.5 py-0.5 text-[#09090B] dark:bg-white/[0.08] dark:text-[#FAFAFA]">
                     {t.roleLabels[rule.role_category] || rule.role_category}
                   </span>
                   <span className="text-[var(--hp-text-secondary)]">

@@ -47,7 +47,7 @@ function PublicTaskReport({
     <div className="space-y-6 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113]">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[0.06] pb-4 dark:border-white/[0.08]">
         <div className="min-w-0">
-          <h2 className="truncate text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h2 className="truncate text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {task.filename}
           </h2>
           <p className="tabular-nums mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
@@ -56,7 +56,7 @@ function PublicTaskReport({
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="tabular-nums rounded-lg bg-[#09090B] px-3.5 py-1 text-[16px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
+          <span className="tabular-nums rounded-lg bg-[#09090B] px-3.5 py-1 text-[18px] font-semibold text-white dark:bg-[#FAFAFA] dark:text-[#09090B]">
             {task.final_score !== null ? task.final_score.toFixed(1) : "-"}
           </span>
           {onClose && (
@@ -116,7 +116,7 @@ function PublicTaskReport({
 
       {quotes.length > 0 && (
         <div className="space-y-2.5">
-          <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+          <div className="flex items-center gap-2 text-[18px] font-semibold text-[var(--hp-text-primary)]">
             <Quote className="h-4 w-4 text-[var(--hp-text-primary)]" />
             <span>{t.evidenceChainTitle}</span>
           </div>
@@ -149,7 +149,7 @@ function PublicTaskReport({
 
       {questions.length > 0 && (
         <div className="space-y-2">
-          <div className="flex items-center gap-2 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+          <div className="flex items-center gap-2 text-[18px] font-semibold text-[var(--hp-text-primary)]">
             <HelpCircle className="h-4 w-4 text-[var(--hp-text-secondary)]" />
             <span>{t.interviewQuestionsTitle}</span>
           </div>
@@ -229,7 +229,7 @@ export default function PublicSharePage() {
     return (
       <div className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-white p-6 sm:p-8 text-center dark:border-rose-900/50 dark:bg-[#111113]">
         <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-        <h1 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
+        <h1 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
           {t.shareErrorTitle}
         </h1>
         <p className="text-[14px] text-[var(--hp-text-secondary)]">{error}</p>

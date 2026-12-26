@@ -11,24 +11,25 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
+          "var(--font-geist-sans)",
           "-apple-system",
           "BlinkMacSystemFont",
           "SF Pro Text",
-          "var(--font-geist-sans)",
           "PingFang SC",
           "Hiragino Sans GB",
           "Microsoft YaHei UI",
+          "Microsoft YaHei",
           "Noto Sans SC",
-          "Segoe UI",
           "sans-serif",
         ],
         mono: [
           "var(--font-geist-mono)",
-          "SFMono-Regular",
           "ui-monospace",
-          "Menlo",
+          "SFMono-Regular",
           "Consolas",
-          "monospace",
+          "PingFang SC",
+          "Microsoft YaHei UI",
+          "sans-serif",
         ],
       },
       boxShadow: {

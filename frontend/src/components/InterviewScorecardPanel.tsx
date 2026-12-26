@@ -207,7 +207,7 @@ export function InterviewScorecardPanel({
             </p>
           </div>
           {copilotQuestions.length > 0 && (
-            <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
+            <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-accent)]">
               +{copilotQuestions.length} Copilot
             </span>
           )}
@@ -273,7 +273,7 @@ export function InterviewScorecardPanel({
                         {card.round_name}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[13px] font-medium ${
+                        className={`rounded-full px-2 py-0.5 text-[13px] font-medium ${
                           card.status === "SUBMITTED"
                             ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                             : "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
@@ -289,12 +289,12 @@ export function InterviewScorecardPanel({
                         </span>
                       )}
                       {card.overall_score !== null && (
-                        <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                        <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                           {card.overall_score.toFixed(1)}
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
+                    <div className="text-[13px] text-[var(--hp-text-tertiary)]">
                       {card.interviewer_name || (isZh ? "未指定面试官" : "Any interviewer")} ·{" "}
                       {card.questions.length} {isZh ? "题" : "questions"} ·{" "}
                       {new Date(card.created_at).toLocaleDateString(isZh ? "zh-CN" : "en-US")}
@@ -369,7 +369,7 @@ export function InterviewScorecardPanel({
 
                     <div className="grid gap-2.5 sm:grid-cols-12">
                       <div className="sm:col-span-3">
-                        <label className="mb-1 block font-mono text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
+                        <label className="mb-1 block text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
                           {isZh ? "校准后分数" : "Adjusted Score"}
                         </label>
                         <input
@@ -381,11 +381,11 @@ export function InterviewScorecardPanel({
                           onChange={(e) =>
                             setDraftScores((prev) => ({ ...prev, [card.id]: e.target.value }))
                           }
-                          className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 font-mono text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
                         />
                       </div>
                       <div className="sm:col-span-9">
-                        <label className="mb-1 block font-mono text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
+                        <label className="mb-1 block text-[13px] font-medium uppercase text-[var(--hp-text-tertiary)]">
                           {isZh ? "记忆规则原因" : "Calibration Reason"}
                         </label>
                         <input

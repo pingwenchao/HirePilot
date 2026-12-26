@@ -426,7 +426,7 @@ export function NewBatchDrawer({
       >
         <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 py-4 sm:px-6 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <h2 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.newBatchDrawerTitle}
             </h2>
             <p className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
@@ -639,7 +639,7 @@ export function NewBatchDrawer({
                         {locale === "zh" ? "JD 清晰度评分" : "JD Specificity Score"}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 font-mono text-[13px] font-semibold ${
+                        className={`rounded-full px-2 py-0.5 text-[13px] font-semibold ${
                           jdLint.overall_score >= 75
                             ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                             : jdLint.overall_score >= 45
@@ -670,7 +670,7 @@ export function NewBatchDrawer({
                             {dim.label}
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 font-mono text-[13px] font-semibold ${
+                            className={`rounded px-1.5 py-0.5 text-[13px] font-semibold ${
                               dim.status === "strong"
                                 ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
                                 : dim.status === "partial"
@@ -1083,7 +1083,7 @@ export function NewBatchDrawer({
                               </div>
                             </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[13px]">
+                          <div className="flex shrink-0 items-center gap-1.5 text-[13px]">
                             {cand.match_score !== undefined && (
                               <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[var(--hp-accent)]">
                                 {cand.match_score.toFixed(0)}% match

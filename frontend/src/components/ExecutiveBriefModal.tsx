@@ -134,7 +134,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
               <FileText className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="truncate text-[16px] font-semibold leading-[1.3] text-[var(--hp-text-primary)]">
+              <h2 className="truncate text-[18px] font-semibold leading-[1.3] text-[var(--hp-text-primary)]">
                 {isZh ? "高管招聘简报" : "Executive Hiring Brief"}
               </h2>
               <p className="truncate text-[13px] text-[var(--hp-text-secondary)]">
@@ -177,7 +177,7 @@ export function ExecutiveBriefModal({ open, batchId, jobTitle, onClose }: Props)
             </div>
 
             {modelUsed && (
-              <span className="rounded-full bg-[var(--hp-bg-surface)] px-2.5 py-0.5 font-mono text-[13px] text-[var(--hp-text-secondary)] ring-1 ring-[var(--hp-border-subtle)]">
+              <span className="rounded-full bg-[var(--hp-bg-surface)] px-2.5 py-0.5 text-[13px] text-[var(--hp-text-secondary)] ring-1 ring-[var(--hp-border-subtle)]">
                 {modelUsed}
                 {topCount > 0 ? ` · ${topCount} ${isZh ? "位" : "ranked"}` : ""}
               </span>

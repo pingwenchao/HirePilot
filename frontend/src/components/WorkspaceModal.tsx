@@ -477,7 +477,7 @@ export function WorkspaceModal({
       >
         <div className="flex items-center justify-between gap-3 border-b border-black/[0.08] px-4 py-3.5 sm:px-6 sm:py-4 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="truncate text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <h2 className="truncate text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {modalTitle}
             </h2>
             {(mode === "create" || mode === "join") && (
@@ -499,7 +499,7 @@ export function WorkspaceModal({
         {(mode === "create" || mode === "join") && isGuest ? (
           <div className="space-y-4 p-4 sm:p-6">
             <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#F4F4F5]/70 p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#18181B]/70">
-              <div className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+              <div className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                 {t.wsGuestBlockedTitle}
               </div>
               <p className="text-[14px] leading-[1.55] text-[var(--hp-text-secondary)]">
@@ -596,7 +596,7 @@ export function WorkspaceModal({
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder={t.wsJoinCodePlaceholder}
-                className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 font-mono text-[14px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
+                className="h-10 w-full rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-3.5 text-[14px] text-[#09090B] outline-none focus:border-[#09090B] focus:bg-white dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA] dark:focus:border-[#FAFAFA]"
               />
             </div>
 
@@ -812,7 +812,7 @@ export function WorkspaceModal({
                                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-[#F4F4F5]/60 px-3 py-2 dark:border-white/[0.08] dark:bg-[#111113]"
                                 >
                                   <div className="min-w-0">
-                                    <div className="truncate font-mono text-[13px] text-[var(--hp-text-primary)]">
+                                    <div className="truncate text-[13px] text-[var(--hp-text-primary)]">
                                       /join/{inv.code}
                                     </div>
                                     <div className="text-[13px] text-[var(--hp-text-secondary)]">
@@ -1283,7 +1283,7 @@ export function WorkspaceModal({
                                   <span className="font-semibold text-[var(--hp-text-primary)]">
                                     {log.actor_name}
                                   </span>
-                                  <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[13px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+                                  <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[13px] text-[#52525B] dark:bg-[#18181B] dark:text-[#A1A1AA]">
                                     {log.action}
                                   </span>
                                 </div>
@@ -1291,7 +1291,7 @@ export function WorkspaceModal({
                                   {log.summary}
                                 </div>
                               </div>
-                              <div className="shrink-0 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+                              <div className="shrink-0 text-[13px] text-[var(--hp-text-secondary)]">
                                 {new Date(log.created_at).toLocaleString()}
                               </div>
                             </div>

@@ -141,7 +141,7 @@ export function RadarComparePanel({ batchId, jobFamily, candidates, weights, can
     <div className="space-y-6 rounded-xl border border-black/[0.07] bg-white p-4 sm:p-6 dark:border-white/[0.08] dark:bg-[#111113]">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h3 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {t.radarTitle}
           </h3>
           <p className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">

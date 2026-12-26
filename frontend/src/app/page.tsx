@@ -136,6 +136,23 @@ function HomeWorkspace() {
     refreshDashboard();
   }, [refreshDashboard, workspaceVersion]);
 
+  useEffect(() => {
+    const onOpenNew = () => {
+      setDrawerPreset(null);
+      setShowNewDrawer(true);
+    };
+    window.addEventListener("hirepilot:open-new-batch", onOpenNew);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("new") === "1") {
+        setDrawerPreset(null);
+        setShowNewDrawer(true);
+        router.replace("/", { scroll: false });
+      }
+    }
+    return () => window.removeEventListener("hirepilot:open-new-batch", onOpenNew);
+  }, [router]);
+
   const openDrawerWithPreset = (preset: JdPresetKey | null = null) => {
     setDrawerPreset(preset);
     setShowNewDrawer(true);
@@ -202,10 +219,10 @@ function HomeWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* Executive Page Header */}
+      {/* Page Header */}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium uppercase tracking-[0.05em] text-[var(--hp-text-tertiary)]">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--hp-text-tertiary)]">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 activeWorkspace ? "bg-[var(--hp-accent)]" : "bg-[var(--hp-text-tertiary)]"
@@ -213,17 +230,17 @@ function HomeWorkspace() {
             />
             <span>{activeWorkspace ? activeWorkspace.name : t.wsPersonalContext}</span>
           </div>
-          <h1 className="text-[20px] font-semibold leading-[1.25] tracking-[-0.025em] text-[var(--hp-text-primary)] sm:text-[24px]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
             {t.heroTitle}
           </h1>
-          <p className="max-w-2xl text-[13px] leading-[1.55] text-[var(--hp-text-secondary)]">
+          <p className="max-w-2xl text-[14px] leading-[1.55] text-[var(--hp-text-secondary)]">
             {t.heroSubtitle}
           </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           {!canWrite ? (
-            <span className="inline-flex h-9 items-center rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium text-[var(--hp-text-secondary)] shadow-card-sm">
+            <span className="inline-flex h-9 items-center rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium text-[var(--hp-text-secondary)] shadow-card-sm">
               {t.wsViewerReadOnlyBadge}
             </span>
           ) : (
@@ -232,7 +249,7 @@ function HomeWorkspace() {
                 type="button"
                 onClick={handleRunDemo}
                 disabled={runningDemo}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--hp-border-strong)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
               >
                 {runningDemo ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -245,7 +262,7 @@ function HomeWorkspace() {
               <button
                 type="button"
                 onClick={() => openDrawerWithPreset(null)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-action-bg)] px-4 text-[13px] font-medium leading-[1.4] text-[var(--hp-action-fg)] shadow-sm transition hover:opacity-90"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--hp-accent)] px-4 text-[13px] font-semibold leading-[1.4] text-white shadow-sm transition hover:opacity-90"
               >
                 <Plus className="h-4 w-4" />
                 <span>{t.newBatchBtn}</span>
@@ -255,105 +272,76 @@ function HomeWorkspace() {
         </div>
       </section>
 
-      {/* 4 Separated Elevated KPI Cards */}
-      <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
-              {t.statBatches}
-            </span>
-            <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
-              {metrics ? `${(metrics.insights?.cache_hit_rate ?? 0).toFixed(0)}% HIT` : "L1"}
-            </span>
+      {/* Unified Hairline-Divided Metric Strip */}
+      <section className="grid grid-cols-2 divide-y divide-[var(--hp-border-subtle)] overflow-hidden rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] shadow-card-sm lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <div className="p-5">
+          <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+            {t.statBatches}
           </div>
-          <div className="mt-2.5 font-mono text-[24px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)] sm:text-[24px]">
+          <div className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)]">
             {metrics ? metrics.counts.batches.toLocaleString() : recentBatches.length}
           </div>
-          <div className="mt-1 text-[13px] text-[var(--hp-text-tertiary)]">
+          <div className="mt-1.5 text-[13px] text-[var(--hp-text-tertiary)]">
             {metrics
-              ? `${t.analyticsCacheHitRate}: ${(metrics.insights?.cache_hit_rate ?? 0).toFixed(1)}%`
+              ? `${t.analyticsCacheHitRate} ${(metrics.insights?.cache_hit_rate ?? 0).toFixed(1)}%`
               : "—"}
           </div>
         </div>
 
-        <div className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
-              {t.statResumes}
-            </span>
-            <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-success-fg)]">
-              {metrics ? `${(metrics.insights?.top_pick_rate ?? 0).toFixed(0)}% TOP` : "S/A"}
-            </span>
+        <div className="border-l border-[var(--hp-border-subtle)] p-5 lg:border-l-0">
+          <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+            {t.statResumes}
           </div>
-          <div className="mt-2.5 font-mono text-[24px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)] sm:text-[24px]">
+          <div className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)]">
             {metrics ? metrics.counts.tasks.toLocaleString() : "—"}
           </div>
-          <div className="mt-1 text-[13px] text-[var(--hp-text-tertiary)]">
+          <div className="mt-1.5 text-[13px] text-[var(--hp-text-tertiary)]">
             {metrics
-              ? `${t.analyticsTopPickRate}: ${(metrics.insights?.top_pick_rate ?? 0).toFixed(1)}%`
+              ? `${t.analyticsTopPickRate} ${(metrics.insights?.top_pick_rate ?? 0).toFixed(1)}%`
               : "—"}
           </div>
         </div>
 
         <Link
           href="/knowledge"
-          className="group rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm transition hover:border-[var(--hp-accent)]/40 sm:p-5"
+          className="group p-5 transition hover:bg-[var(--hp-bg-canvas)]/60"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
-              {t.statBenchmarks} / {t.statMemory}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-danger-fg)]">
-              {metrics ? `${(metrics.insights?.inflation_rate ?? 0).toFixed(0)}% FLAG` : "RAG"}
-            </span>
+          <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+            <span className="truncate">{t.statBenchmarks} / {t.statMemory}</span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-tertiary)] transition group-hover:text-[var(--hp-accent)]" />
           </div>
-          <div className="mt-2.5 font-mono text-[24px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)] sm:text-[24px]">
+          <div className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)]">
             {metrics
               ? `${metrics.counts.benchmarks} / ${metrics.counts.memory_rules}`
               : "—"}
           </div>
-          <div className="mt-1 flex items-center justify-between gap-1 text-[13px] text-[var(--hp-text-tertiary)]">
-            <span className="truncate">
-              {metrics
-                ? `${t.analyticsInflationRate}: ${(metrics.insights?.inflation_rate ?? 0).toFixed(1)}%`
-                : "—"}
-            </span>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-tertiary)] transition group-hover:text-[var(--hp-accent)]" />
+          <div className="mt-1.5 text-[13px] text-[var(--hp-text-tertiary)]">
+            {metrics
+              ? `${t.analyticsInflationRate} ${(metrics.insights?.inflation_rate ?? 0).toFixed(1)}%`
+              : "—"}
           </div>
         </Link>
 
         <Link
           href="/analytics"
-          className="group flex flex-col justify-between rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm transition hover:border-[var(--hp-accent)]/40 sm:p-5"
+          className="group border-l border-[var(--hp-border-subtle)] p-5 transition hover:bg-[var(--hp-bg-canvas)]/60 lg:border-l-0"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[13px] font-medium leading-[1.4] text-[var(--hp-text-secondary)]">
-              {t.navAnalytics}
-            </span>
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[13px] font-medium ${
-                workerAlive
-                  ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
-                  : "bg-[var(--hp-bg-subtle)] text-[var(--hp-text-tertiary)]"
-              }`}
-            >
+          <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+            <span className="truncate">{t.analyticsAvgScore}</span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] text-[var(--hp-text-tertiary)]">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   workerAlive ? "bg-[var(--hp-success-fg)]" : "bg-[var(--hp-text-tertiary)]"
                 }`}
               />
-              <span>{workerAlive ? "LIVE" : "IDLE"}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 transition group-hover:text-[var(--hp-accent)]" />
             </span>
           </div>
-          <div className="mt-2.5 flex items-baseline gap-2">
-            <span className="font-mono text-[24px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)] sm:text-[24px]">
-              {metrics && metrics.insights?.avg_score != null ? metrics.insights.avg_score : "—"}
-            </span>
-            <span className="text-[13px] text-[var(--hp-text-tertiary)]">{t.analyticsAvgScore}</span>
+          <div className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.03em] tabular-nums text-[var(--hp-text-primary)]">
+            {metrics && metrics.insights?.avg_score != null ? metrics.insights.avg_score : "—"}
           </div>
-          <div className="mt-1 flex items-center justify-between gap-1 text-[13px] text-[var(--hp-text-tertiary)]">
-            <span className="truncate">{workerAlive ? t.workerOnline : t.workerOffline}</span>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--hp-text-tertiary)] transition group-hover:text-[var(--hp-accent)]" />
+          <div className="mt-1.5 truncate text-[13px] text-[var(--hp-text-tertiary)]">
+            {workerAlive ? t.workerOnline : t.workerOffline}
           </div>
         </Link>
       </section>
@@ -388,47 +376,38 @@ function HomeWorkspace() {
           );
         })()}
 
-      {/* Quick-Start Role Preset Strip */}
+      {/* Quick-Start Role Pills */}
       {canWrite && (
-        <section className="space-y-2.5">
-          <div className="font-mono text-[13px] font-medium uppercase tracking-[0.05em] text-[var(--hp-text-tertiary)]">
+        <section className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[13px] font-medium text-[var(--hp-text-tertiary)]">
             {t.quickStartTitle}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {PRESET_KEYS.map((key) => {
-              const preset = JD_PRESETS[locale][key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => openDrawerWithPreset(key)}
-                  className="group flex flex-col justify-between rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 text-left shadow-card-sm transition hover:border-[var(--hp-accent)]/45"
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)]">
-                      {preset.label}
-                    </span>
-                    <Plus className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)] transition group-hover:text-[var(--hp-accent)]" />
-                  </div>
-                  <div className="mt-2 truncate text-[13px] font-semibold text-[var(--hp-text-primary)]">
-                    {preset.title}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          </span>
+          {PRESET_KEYS.map((key) => {
+            const preset = JD_PRESETS[locale][key];
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => openDrawerWithPreset(key)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium text-[var(--hp-text-primary)] shadow-card-sm transition hover:border-[var(--hp-accent)]/45 hover:text-[var(--hp-accent)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
+                <span>{preset.label}</span>
+              </button>
+            );
+          })}
         </section>
       )}
 
       {/* Unified Screening Batches Panel */}
       <section className="overflow-hidden rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] shadow-card-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <h2 className="text-[14px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+              <h2 className="text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--hp-text-primary)]">
                 {t.recentBatchesTitle}
               </h2>
-              <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium tabular-nums text-[var(--hp-text-secondary)]">
+              <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 text-[13px] font-medium tabular-nums text-[var(--hp-text-secondary)]">
                 {metrics ? metrics.counts.batches : recentBatches.length}
               </span>
             </div>
@@ -527,7 +506,7 @@ function HomeWorkspace() {
               <FileStack className="h-5 w-5" />
             </div>
             <div className="space-y-1">
-              <div className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <div className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 {t.emptyBatchesTitle}
               </div>
               <p className="max-w-md text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
@@ -578,7 +557,7 @@ function HomeWorkspace() {
                           {formatJobFamily(batch.job_family)}
                         </span>
                         {modeLabel && (
-                          <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-accent)]">
                             {modeLabel}
                           </span>
                         )}
@@ -601,11 +580,11 @@ function HomeWorkspace() {
                           <span>{formatBatchStatus(batch.status)}</span>
                         </span>
                         <span>·</span>
-                        <span className="font-mono tabular-nums">
+                        <span className="tabular-nums">
                           {batch.completed_files}/{batch.total_files}
                         </span>
                         <span>·</span>
-                        <span className="font-mono tabular-nums">
+                        <span className="tabular-nums">
                           {new Date(batch.created_at).toLocaleDateString(
                             locale === "zh" ? "zh-CN" : "en-US"
                           )}
@@ -642,7 +621,7 @@ function HomeWorkspace() {
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-left">
-                <thead className="border-y border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+                <thead className="border-y border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] text-[13px] font-medium text-[var(--hp-text-tertiary)]">
                   <tr>
                     <th className="px-5 py-2.5">{t.colJobTitle}</th>
                     <th className="px-5 py-2.5">{t.colStatus}</th>
@@ -690,25 +669,25 @@ function HomeWorkspace() {
                         }}
                         className="group cursor-pointer transition hover:bg-[var(--hp-bg-canvas)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--hp-accent)]"
                       >
-                        <td className="px-5 py-3.5">
+                        <td className="px-5 py-4">
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-[var(--hp-text-primary)]">
+                            <span className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                               {batch.job_title}
                             </span>
-                            <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-medium leading-[1.2] text-[var(--hp-text-secondary)]">
+                            <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 text-[13px] font-medium leading-[1.2] text-[var(--hp-text-secondary)]">
                               {formatJobFamily(batch.job_family)}
                             </span>
                             {modeLabel ? (
-                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium leading-[1.2] text-[var(--hp-accent)]">
+                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 text-[13px] font-medium leading-[1.2] text-[var(--hp-accent)]">
                                 {modeLabel}
                               </span>
                             ) : (
-                              <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium leading-[1.2] text-[var(--hp-text-tertiary)]">
+                              <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 text-[13px] font-medium leading-[1.2] text-[var(--hp-text-tertiary)]">
                                 Free
                               </span>
                             )}
                           </div>
-                          <div className="mt-0.5 font-mono text-[13px] leading-[1.4] text-[var(--hp-text-tertiary)]">
+                          <div className="mt-0.5 text-[13px] tabular-nums leading-[1.4] text-[var(--hp-text-tertiary)]">
                             {batch.id.slice(0, 8)} ·{" "}
                             {new Date(batch.created_at).toLocaleString(
                               locale === "zh" ? "zh-CN" : "en-US"
@@ -716,7 +695,7 @@ function HomeWorkspace() {
                           </div>
                         </td>
 
-                        <td className="px-5 py-3.5">
+                        <td className="px-5 py-4">
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium leading-[1.4] ${statusStyle}`}
                           >
@@ -737,7 +716,7 @@ function HomeWorkspace() {
                           </span>
                         </td>
 
-                        <td className="px-5 py-3.5">
+                        <td className="px-5 py-4">
                           <div className="flex items-center gap-2.5">
                             <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--hp-bg-subtle)]">
                               <div
@@ -745,7 +724,7 @@ function HomeWorkspace() {
                                 style={{ width: `${Math.min(100, pct)}%` }}
                               />
                             </div>
-                            <span className="font-mono text-[13px] tabular-nums leading-[1.4] text-[var(--hp-text-secondary)]">
+                            <span className="text-[13px] tabular-nums leading-[1.4] text-[var(--hp-text-secondary)]">
                               {batch.completed_files}/{batch.total_files}
                               {batch.failed_files > 0 && (
                                 <span className="ml-1.5 text-[var(--hp-danger-fg)]">
@@ -756,12 +735,12 @@ function HomeWorkspace() {
                           </div>
                         </td>
 
-                        <td className="px-5 py-3.5 font-mono text-[13px] tabular-nums leading-[1.4] text-[var(--hp-text-secondary)]">
+                        <td className="px-5 py-4 text-[13px] tabular-nums leading-[1.4] text-[var(--hp-text-secondary)]">
                           {batch.total_tokens.toLocaleString()} · ${batch.estimated_cost.toFixed(4)}
                         </td>
 
                         <td
-                          className="px-5 py-3.5 text-right"
+                          className="px-5 py-4 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center gap-1.5">

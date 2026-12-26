@@ -261,7 +261,7 @@ function TalentPoolWorkspace() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[24px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)] sm:text-[24px]">
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[var(--hp-text-primary)]">
             {t.talentTitle}
           </h1>
           <p className="mt-1.5 max-w-2xl text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
@@ -370,7 +370,7 @@ function TalentPoolWorkspace() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {searchMode === "semantic" && semanticEngineMode && semanticActive && (
-            <span className="rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[13px] font-medium uppercase text-[var(--hp-accent)]">
+            <span className="rounded-full bg-[var(--hp-accent-soft)] px-2.5 py-0.5 text-[13px] font-medium uppercase text-[var(--hp-accent)]">
               {semanticEngineMode === "hybrid" ? "Hybrid RRF" : "Lexical Fallback"}
             </span>
           )}
@@ -497,7 +497,7 @@ function TalentPoolWorkspace() {
                         {cand.job_title}
                       </Link>
                     </div>
-                    <span className="shrink-0 rounded-md bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 font-mono text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+                    <span className="shrink-0 rounded-md bg-[var(--hp-bg-subtle)] px-2.5 py-0.5 text-[13px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                       {cand.final_score !== null ? cand.final_score.toFixed(1) : "-"}
                     </span>
                   </div>
@@ -547,7 +547,7 @@ function TalentPoolWorkspace() {
           <div className="hidden overflow-hidden rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] shadow-card-sm sm:block">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
-                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+                <thead className="border-b border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
                   <tr>
                     {canWrite && <th className="w-10 px-4 py-3" />}
                     <th className="px-4 py-3">{t.colRankResume}</th>
@@ -597,7 +597,7 @@ function TalentPoolWorkspace() {
                               {cand.filename}
                             </span>
                             {cand.match_score !== undefined && (
-                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-accent)]">
+                              <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-accent)]">
                                 {cand.match_score.toFixed(0)}% match
                               </span>
                             )}
@@ -610,7 +610,7 @@ function TalentPoolWorkspace() {
                                     e.stopPropagation();
                                     openHistoryModal(cand.filename, cand.file_sha256!);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-accent)]"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)] hover:text-[var(--hp-accent)]"
                                 >
                                   <History className="h-2.5 w-2.5" />
                                   <span>{cand.cross_role_count} roles</span>
@@ -639,7 +639,7 @@ function TalentPoolWorkspace() {
                         </td>
                         <td className="px-4 py-3.5">
                           <span
-                            className={`inline-flex min-w-[3rem] justify-center rounded-md px-2 py-0.5 font-mono text-[13px] font-semibold tabular-nums ${
+                            className={`inline-flex min-w-[3rem] justify-center rounded-md px-2 py-0.5 text-[13px] font-semibold tabular-nums ${
                               (cand.final_score ?? 0) >= 85
                                 ? "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
                                 : (cand.final_score ?? 0) >= 72
@@ -672,7 +672,7 @@ function TalentPoolWorkspace() {
                             {(cand.skills || []).slice(0, 4).map((skill) => (
                               <span
                                 key={skill}
-                                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] text-[var(--hp-text-primary)]"
+                                className="rounded-md bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] text-[var(--hp-text-primary)]"
                               >
                                 {skill}
                               </span>
@@ -746,10 +746,10 @@ function TalentPoolWorkspace() {
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
+                <h3 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
                   {isZh ? "跨岗位历史评估记录" : "Cross-Role Evaluation History"}
                 </h3>
-                <p className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
+                <p className="text-[13px] text-[var(--hp-text-tertiary)]">
                   {historyModal.filename} · {historyModal.sha.slice(0, 12)}
                 </p>
               </div>
@@ -777,12 +777,12 @@ function TalentPoolWorkspace() {
                       <div className="truncate text-[13px] font-semibold text-[var(--hp-text-primary)]">
                         {h.job_title}
                       </div>
-                      <div className="font-mono text-[13px] text-[var(--hp-text-tertiary)]">
+                      <div className="text-[13px] text-[var(--hp-text-tertiary)]">
                         {formatPipelineStage(h.pipeline_stage)} ·{" "}
                         {new Date(h.created_at).toLocaleDateString(isZh ? "zh-CN" : "en-US")}
                       </div>
                     </div>
-                    <span className="shrink-0 rounded-md bg-[var(--hp-accent-soft)] px-2.5 py-0.5 font-mono text-[13px] font-semibold text-[var(--hp-accent)]">
+                    <span className="shrink-0 rounded-md bg-[var(--hp-accent-soft)] px-2.5 py-0.5 text-[13px] font-semibold text-[var(--hp-accent)]">
                       {h.final_score !== null ? h.final_score.toFixed(1) : "-"}
                     </span>
                   </Link>

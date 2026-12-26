@@ -82,7 +82,7 @@ function JoinWorkspaceView({ code }: { code: string }) {
   if (error || !preview) {
     return (
       <div className="mx-auto max-w-md space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-8 text-center dark:border-white/[0.1] dark:bg-[#111113]">
-        <h1 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
+        <h1 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
           {error || t.joinInvalidMsg}
         </h1>
         <Link

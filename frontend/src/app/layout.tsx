@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import { AppHeader } from "@/components/AppHeader";
+import { AppShell } from "@/components/AppShell";
 import { ToastProvider } from "@/components/ToastProvider";
 import { AuthProvider } from "@/lib/auth";
 import { LanguageProvider } from "@/lib/i18n";
@@ -46,8 +46,7 @@ export default function RootLayout({
             <ToastProvider>
               <AuthProvider>
                 <WorkspaceProvider>
-                  <AppHeader />
-                  <main className="mx-auto max-w-[1232px] px-4 py-7 sm:px-8 sm:py-9">{children}</main>
+                  <AppShell>{children}</AppShell>
                 </WorkspaceProvider>
               </AuthProvider>
             </ToastProvider>

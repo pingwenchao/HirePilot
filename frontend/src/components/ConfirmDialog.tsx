@@ -65,7 +65,7 @@ export function ConfirmDialog({
             <div>
               <h3
                 id="confirm-dialog-title"
-                className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]"
+                className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]"
               >
                 {title}
               </h3>

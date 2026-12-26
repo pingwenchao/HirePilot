@@ -300,7 +300,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
       >
         <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 py-4 sm:px-6 dark:border-white/[0.1]">
           <div className="min-w-0">
-            <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <h2 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.settingsTitle}
             </h2>
             <p className="truncate text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
@@ -351,7 +351,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                   className="space-y-4 rounded-xl border border-black/[0.1] bg-[#FAFAFA] p-4 sm:p-5 dark:border-white/[0.12] dark:bg-black/40"
                 >
                   <div>
-                    <h3 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+                    <h3 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
                       {t.settingsUpgradeTitle}
                     </h3>
                     <p className="mt-1 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
@@ -834,7 +834,7 @@ export function AccountSettingsModal({ open, initialTab = "profile", onClose }: 
                           <div className="truncate text-[14px] leading-[1.4] font-medium text-[var(--hp-text-primary)]">
                             {s.task_filename || s.batch_job_title}
                           </div>
-                          <div className="font-mono text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                          <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                             /share/{s.token.slice(0, 12)}…
                           </div>
                         </div>

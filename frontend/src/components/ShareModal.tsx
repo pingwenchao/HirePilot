@@ -108,7 +108,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <h3 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.shareModalTitle}
             </h3>
             <p className="mt-1 text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
@@ -154,7 +154,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
 
         {latestUrl && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] dark:border-emerald-900/50 dark:bg-emerald-950/30">
-            <span className="truncate font-mono text-emerald-800 dark:text-emerald-300">
+            <span className="truncate text-emerald-800 dark:text-emerald-300">
               {latestUrl}
             </span>
             <button
@@ -184,7 +184,7 @@ export function ShareModal({ open, batchId, taskId = null, onClose }: Props) {
                 className="flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-white px-3.5 py-2.5 text-[13px] dark:border-white/[0.08] dark:bg-black/40"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[var(--hp-text-primary)]">
+                  <div className="truncate text-[var(--hp-text-primary)]">
                     /share/{item.token.slice(0, 14)}…
                   </div>
                   <div className="truncate text-[var(--hp-text-secondary)]">

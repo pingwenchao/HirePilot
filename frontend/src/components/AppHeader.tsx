@@ -211,7 +211,7 @@ export function AppHeader() {
 
         {workspaces.length > 0 && (
           <div className="mt-1 border-t border-[var(--hp-border-subtle)] pt-1">
-            <div className="px-3 py-1 font-mono text-[13px] font-medium uppercase tracking-[0.06em] text-[var(--hp-text-tertiary)]">
+            <div className="px-3 py-1 text-[13px] font-medium uppercase tracking-[0.06em] text-[var(--hp-text-tertiary)]">
               {t.wsMenuHeader}
             </div>
             {workspaces.map((ws) => (
@@ -229,7 +229,7 @@ export function AppHeader() {
                   <span className="truncate">{ws.name}</span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1.5">
-                  <span className="rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                  <span className="rounded-md bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
                     {ws.role === "owner"
                       ? t.wsRoleOwner
                       : ws.role === "viewer"
@@ -308,7 +308,7 @@ export function AppHeader() {
                 {t.brandName}
               </span>
               {!isAuthenticated && (
-                <span className="hidden rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-medium tracking-[0.06em] text-[var(--hp-text-tertiary)] sm:inline-flex">
+                <span className="hidden rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] font-medium tracking-[0.06em] text-[var(--hp-text-tertiary)] sm:inline-flex">
                   WORKBENCH
                 </span>
               )}
@@ -377,7 +377,7 @@ export function AppHeader() {
               <button
                 type="button"
                 onClick={openQuotaTarget}
-                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[13px] font-medium leading-[1.4] transition sm:inline-flex ${
+                className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 text-[13px] font-medium leading-[1.4] transition sm:inline-flex ${
                   quotaSummary.teamByok
                     ? "border-[var(--hp-accent)]/25 bg-[var(--hp-accent-soft)] text-[var(--hp-accent)] hover:opacity-90"
                     : quotaSummary.byokUnlocked
@@ -430,7 +430,7 @@ export function AppHeader() {
                   onClick={() => setMenuOpen((prev) => !prev)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] pl-1 pr-2 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:border-[var(--hp-border-strong)] hover:bg-[var(--hp-bg-subtle)]"
                 >
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--hp-action-bg)] font-mono text-[13px] font-semibold text-[var(--hp-action-fg)]">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--hp-action-bg)] text-[13px] font-semibold text-[var(--hp-action-fg)]">
                     {initials}
                   </span>
                   <span className="hidden max-w-[96px] truncate sm:inline">{user.name}</span>
@@ -450,7 +450,7 @@ export function AppHeader() {
                           {user.name}
                         </span>
                         {user.preferences.byok_enabled ? (
-                          <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-success-fg)]">
+                          <span className="shrink-0 rounded-full bg-[var(--hp-success-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-success-fg)]">
                             {t.byokActiveTag}
                           </span>
                         ) : user.role === "guest" ? (
@@ -463,7 +463,7 @@ export function AppHeader() {
                         {user.email || t.guestTag}
                       </div>
                       {sysState !== "checking" && (
-                        <div className="mt-1.5 inline-flex items-center gap-1.5 font-mono text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                        <div className="mt-1.5 inline-flex items-center gap-1.5 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${
                               sysState === "offline"
@@ -495,7 +495,7 @@ export function AppHeader() {
                           setMenuOpen(false);
                           openQuotaTarget();
                         }}
-                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left font-mono text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                        className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
                       >
                         <span className="inline-flex items-center gap-2">
                           <KeyRound className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />

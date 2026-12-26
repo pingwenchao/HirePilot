@@ -213,10 +213,10 @@ function AnalyticsWorkspace() {
       {/* Post-Interview Calibration & AI Prediction Accuracy Strip */}
       <div className="grid gap-3.5 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:grid-cols-3 sm:p-5">
         <div className="space-y-1">
-          <div className="font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+          <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
             AI S/A Hit Rate
           </div>
-          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-accent)]">
+          <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-accent)]">
             {insights?.ai_hit_rate !== null && insights?.ai_hit_rate !== undefined
               ? `${insights.ai_hit_rate.toFixed(1)}%`
               : "—"}
@@ -227,10 +227,10 @@ function AnalyticsWorkspace() {
         </div>
 
         <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
-          <div className="font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+          <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
             Submitted Scorecards
           </div>
-          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-text-primary)]">
+          <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-text-primary)]">
             {insights?.submitted_scorecards ?? 0}
           </div>
           <div className="text-[13px] text-[var(--hp-text-tertiary)]">
@@ -239,10 +239,10 @@ function AnalyticsWorkspace() {
         </div>
 
         <div className="space-y-1 sm:border-l sm:border-[var(--hp-border-subtle)] sm:pl-5">
-          <div className="font-mono text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
+          <div className="text-[13px] font-medium uppercase tracking-[0.04em] text-[var(--hp-text-tertiary)]">
             Calibrated Rules
           </div>
-          <div className="font-mono text-[24px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-success-fg)]">
+          <div className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] text-[var(--hp-success-fg)]">
             {insights?.calibrated_count ?? 0}
           </div>
           <div className="text-[13px] text-[var(--hp-text-tertiary)]">
@@ -254,7 +254,7 @@ function AnalyticsWorkspace() {
       {/* Charts Row: Score Distribution & Batch Quality Comparison */}
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-6">
-          <h2 className="mb-4 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h2 className="mb-4 text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {t.analyticsScoreDistTitle}
           </h2>
           <div className="h-64 w-full">
@@ -301,7 +301,7 @@ function AnalyticsWorkspace() {
         </div>
 
         <div className="rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-6">
-          <h2 className="mb-4 text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h2 className="mb-4 text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {t.analyticsBatchTrendTitle}
           </h2>
           {batchTrendData.length === 0 ? (
@@ -357,7 +357,7 @@ function AnalyticsWorkspace() {
       {/* Operations Row: ATS Funnel + Routing + Queue/Runtime */}
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-4 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-5">
-          <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+          <h2 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
             {t.analyticsFunnelTitle}
           </h2>
           <div className="space-y-3.5 pt-1">
@@ -388,7 +388,7 @@ function AnalyticsWorkspace() {
 
         <div className="space-y-5 rounded-xl border border-black/[0.08] bg-white p-5 sm:p-6 dark:border-white/[0.1] dark:bg-[#111113] lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[16px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
+            <h2 className="text-[18px] font-semibold leading-[1.35] text-[var(--hp-text-primary)]">
               {t.analyticsRoutingTitle}
             </h2>
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F4F4F5] px-3 py-1 text-[13px] leading-[1.4] font-medium text-[#09090B] dark:bg-[#18181B] dark:text-[#FAFAFA]">
@@ -434,7 +434,7 @@ function AnalyticsWorkspace() {
               <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.analyticsStreamDepth}
               </div>
-              <div className="tabular-nums mt-1 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 {metrics?.queue.stream_length ?? 0}
               </div>
             </div>
@@ -442,7 +442,7 @@ function AnalyticsWorkspace() {
               <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.analyticsDlqCount}
               </div>
-              <div className="tabular-nums mt-1 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 {metrics?.queue.dlq_length ?? 0}
               </div>
             </div>
@@ -450,7 +450,7 @@ function AnalyticsWorkspace() {
               <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.analyticsTotalTokens}
               </div>
-              <div className="tabular-nums mt-1 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 {metrics ? metrics.counts.total_tokens.toLocaleString() : "0"}
               </div>
             </div>
@@ -458,13 +458,13 @@ function AnalyticsWorkspace() {
               <div className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
                 {t.analyticsTotalCost}
               </div>
-              <div className="tabular-nums mt-1 text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 ${metrics ? metrics.counts.estimated_cost.toFixed(4) : "0.0000"}
               </div>
             </div>
           </div>
 
-          <div className="break-words rounded-xl bg-[#F4F4F5]/80 p-3.5 font-mono text-[13px] leading-[1.5] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
+          <div className="break-words rounded-xl bg-[#F4F4F5]/80 p-3.5 text-[13px] leading-[1.5] text-[#71717A] dark:bg-[#18181B] dark:text-[#A1A1AA]">
             {metrics?.quota && (
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[var(--hp-text-primary)]">
                 <span>

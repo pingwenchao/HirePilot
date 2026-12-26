@@ -288,7 +288,7 @@ export function EvalLabPanel() {
               <FlaskConical className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-[16px] font-semibold text-[var(--hp-text-primary)]">
+              <h2 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "在线评测实验台（A/B Arena）" : "Online Eval Experiment Launcher"}
               </h2>
               <p className="text-[13px] text-[var(--hp-text-secondary)]">
@@ -327,14 +327,14 @@ export function EvalLabPanel() {
                   <span className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                     {isZh ? ds.name_zh : ds.name}
                   </span>
-                  <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                  <span className="rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
                     {ds.resume_count} {isZh ? "份" : "resumes"}
                   </span>
                 </div>
                 <p className="mt-1 text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
                   {isZh ? ds.description_zh : ds.description}
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[13px]">
+                <div className="mt-2.5 flex flex-wrap gap-1.5 text-[13px]">
                   {(["S", "A", "B", "C"] as const).map((tier) => (
                     <span
                       key={tier}
@@ -438,7 +438,7 @@ export function EvalLabPanel() {
               <span className="font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "B 组自定义权重（A 组固定默认 30/30/25/15）" : "Variant B Custom Weights (A = 30/30/25/15)"}
               </span>
-              <span className="font-mono text-[var(--hp-text-secondary)]">
+              <span className="text-[var(--hp-text-secondary)]">
                 {isZh ? "原始总和" : "Raw sum"}: {weightSum}
               </span>
             </div>
@@ -449,7 +449,7 @@ export function EvalLabPanel() {
                     <span className="text-[var(--hp-text-secondary)]">
                       {isZh ? wf.zh : wf.en}
                     </span>
-                    <span className="font-mono font-medium text-[var(--hp-text-primary)]">
+                    <span className="font-medium text-[var(--hp-text-primary)]">
                       {weightsB[wf.key] ?? 25}
                     </span>
                   </div>
@@ -527,7 +527,7 @@ export function EvalLabPanel() {
                     <span className="max-w-[200px] truncate font-medium text-[var(--hp-text-primary)]">
                       {r.name}
                     </span>
-                    <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+                    <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
                       {r.execution_mode}
                     </span>
                   </button>
@@ -575,15 +575,15 @@ export function EvalLabPanel() {
               <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "排序相关性 Spearman ρ" : "Spearman ρ (A vs B)"}
               </div>
-              <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-[28px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {metrics.variant_a.spearman_rho.toFixed(2)}
                 </span>
                 <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {metrics.variant_b.spearman_rho.toFixed(2)}
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Number(metrics.delta.spearman_delta.toFixed(3)))}
               </div>
             </div>
@@ -592,15 +592,15 @@ export function EvalLabPanel() {
               <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "反灌水召回率" : "Anti-Inflation Recall"}
               </div>
-              <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-[28px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {(metrics.variant_a.anti_inflation_recall * 100).toFixed(0)}%
                 </span>
                 <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {(metrics.variant_b.anti_inflation_recall * 100).toFixed(0)}%
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Math.round(metrics.delta.anti_inflation_recall_delta * 100), "%")}
               </div>
             </div>
@@ -609,15 +609,15 @@ export function EvalLabPanel() {
               <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "原文证据核验率" : "Grounding Pass Rate"}
               </div>
-              <div className="mt-1.5 flex items-baseline gap-2 font-mono">
-                <span className="text-[20px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-[28px] font-semibold tabular-nums text-[var(--hp-text-primary)]">
                   {(metrics.variant_a.grounding_pass_rate * 100).toFixed(0)}%
                 </span>
                 <span className="text-[13px] text-[var(--hp-text-tertiary)]">
                   vs {(metrics.variant_b.grounding_pass_rate * 100).toFixed(0)}%
                 </span>
               </div>
-              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 text-[13px] text-[var(--hp-text-secondary)]">
                 Δ {formatSigned(Math.round(metrics.delta.grounding_delta * 100), "%")}
               </div>
             </div>
@@ -626,10 +626,10 @@ export function EvalLabPanel() {
               <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
                 {isZh ? "成本节省与 P95 延迟" : "Cost Savings & P95 Delta"}
               </div>
-              <div className="mt-1.5 font-mono text-[20px] font-semibold tabular-nums text-[var(--hp-success-fg)]">
+              <div className="mt-1.5 text-[28px] font-semibold tabular-nums text-[var(--hp-success-fg)]">
                 {formatSigned(metrics.delta.cost_savings_pct, "%")}
               </div>
-              <div className="mt-1 font-mono text-[13px] text-[var(--hp-text-secondary)]">
+              <div className="mt-1 text-[13px] text-[var(--hp-text-secondary)]">
                 P95 Δ {formatSigned(metrics.delta.p95_latency_delta_ms, "ms")} · $
                 {metrics.variant_a.estimated_cost.toFixed(4)} vs $
                 {metrics.variant_b.estimated_cost.toFixed(4)}
@@ -698,7 +698,7 @@ export function EvalLabPanel() {
               <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
                 {isZh ? "逐份简历分数对比与回归检测" : "Per-Resume Score Diff & Regressions"}
                 {metrics.delta.regression_count > 0 && (
-                  <span className="ml-2 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 font-mono text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                  <span className="ml-2 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
                     {metrics.delta.regression_count} {isZh ? "回归" : "regressed"}
                   </span>
                 )}
@@ -760,7 +760,7 @@ export function EvalLabPanel() {
                           {row.label}
                         </td>
                         <td className="px-3 py-2.5">
-                          <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 font-mono text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                          <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] font-semibold text-[var(--hp-text-primary)]">
                             {row.expected_tier}
                           </span>
                           {row.is_inflated_negative && (
@@ -769,7 +769,7 @@ export function EvalLabPanel() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hp-text-primary)]">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-[var(--hp-text-primary)]">
                           {row.score_a.toFixed(1)}
                           {row.flagged_a && (
                             <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[13px] text-[var(--hp-warn-fg)]">
@@ -777,7 +777,7 @@ export function EvalLabPanel() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--hp-text-secondary)]">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-[var(--hp-text-secondary)]">
                           {row.score_b.toFixed(1)}
                           {row.flagged_b && (
                             <span className="ml-1 rounded bg-[var(--hp-warn-bg)] px-1 text-[13px] text-[var(--hp-warn-fg)]">
@@ -786,7 +786,7 @@ export function EvalLabPanel() {
                           )}
                         </td>
                         <td
-                          className={`px-3 py-2.5 text-right font-mono tabular-nums font-medium ${
+                          className={`px-3 py-2.5 text-right tabular-nums font-medium ${
                             row.score_delta > 0
                               ? "text-[var(--hp-success-fg)]"
                               : row.score_delta < 0
@@ -796,7 +796,7 @@ export function EvalLabPanel() {
                         >
                           {formatSigned(row.score_delta)}
                         </td>
-                        <td className="px-3 py-2.5 text-right font-mono text-[13px] text-[var(--hp-text-secondary)]">
+                        <td className="px-3 py-2.5 text-right text-[13px] text-[var(--hp-text-secondary)]">
                           {Math.round(row.grounded_a * 100)}% / {Math.round(row.grounded_b * 100)}%
                         </td>
                         <td className="px-4 py-2.5 text-right">
