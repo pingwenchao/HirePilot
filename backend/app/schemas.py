@@ -621,3 +621,71 @@ class ExecutiveBriefResponse(BaseModel):
     top_candidates_count: int
     model_used: str
     degraded: bool = False
+
+
+class EvalDatasetOut(BaseModel):
+    id: str
+    name: str
+    name_zh: str
+    description: str
+    description_zh: str
+    job_title: str
+    resume_count: int
+    tier_counts: dict[str, int]
+    inflated_count: int
+
+
+class EvalPresetOut(BaseModel):
+    id: str
+    name: str
+    name_zh: str
+    description: str
+    description_zh: str
+    variant_a_label: str
+    variant_b_label: str
+
+
+class EvalCatalogResponse(BaseModel):
+    datasets: list[EvalDatasetOut]
+    presets: list[EvalPresetOut]
+
+
+class EvalCustomItemIn(BaseModel):
+    candidate_id: str = Field(..., min_length=1, max_length=64)
+    raw_text: str = Field(..., min_length=20, max_length=12000)
+    expected_tier: Literal["S", "A", "B", "C"]
+    is_inflated_negative: bool = False
+
+
+class EvalRunCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=128)
+    dataset_id: str = Field(default="golden_backend_v1", max_length=64)
+    preset: Literal["tiered_vs_frontier", "memory_ablation", "rubric_ab"] = "tiered_vs_frontier"
+    execution_mode: Literal["mock", "live"] = "mock"
+    variant_b_weights: dict[str, int] | None = None
+    custom_items: list[EvalCustomItemIn] | None = Field(default=None, min_length=3, max_length=12)
+
+
+class EvalRunSummaryOut(BaseModel):
+    id: UUID
+    name: str
+    dataset_id: str
+    preset: str
+    execution_mode: str
+    status: str
+    metrics_json: dict[str, Any] | None = None
+    total_tokens: int = 0
+    estimated_cost: float = 0.0
+    error_message: str | None = None
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class EvalRunDetailOut(EvalRunSummaryOut):
+    config_json: dict[str, Any]
+    per_resume_json: list[dict[str, Any]] | None = None
+
+
+class EvalRunListResponse(BaseModel):
+    count: int
+    items: list[EvalRunSummaryOut]

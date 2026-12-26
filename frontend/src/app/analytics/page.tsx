@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { AuthGate } from "@/components/AuthGate";
+import { EvalLabPanel } from "@/components/EvalLabPanel";
 import { AnalyticsSkeleton } from "@/components/Skeletons";
 import { SystemMetricsResponse, getSystemMetrics, openAccountSettingsModal } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -28,12 +29,13 @@ export default function AnalyticsPage() {
 }
 
 function AnalyticsWorkspace() {
-  const { t, formatPipelineStage, formatTier } = useI18n();
+  const { locale, t, formatPipelineStage, formatTier } = useI18n();
   const { user } = useAuth();
   const { workspaceVersion } = useWorkspace();
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
+  const [activeTab, setActiveTab] = useState<"overview" | "eval_lab">("overview");
   const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -127,16 +129,47 @@ function AnalyticsWorkspace() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
-          {t.analyticsTitle}
-        </h1>
-        <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
-          {t.analyticsSubtitle}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-[#09090B] dark:text-[#FAFAFA]">
+            {t.analyticsTitle}
+          </h1>
+          <p className="mt-2 max-w-2xl text-[14px] leading-[1.5] text-[#71717A] dark:text-[#A1A1AA]">
+            {t.analyticsSubtitle}
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/80 p-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className={`rounded-md px-3.5 py-1.5 text-[13px] font-medium transition ${
+              activeTab === "overview"
+                ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
+                : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+            }`}
+          >
+            {locale === "zh" ? "总览洞察" : "Overview"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("eval_lab")}
+            className={`rounded-md px-3.5 py-1.5 text-[13px] font-medium transition ${
+              activeTab === "eval_lab"
+                ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
+                : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+            }`}
+          >
+            {locale === "zh" ? "模型评测实验室" : "Eval Lab (A/B Arena)"}
+          </button>
+        </div>
       </div>
 
-      {/* Top Recruiting & AI ROI KPIs */}
+      {activeTab === "eval_lab" ? (
+        <EvalLabPanel />
+      ) : (
+        <>
+          {/* Top Recruiting & AI ROI KPIs */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div className="rounded-xl border border-black/[0.08] bg-white p-4 sm:p-5 dark:border-white/[0.1] dark:bg-[#111113]">
           <div className="text-[12px] leading-[1.4] font-medium text-[#71717A] dark:text-[#A1A1AA]">
@@ -467,6 +500,8 @@ function AnalyticsWorkspace() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

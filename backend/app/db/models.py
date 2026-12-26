@@ -615,3 +615,73 @@ class InterviewScorecard(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        Index("idx_eval_runs_workspace", "workspace_id"),
+        Index("idx_eval_runs_owner", "owner_id"),
+        Index("idx_eval_runs_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    preset: Mapped[str] = mapped_column(
+        String(48),
+        nullable=False,
+        default="tiered_vs_frontier",
+        server_default=text("'tiered_vs_frontier'"),
+    )
+    execution_mode: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="mock",
+        server_default=text("'mock'"),
+    )
+    config_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB(none_as_null=True), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default="PENDING",
+        server_default=text("'PENDING'"),
+    )
+    metrics_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    per_resume_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    total_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    estimated_cost: Mapped[Decimal] = mapped_column(
+        Numeric(10, 6), nullable=False, default=Decimal(0), server_default=text("0")
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

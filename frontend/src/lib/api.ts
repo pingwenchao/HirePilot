@@ -1620,3 +1620,146 @@ export async function generateBatchExecutiveBrief(
   if (!res.ok) throw await buildApiError(res, "Failed to generate executive brief");
   return res.json();
 }
+
+export type EvalRunPreset = "tiered_vs_frontier" | "memory_ablation" | "rubric_ab";
+export type EvalExecutionMode = "mock" | "live";
+
+export interface EvalDataset {
+  id: string;
+  name: string;
+  name_zh: string;
+  description: string;
+  description_zh: string;
+  job_title: string;
+  resume_count: number;
+  tier_counts: Record<string, number>;
+  inflated_count: number;
+}
+
+export interface EvalPreset {
+  id: EvalRunPreset;
+  name: string;
+  name_zh: string;
+  description: string;
+  description_zh: string;
+  variant_a_label: string;
+  variant_b_label: string;
+}
+
+export interface EvalCatalogResponse {
+  datasets: EvalDataset[];
+  presets: EvalPreset[];
+}
+
+export interface EvalVariantMetrics {
+  label: string;
+  spearman_rho: number;
+  anti_inflation_recall: number;
+  grounding_pass_rate: number;
+  top_k_precision: number;
+  avg_score: number;
+  total_tokens: number;
+  estimated_cost: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  tier1_ratio: number;
+}
+
+export interface EvalDeltaMetrics {
+  spearman_delta: number;
+  anti_inflation_recall_delta: number;
+  grounding_delta: number;
+  cost_savings_pct: number;
+  p95_latency_delta_ms: number;
+  regression_count: number;
+}
+
+export interface EvalMetricsPayload {
+  variant_a: EvalVariantMetrics;
+  variant_b: EvalVariantMetrics;
+  delta: EvalDeltaMetrics;
+}
+
+export interface EvalPerResumeDiff {
+  candidate_id: string;
+  label: string;
+  expected_tier: string;
+  is_inflated_negative: boolean;
+  score_a: number;
+  score_b: number;
+  score_delta: number;
+  predicted_tier_a: string;
+  predicted_tier_b: string;
+  flagged_a: boolean;
+  flagged_b: boolean;
+  grounded_a: number;
+  grounded_b: number;
+  tokens_a: number;
+  tokens_b: number;
+  latency_ms_a: number;
+  latency_ms_b: number;
+  regression: boolean;
+  regression_reason: string | null;
+}
+
+export interface EvalRunSummary {
+  id: string;
+  name: string;
+  dataset_id: string;
+  preset: EvalRunPreset | string;
+  execution_mode: EvalExecutionMode | string;
+  status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | string;
+  metrics_json: EvalMetricsPayload | null;
+  total_tokens: number;
+  estimated_cost: number;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface EvalRunDetail extends EvalRunSummary {
+  config_json: Record<string, unknown>;
+  per_resume_json: EvalPerResumeDiff[] | null;
+}
+
+export async function getEvalCatalog(): Promise<EvalCatalogResponse> {
+  const res = await apiFetch("/api/v1/evals/datasets");
+  if (!res.ok) throw await buildApiError(res, "Failed to load eval catalog");
+  return res.json();
+}
+
+export async function listEvalRuns(): Promise<EvalRunSummary[]> {
+  const res = await apiFetch("/api/v1/evals/runs");
+  if (!res.ok) throw await buildApiError(res, "Failed to load eval runs");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function getEvalRunDetail(runId: string): Promise<EvalRunDetail> {
+  const res = await apiFetch(`/api/v1/evals/runs/${runId}`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load eval run detail");
+  return res.json();
+}
+
+export async function createEvalRun(payload: {
+  name?: string;
+  dataset_id: string;
+  preset: EvalRunPreset;
+  execution_mode: EvalExecutionMode;
+  variant_b_weights?: Record<string, number>;
+}): Promise<EvalRunDetail> {
+  const res = await apiFetch("/api/v1/evals/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to launch eval run");
+  return res.json();
+}
+
+export async function deleteEvalRun(runId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/evals/runs/${runId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to delete eval run");
+}

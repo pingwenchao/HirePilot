@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.security import validate_runtime_security
 from app.config import get_settings
-from app.db.models import ResumeTask, ScreeningBatch
+from app.db.models import EvalRun, ResumeTask, ScreeningBatch, User, Workspace
 from app.db.redis_client import close_redis, get_redis
 from app.db.session import close_engine, get_session_factory
 from app.logging_utils import configure_logging
@@ -28,6 +28,7 @@ from app.queue.streams import (
     enqueue_task,
     enqueued_dedup_key,
     ensure_consumer_group,
+    eval_lock_key,
     publish_batch_event,
     send_to_dlq,
     task_lock_key,
@@ -250,17 +251,24 @@ class ResumeWorker:
                         owner_task.cancel()
                     return
 
+    @staticmethod
+    def _message_dedup_key(fields: dict[str, str]) -> str:
+        if fields.get("job_type") == "eval_run":
+            eid = str(fields.get("eval_run_id") or "")
+            return f"eval:{eid}" if eid else ""
+        return str(fields.get("task_id") or "")
+
     async def process_message(
         self,
         message_id: str,
         fields: dict[str, str],
     ) -> None:
-        task_id_str = str(fields.get("task_id") or "")
+        task_id_str = self._message_dedup_key(fields)
         if message_id in self._in_flight_message_ids or (
             task_id_str and task_id_str in self._in_flight_task_ids
         ):
             logger.debug(
-                "Skipping locally in-flight message %s (task_id=%s)",
+                "Skipping locally in-flight message %s (key=%s)",
                 message_id,
                 task_id_str,
             )
@@ -285,11 +293,69 @@ class ResumeWorker:
             if task_id_str:
                 self._in_flight_task_ids.discard(task_id_str)
 
+    async def _handle_eval_run_message(
+        self,
+        message_id: str,
+        fields: dict[str, str],
+    ) -> None:
+        from app.auth.deps import resolve_effective_byok_override
+        from app.services.eval_harness import execute_eval_run
+
+        try:
+            eval_run_id = UUID(fields["eval_run_id"])
+        except (KeyError, ValueError, TypeError) as exc:
+            logger.error("Malformed eval_run stream message %s: %s", message_id, exc)
+            await self.redis.xack(self.stream_key, self.group_name, message_id)
+            return
+
+        lock_key = eval_lock_key(str(eval_run_id))
+        acquired = await self.redis.set(
+            lock_key,
+            self.consumer_name,
+            nx=True,
+            px=self.task_lock_ms,
+        )
+        if not acquired:
+            logger.info("EvalRun %s lease held by another consumer; skipping.", eval_run_id)
+            return
+
+        current_exec_task = asyncio.current_task()
+        renew_task = asyncio.create_task(self._renew_task_lock_loop(lock_key, current_exec_task))
+        try:
+            byok_override: dict[str, str] | None = None
+            async with self.session_factory() as session:
+                run = await session.get(EvalRun, eval_run_id)
+                if run is not None and run.execution_mode == "live":
+                    user = await session.get(User, run.owner_id) if run.owner_id else None
+                    ws = (
+                        await session.get(Workspace, run.workspace_id)
+                        if run.workspace_id
+                        else None
+                    )
+                    if user is not None:
+                        byok_override, _src = resolve_effective_byok_override(user, ws)
+            await execute_eval_run(
+                self.session_factory,
+                eval_run_id,
+                byok_override=byok_override,
+            )
+        finally:
+            renew_task.cancel()
+            await asyncio.gather(renew_task, return_exceptions=True)
+            try:
+                await self.redis.eval(RELEASE_LOCK_LUA, 1, lock_key, self.consumer_name)
+            except Exception:
+                logger.debug("Failed to release Redis eval lease %s", lock_key, exc_info=True)
+            await self.redis.xack(self.stream_key, self.group_name, message_id)
+
     async def _handle_message_inner(
         self,
         message_id: str,
         fields: dict[str, str],
     ) -> None:
+        if fields.get("job_type") == "eval_run":
+            await self._handle_eval_run_message(message_id, fields)
+            return
         try:
             task_id = UUID(fields["task_id"])
             batch_id = UUID(fields["batch_id"])
@@ -758,7 +824,7 @@ class ResumeWorker:
         for message_id, fields in reclaimed:
             if not fields:
                 continue
-            task_id_str = str(fields.get("task_id") or "")
+            task_id_str = self._message_dedup_key(fields)
             if message_id in self._in_flight_message_ids or (
                 task_id_str and task_id_str in self._in_flight_task_ids
             ):
@@ -775,7 +841,7 @@ class ResumeWorker:
         in_flight: set[asyncio.Task[None]] = set()
 
         def _spawn_message(message_id: str, fields: dict[str, str]) -> bool:
-            task_id_str = str(fields.get("task_id") or "")
+            task_id_str = self._message_dedup_key(fields)
             if message_id in self._in_flight_message_ids or (
                 task_id_str and task_id_str in self._in_flight_task_ids
             ):

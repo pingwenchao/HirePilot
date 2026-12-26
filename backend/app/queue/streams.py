@@ -12,6 +12,7 @@ BATCH_EVENTS_PREFIX = "hirepilot:events:"
 ENQUEUED_DEDUP_PREFIX = "hirepilot:enqueued:"
 ENQUEUED_DEDUP_TTL_SECONDS = 900
 TASK_LOCK_PREFIX = "hirepilot:lock:task:"
+EVAL_LOCK_PREFIX = "hirepilot:lock:eval:"
 WORKER_HEARTBEAT_REDIS_KEY = "hirepilot:worker:heartbeat"
 
 
@@ -37,6 +38,10 @@ def enqueued_dedup_key(task_id: str) -> str:
 
 def task_lock_key(task_id: str) -> str:
     return f"{TASK_LOCK_PREFIX}{task_id}"
+
+
+def eval_lock_key(eval_run_id: str) -> str:
+    return f"{EVAL_LOCK_PREFIX}{eval_run_id}"
 
 
 async def ensure_consumer_group(
@@ -103,6 +108,29 @@ async def enqueue_task(
     )
     if enqueued_ttl_seconds > 0:
         await redis.set(enqueued_dedup_key(task_id), "1", ex=enqueued_ttl_seconds)
+    return message_id
+
+
+async def enqueue_eval_run(
+    redis: aioredis.Redis,
+    *,
+    stream_key: str,
+    eval_run_id: str,
+    owner_id: str | None = None,
+    workspace_id: str | None = None,
+) -> str:
+    maxlen = get_settings().redis_stream_maxlen
+    message_id: str = await redis.xadd(
+        stream_key,
+        {
+            "job_type": "eval_run",
+            "eval_run_id": eval_run_id,
+            "owner_id": owner_id or "",
+            "workspace_id": workspace_id or "",
+        },
+        maxlen=maxlen if maxlen > 0 else None,
+        approximate=True,
+    )
     return message_id
 
 
