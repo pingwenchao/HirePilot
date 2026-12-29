@@ -331,6 +331,7 @@ class JobTemplateOut(BaseModel):
     id: UUID
     name: str
     job_title: str
+    job_family: str = "engineering"
     jd_text: str
     weights_json: dict[str, Any] | None = None
     created_at: datetime
@@ -773,3 +774,67 @@ class EvalRunDetailOut(EvalRunSummaryOut):
 class EvalRunListResponse(BaseModel):
     count: int
     items: list[EvalRunSummaryOut]
+
+
+class MatchRolesRequest(BaseModel):
+    include_templates: bool = True
+    include_batches: bool = True
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class RoleMatchItem(BaseModel):
+    target_type: Literal["batch", "template"]
+    target_id: UUID
+    title: str
+    job_family: str = "engineering"
+    match_score: float = 0.0
+    matched_skills: list[str] = []
+    gap_skills: list[str] = []
+    already_in_batch: bool = False
+
+
+class MatchRolesResponse(BaseModel):
+    mode: Literal["hybrid", "lexical"]
+    task_id: UUID
+    items: list[RoleMatchItem]
+
+
+class SuggestDormantRequest(BaseModel):
+    job_title: str = Field(default="", max_length=128)
+    jd_text: str = Field(..., min_length=10, max_length=20000)
+    job_family: str | None = None
+    exclude_rejected: bool = True
+    exclude_batch_id: UUID | None = None
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class DormantCandidateItem(BaseModel):
+    task_id: UUID
+    batch_id: UUID
+    source_job_title: str
+    source_job_family: str = "engineering"
+    filename: str
+    file_sha256: str
+    final_score: float | None = None
+    match_score: float = 0.0
+    pipeline_stage: str = "NEW"
+    blind_masked: bool = False
+    matched_snippet: str = ""
+    matched_skills: list[str] = []
+
+
+class SuggestDormantResponse(BaseModel):
+    mode: Literal["hybrid", "lexical"]
+    count: int
+    items: list[DormantCandidateItem]
+
+
+class ImportCandidatesRequest(BaseModel):
+    source_task_ids: list[UUID] = Field(..., min_length=1, max_length=20)
+
+
+class ImportCandidatesResponse(BaseModel):
+    batch_id: UUID
+    imported_count: int
+    skipped_count: int
+    created_task_ids: list[UUID]

@@ -20,9 +20,12 @@ from app.rag.retriever import (
 from app.schemas import (
     CandidateCrossRoleItem,
     CandidateHistoryResponse,
+    MatchRolesRequest,
+    MatchRolesResponse,
     SemanticCandidateHit,
     SemanticSearchResponse,
 )
+from app.services.bidirectional_match import match_candidate_to_roles
 
 logger = logging.getLogger("hirepilot.api.candidates")
 
@@ -318,4 +321,39 @@ async def get_candidate_cross_role_history(
         file_sha256=clean_sha,
         count=len(items),
         items=items,
+    )
+
+
+@router.post("/{task_id}/match-roles", response_model=MatchRolesResponse)
+async def match_roles_for_candidate(
+    task_id: UUID,
+    payload: MatchRolesRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MatchRolesResponse:
+    scope_cond = (
+        ScreeningBatch.workspace_id == scope.workspace_id
+        if scope.workspace_id is not None
+        else and_(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    )
+    task = (
+        await db.execute(
+            select(ResumeTask)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(scope_cond, ResumeTask.id == task_id)
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate task not found.")
+
+    return await match_candidate_to_roles(
+        db,
+        scope,
+        task,
+        include_batches=payload.include_batches,
+        include_templates=payload.include_templates,
+        limit=payload.limit,
     )

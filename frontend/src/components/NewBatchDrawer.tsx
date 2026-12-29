@@ -18,6 +18,7 @@ import {
 import { useToast } from "@/components/ToastProvider";
 import {
   CustomWeights,
+  DormantCandidateItem,
   JdLintResponse,
   JobFamily,
   JobTemplateItem,
@@ -25,11 +26,13 @@ import {
   createBatchFromTalentPool,
   createJobTemplate,
   deleteJobTemplate,
+  importCandidatesToBatch,
   isQuotaExceededError,
   lintBatchJd,
   listJobTemplates,
   openAccountSettingsModal,
   semanticSearchCandidates,
+  suggestDormantCandidates,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JOB_FAMILIES, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
@@ -119,6 +122,11 @@ export function NewBatchDrawer({
   const [poolSearching, setPoolSearching] = useState(false);
   const [poolResults, setPoolResults] = useState<PoolCandidateOption[]>([]);
   const [selectedPoolIds, setSelectedPoolIds] = useState<string[]>([]);
+  const [dormantLoading, setDormantLoading] = useState(false);
+  const [dormantSuggestions, setDormantSuggestions] = useState<DormantCandidateItem[]>([]);
+  const [dormantMode, setDormantMode] = useState<"hybrid" | "lexical" | null>(null);
+  const [selectedDormantIds, setSelectedDormantIds] = useState<string[]>([]);
+  const dormantSeqRef = useRef(0);
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [pasteFilename, setPasteFilename] = useState("candidate_resume.txt");
@@ -166,6 +174,40 @@ export function NewBatchDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, initialPreset, initialPoolCandidates, locale, user?.preferences.default_weights]);
 
+  useEffect(() => {
+    if (!open || inputMode === "pool") return;
+    const cleanJd = jdText.trim();
+    if (cleanJd.length < 25) {
+      setDormantSuggestions([]);
+      setDormantMode(null);
+      return;
+    }
+    const reqId = ++dormantSeqRef.current;
+    const timer = window.setTimeout(async () => {
+      setDormantLoading(true);
+      try {
+        const res = await suggestDormantCandidates({
+          job_title: jobTitle.trim(),
+          jd_text: cleanJd,
+          job_family: selectedPreset,
+          exclude_rejected: true,
+          limit: 5,
+        });
+        if (reqId !== dormantSeqRef.current) return;
+        setDormantSuggestions(res.items);
+        setDormantMode(res.mode);
+      } catch {
+        if (reqId === dormantSeqRef.current) {
+          setDormantSuggestions([]);
+          setDormantMode(null);
+        }
+      } finally {
+        if (reqId === dormantSeqRef.current) setDormantLoading(false);
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [open, inputMode, jobTitle, jdText, selectedPreset]);
+
   if (!open || !canWrite) return null;
 
   const handleSelectPreset = (key: JdPresetKey) => {
@@ -185,6 +227,12 @@ export function NewBatchDrawer({
     }
   };
 
+  const toggleDormantId = (id: string) => {
+    setSelectedDormantIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
   const handleSaveTemplate = async () => {
     if (!templateName.trim() || !jobTitle.trim() || jdText.trim().length < 5) return;
     setSavingTemplate(true);
@@ -192,6 +240,7 @@ export function NewBatchDrawer({
       const created = await createJobTemplate({
         name: templateName.trim(),
         job_title: jobTitle.trim(),
+        job_family: selectedPreset as JobFamily,
         jd_text: jdText.trim(),
         weights_json: weightsModified ? normalizeWeightsTo100(weights) : null,
       });
@@ -354,28 +403,34 @@ export function NewBatchDrawer({
     }
 
     let uploadFiles: File[] = files;
+    const hasDormantSelected = selectedDormantIds.length > 0;
     if (inputMode === "paste") {
       const cleanText = pasteContent.trim();
-      if (!cleanText) {
+      if (!cleanText && !hasDormantSelected) {
         setError(t.submitMissingPasteText);
         return;
       }
-      const rawName = (pasteFilename || "candidate_resume.txt").trim();
-      const safeName =
-        rawName.endsWith(".txt") || rawName.endsWith(".md") ? rawName : `${rawName}.txt`;
-      uploadFiles = [new File([cleanText], safeName, { type: "text/plain" })];
-    } else if (uploadFiles.length === 0) {
+      if (cleanText) {
+        const rawName = (pasteFilename || "candidate_resume.txt").trim();
+        const safeName =
+          rawName.endsWith(".txt") || rawName.endsWith(".md") ? rawName : `${rawName}.txt`;
+        uploadFiles = [new File([cleanText], safeName, { type: "text/plain" })];
+      } else {
+        uploadFiles = [];
+      }
+    } else if (uploadFiles.length === 0 && !hasDormantSelected) {
       setError(t.submitMissingFiles);
       return;
     }
 
+    const totalRequested = uploadFiles.length + selectedDormantIds.length;
     // Pre-flight quota check before sending multi-MB multipart body
     const hasUnlimitedByok = Boolean(activeWorkspace?.byok_enabled) || Boolean(user?.quota?.byok_unlocked);
     const freeLimit = user?.quota?.free_resumes_limit;
     if (!hasUnlimitedByok && freeLimit !== null && freeLimit !== undefined) {
       const left = Math.max(0, freeLimit - (user?.quota?.free_resumes_used ?? 0));
-      if (uploadFiles.length > left) {
-        setError(t.quotaExceedsUpload(left, uploadFiles.length));
+      if (totalRequested > left) {
+        setError(t.quotaExceedsUpload(left, totalRequested));
         setQuotaBlocked(true);
         return;
       }
@@ -385,6 +440,20 @@ export function NewBatchDrawer({
     setQuotaBlocked(false);
     try {
       const normalized = weightsModified ? normalizeWeightsTo100(weights) : null;
+      if (uploadFiles.length === 0 && hasDormantSelected) {
+        const res = await createBatchFromTalentPool({
+          job_title: jobTitle.trim(),
+          jd_text: jdText.trim(),
+          source_task_ids: selectedDormantIds,
+          weights_json: normalized ? JSON.stringify(normalized) : undefined,
+          blind_mode: blindMode,
+          job_family: selectedPreset as JobFamily,
+        });
+        setSelectedDormantIds([]);
+        refreshUser().catch(() => {});
+        onBatchCreated(res.batch_id);
+        return;
+      }
       const res = await createBatch(
         jobTitle.trim(),
         jdText.trim(),
@@ -393,8 +462,22 @@ export function NewBatchDrawer({
         blindMode,
         selectedPreset as JobFamily
       );
+      if (hasDormantSelected) {
+        try {
+          await importCandidatesToBatch(res.batch_id, selectedDormantIds);
+        } catch (impErr) {
+          toast.error(
+            impErr instanceof Error
+              ? impErr.message
+              : locale === "zh"
+                ? "部分历史候选人导入失败"
+                : "Some dormant candidates failed to import."
+          );
+        }
+      }
       setFiles([]);
       setPasteContent("");
+      setSelectedDormantIds([]);
       refreshUser().catch(() => {});
       onBatchCreated(res.batch_id);
     } catch (err) {
@@ -878,6 +961,86 @@ export function NewBatchDrawer({
                 </button>
               </div>
             </div>
+
+            {inputMode !== "pool" && (dormantLoading || dormantSuggestions.length > 0) && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--hp-accent)]/25 bg-[var(--hp-accent-soft)]/50 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                    <Users className="h-4 w-4 text-[var(--hp-accent)]" />
+                    <span>
+                      {locale === "zh"
+                        ? `历史人才库智能召回（${dormantSuggestions.length} 位高匹配）`
+                        : `Dormant Talent Recall (${dormantSuggestions.length} matched)`}
+                    </span>
+                    {dormantMode && (
+                      <span className="rounded-full bg-[var(--hp-bg-surface)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                        {dormantMode === "hybrid"
+                          ? locale === "zh"
+                            ? "语义+词法"
+                            : "Hybrid"
+                          : locale === "zh"
+                            ? "词法"
+                            : "Lexical"}
+                      </span>
+                    )}
+                  </div>
+                  {dormantLoading && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--hp-accent)]" />
+                  )}
+                </div>
+
+                {dormantSuggestions.length > 0 && (
+                  <div className="space-y-1.5">
+                    {dormantSuggestions.map((cand) => {
+                      const checked = selectedDormantIds.includes(cand.task_id);
+                      return (
+                        <label
+                          key={cand.task_id}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition ${
+                            checked
+                              ? "border-[var(--hp-accent)] bg-[var(--hp-bg-surface)]"
+                              : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)]/80 hover:border-[var(--hp-accent)]/40"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDormantId(cand.task_id)}
+                            className="mt-1 h-4 w-4 shrink-0 rounded border-[var(--hp-border-strong)] accent-[var(--hp-accent)]"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                                  {cand.filename}
+                                </span>
+                                {cand.blind_masked && (
+                                  <span className="shrink-0 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                                    {locale === "zh" ? "盲评脱敏" : "Blind"}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="shrink-0 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-semibold tabular-nums text-[var(--hp-accent)]">
+                                {cand.match_score.toFixed(0)}%
+                              </span>
+                            </div>
+                            <div className="truncate text-[13px] text-[var(--hp-text-tertiary)]">
+                              {cand.source_job_title}
+                              {cand.final_score !== null ? ` · ${cand.final_score.toFixed(1)}` : ""}
+                            </div>
+                            {cand.matched_snippet && (
+                              <div className="line-clamp-1 text-[13px] text-[var(--hp-text-secondary)]">
+                                {cand.matched_snippet}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {inputMode === "files" ? (
               <div className="space-y-3">

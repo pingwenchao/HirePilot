@@ -332,6 +332,7 @@ export interface JobTemplateItem {
   id: string;
   name: string;
   job_title: string;
+  job_family?: JobFamily;
   jd_text: string;
   weights_json: CustomWeights | null;
   created_at: string;
@@ -808,6 +809,7 @@ export async function listJobTemplates(): Promise<JobTemplateItem[]> {
 export async function createJobTemplate(payload: {
   name: string;
   job_title: string;
+  job_family?: JobFamily;
   jd_text: string;
   weights_json?: CustomWeights | null;
 }): Promise<JobTemplateItem> {
@@ -1898,5 +1900,93 @@ export async function lintBatchJd(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to analyze JD");
+  return res.json();
+}
+
+export interface RoleMatchItem {
+  target_type: "batch" | "template";
+  target_id: string;
+  title: string;
+  job_family: string;
+  match_score: number;
+  matched_skills: string[];
+  gap_skills: string[];
+  already_in_batch: boolean;
+}
+
+export interface MatchRolesResponse {
+  mode: "hybrid" | "lexical";
+  task_id: string;
+  items: RoleMatchItem[];
+}
+
+export interface DormantCandidateItem {
+  task_id: string;
+  batch_id: string;
+  source_job_title: string;
+  source_job_family: string;
+  filename: string;
+  file_sha256: string;
+  final_score: number | null;
+  match_score: number;
+  pipeline_stage: string;
+  blind_masked: boolean;
+  matched_snippet: string;
+  matched_skills: string[];
+}
+
+export interface SuggestDormantResponse {
+  mode: "hybrid" | "lexical";
+  count: number;
+  items: DormantCandidateItem[];
+}
+
+export interface ImportCandidatesResponse {
+  batch_id: string;
+  imported_count: number;
+  skipped_count: number;
+  created_task_ids: string[];
+}
+
+export async function matchCandidateRoles(
+  taskId: string,
+  payload: { include_batches?: boolean; include_templates?: boolean; limit?: number } = {}
+): Promise<MatchRolesResponse> {
+  const res = await apiFetch(`/api/v1/candidates/${encodeURIComponent(taskId)}/match-roles`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to match roles"));
+  return res.json();
+}
+
+export async function suggestDormantCandidates(payload: {
+  job_title: string;
+  jd_text: string;
+  job_family?: string | null;
+  exclude_rejected?: boolean;
+  exclude_batch_id?: string | null;
+  limit?: number;
+}): Promise<SuggestDormantResponse> {
+  const res = await apiFetch("/api/v1/batches/suggest-dormant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to suggest dormant candidates"));
+  return res.json();
+}
+
+export async function importCandidatesToBatch(
+  batchId: string,
+  sourceTaskIds: string[]
+): Promise<ImportCandidatesResponse> {
+  const res = await apiFetch(`/api/v1/batches/${encodeURIComponent(batchId)}/import-candidates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_task_ids: sourceTaskIds }),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to import candidates"));
   return res.json();
 }

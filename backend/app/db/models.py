@@ -192,6 +192,14 @@ class JobTemplate(Base):
     __table_args__ = (
         Index("idx_job_templates_owner", "owner_id"),
         Index("idx_job_templates_workspace", "workspace_id"),
+        Index("idx_job_templates_job_family", "job_family"),
+        Index(
+            "idx_job_templates_jd_vec",
+            "jd_embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"jd_embedding": "vector_cosine_ops"},
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -211,7 +219,14 @@ class JobTemplate(Base):
     )
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     job_title: Mapped[str] = mapped_column(String(128), nullable=False)
+    job_family: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="engineering",
+        server_default=text("'engineering'"),
+    )
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
+    jd_embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), nullable=True)
     weights_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -272,6 +287,13 @@ class ScreeningBatch(Base):
         Index("idx_screening_batches_ws_created", "workspace_id", "created_at"),
         Index("idx_screening_batches_owner_created", "owner_id", "created_at"),
         Index("idx_screening_batches_job_family", "job_family"),
+        Index(
+            "idx_screening_batches_jd_vec",
+            "jd_embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"jd_embedding": "vector_cosine_ops"},
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -297,6 +319,7 @@ class ScreeningBatch(Base):
         server_default=text("'engineering'"),
     )
     jd_text: Mapped[str] = mapped_column(Text, nullable=False)
+    jd_embedding: Mapped[list[float] | None] = mapped_column(Vector(1024), nullable=True)
     rubric_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )

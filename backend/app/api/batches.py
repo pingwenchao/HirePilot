@@ -76,13 +76,18 @@ from app.schemas import (
     CandidateCompareHighlight,
     ExecutiveBriefRequest,
     ExecutiveBriefResponse,
+    ImportCandidatesRequest,
+    ImportCandidatesResponse,
     JdLintDimensionOut,
     JdLintRequest,
     JdLintResponse,
     RetryFailedResponse,
+    SuggestDormantRequest,
+    SuggestDormantResponse,
     TaskSummary,
 )
 from app.services.audit import record_audit_event
+from app.services.bidirectional_match import safe_embed_jd, suggest_dormant_candidates
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 from app.services.storage import (
     StagedUpload,
@@ -606,6 +611,7 @@ async def _persist_and_enqueue_batch(
         else ("personal_byok" if byok_source == "user" else "free")
     )
     resolved_family = normalize_job_family(job_family, job_title=clean_title, jd_text=clean_jd)
+    jd_vec = await safe_embed_jd(clean_title, clean_jd)
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=owner.id,
@@ -613,6 +619,7 @@ async def _persist_and_enqueue_batch(
         job_title=clean_title,
         job_family=resolved_family,
         jd_text=clean_jd,
+        jd_embedding=jd_vec,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
         blind_mode=blind_mode,
@@ -993,6 +1000,7 @@ async def create_batch_from_talent_pool(
     resolved_pool_family = normalize_job_family(
         payload.job_family, job_title=clean_title, jd_text=clean_jd
     )
+    pool_jd_vec = await safe_embed_jd(clean_title, clean_jd)
     batch = ScreeningBatch(
         id=batch_id,
         owner_id=scope.user.id,
@@ -1000,6 +1008,7 @@ async def create_batch_from_talent_pool(
         job_title=clean_title,
         job_family=resolved_pool_family,
         jd_text=clean_jd,
+        jd_embedding=pool_jd_vec,
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
         blind_mode=bool(payload.blind_mode),
@@ -2319,4 +2328,194 @@ async def generate_executive_brief(
         top_candidates_count=len(top_entries),
         model_used=res.model_used,
         degraded=res.degraded,
+    )
+
+
+@router.post("/suggest-dormant", response_model=SuggestDormantResponse)
+async def suggest_dormant_for_jd(
+    payload: SuggestDormantRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SuggestDormantResponse:
+    return await suggest_dormant_candidates(
+        db,
+        scope,
+        job_title=payload.job_title.strip(),
+        jd_text=payload.jd_text.strip(),
+        job_family=payload.job_family,
+        exclude_rejected=payload.exclude_rejected,
+        exclude_batch_id=payload.exclude_batch_id,
+        limit=payload.limit,
+    )
+
+
+@router.post("/{batch_id}/import-candidates", response_model=ImportCandidatesResponse)
+async def import_candidates_into_batch(
+    batch_id: UUID,
+    payload: ImportCandidatesRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ImportCandidatesResponse:
+    require_scope_write(scope)
+
+    target_batch = (
+        await db.execute(
+            select(ScreeningBatch)
+            .where(ScreeningBatch.id == batch_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if target_batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found.")
+
+    if scope.workspace_id is not None:
+        if target_batch.workspace_id != scope.workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found.")
+    else:
+        if target_batch.workspace_id is not None or target_batch.owner_id != scope.user.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found.")
+
+    requested_ids = list(dict.fromkeys(payload.source_task_ids))
+    src_stmt = (
+        select(ResumeTask)
+        .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+        .where(ResumeTask.id.in_(requested_ids))
+    )
+    if scope.workspace_id is not None:
+        src_stmt = src_stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
+    else:
+        src_stmt = src_stmt.where(
+            ScreeningBatch.workspace_id.is_(None),
+            ScreeningBatch.owner_id == scope.user.id,
+        )
+    src_rows = (await db.execute(src_stmt)).scalars().all()
+    if len(src_rows) != len(requested_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or more selected candidates were not found in this workspace.",
+        )
+
+    existing_shas = {
+        str(s).strip().lower()
+        for s in (
+            await db.execute(
+                select(ResumeTask.file_sha256).where(ResumeTask.batch_id == batch_id)
+            )
+        ).scalars().all()
+        if s
+    }
+
+    by_id = {row.id: row for row in src_rows}
+    to_import: list[ResumeTask] = []
+    skipped_count = 0
+    for req_id in requested_ids:
+        src = by_id[req_id]
+        raw_text = str(src.raw_text or "").strip()
+        sha_key = str(src.file_sha256 or "").strip().lower()
+        if not raw_text or (sha_key and sha_key in existing_shas):
+            skipped_count += 1
+            continue
+        if sha_key:
+            existing_shas.add(sha_key)
+        to_import.append(src)
+
+    if not to_import:
+        return ImportCandidatesResponse(
+            batch_id=batch_id,
+            imported_count=0,
+            skipped_count=skipped_count,
+            created_task_ids=[],
+        )
+
+    quota = get_user_quota(scope.user, scope.workspace)
+    max_allowed_files = int(quota["max_files_per_batch"])
+    if int(target_batch.total_files) + len(to_import) > max_allowed_files:
+        raise build_quota_exceeded_exception(
+            status_code=status.HTTP_403_FORBIDDEN,
+            quota_type="max_files_per_batch",
+            used=int(target_batch.total_files),
+            limit=max_allowed_files,
+            requested=len(to_import),
+            message=(
+                f"Target batch cannot exceed {max_allowed_files} candidates "
+                f"(current {target_batch.total_files}, requested +{len(to_import)})."
+            ),
+        )
+    if not quota["byok_unlocked"] and quota["free_resumes_limit"] is not None:
+        resumes_limit = int(quota["free_resumes_limit"])
+        resumes_used = int(quota["free_resumes_used"])
+        if resumes_used + len(to_import) > resumes_limit:
+            raise build_quota_exceeded_exception(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                quota_type="free_resumes",
+                used=resumes_used,
+                limit=resumes_limit,
+                requested=len(to_import),
+                message=(
+                    f"Free resume quota insufficient ({resumes_used}/{resumes_limit} used, "
+                    f"requested {len(to_import)}). Connect your own API key to unlock unlimited screening."
+                ),
+            )
+
+    byok_source = str(quota.get("byok_source", "none"))
+    billing_mode = (
+        "workspace_byok"
+        if byok_source == "workspace"
+        else ("personal_byok" if byok_source == "user" else "free")
+    )
+
+    created_task_ids: list[UUID] = []
+    for src in to_import:
+        new_tid = uuid4()
+        new_task = ResumeTask(
+            id=new_tid,
+            batch_id=batch_id,
+            filename=src.filename,
+            file_sha256=src.file_sha256,
+            raw_text=src.raw_text,
+            parsed_sections=src.parsed_sections,
+            summary_embedding=getattr(src, "summary_embedding", None),
+            status="PENDING",
+            checkpoint_state={
+                "cache_hit": True,
+                "completed_stages": ["PARSING"],
+                "raw_text": src.raw_text,
+                "parsed_sections": src.parsed_sections,
+                "re_matched_from_task_id": str(src.id),
+                "billing_mode": billing_mode,
+                "billed_user_id": str(scope.user.id),
+            },
+        )
+        db.add(new_task)
+        created_task_ids.append(new_tid)
+
+    target_batch.total_files = int(target_batch.total_files) + len(created_task_ids)
+    target_batch.status = "RUNNING" if int(target_batch.completed_files) > 0 else "PENDING"
+    await consume_free_resume_quota(db, scope.user, len(created_task_ids), workspace=scope.workspace)
+    await db.commit()
+
+    settings = get_settings()
+    redis = get_redis()
+    await ensure_consumer_group(redis, settings.redis_stream_key, settings.redis_consumer_group)
+    for tid in created_task_ids:
+        try:
+            await enqueue_task(
+                redis,
+                stream_key=settings.redis_stream_key,
+                task_id=str(tid),
+                batch_id=str(batch_id),
+                file_path="",
+            )
+        except Exception:
+            logger.exception(
+                "Failed to enqueue imported task %s for batch %s; left PENDING for recovery.",
+                tid,
+                batch_id,
+            )
+
+    return ImportCandidatesResponse(
+        batch_id=batch_id,
+        imported_count=len(created_task_ids),
+        skipped_count=skipped_count,
+        created_task_ids=created_task_ids,
     )

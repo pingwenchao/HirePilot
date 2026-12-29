@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Compass,
   History,
   Loader2,
   Search,
@@ -15,6 +16,7 @@ import {
 import { AuthGate } from "@/components/AuthGate";
 import { CandidateDrawer } from "@/components/CandidateDrawer";
 import { NewBatchDrawer, PoolCandidateOption } from "@/components/NewBatchDrawer";
+import { RoleMatchPanel } from "@/components/RoleMatchPanel";
 import { TableSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
 import {
@@ -76,6 +78,9 @@ function TalentPoolWorkspace() {
   const prevWsVersionRef = useRef(workspaceVersion);
   const itemsLengthRef = useRef(0);
   itemsLengthRef.current = items.length;
+  const [roleMatchModal, setRoleMatchModal] = useState<{ taskId: string; filename: string } | null>(
+    null
+  );
 
   const loadPool = useCallback(
     async (silent = false, limitOverride?: number) => {
@@ -680,17 +685,30 @@ function TalentPoolWorkspace() {
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
-                          {flags.length > 0 ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
-                              <AlertTriangle className="h-3 w-3" />
-                              <span>{t.flagsCount(flags.length)}</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-success-fg)]">
-                              <ShieldCheck className="h-3 w-3" />
-                              <span>{t.cleanLabel}</span>
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {flags.length > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                                <AlertTriangle className="h-3 w-3" />
+                                <span>{t.flagsCount(flags.length)}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-success-fg)]">
+                                <ShieldCheck className="h-3 w-3" />
+                                <span>{t.cleanLabel}</span>
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRoleMatchModal({ taskId: cand.id, filename: cand.filename });
+                              }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[13px] font-medium text-[var(--hp-text-secondary)] transition hover:border-[var(--hp-accent)]/45 hover:text-[var(--hp-accent)]"
+                            >
+                              <Compass className="h-3.5 w-3.5" />
+                              <span>{isZh ? "匹配岗位" : "Match"}</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -789,6 +807,49 @@ function TalentPoolWorkspace() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {roleMatchModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setRoleMatchModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl space-y-3 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-5 shadow-popover"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="truncate text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                  {roleMatchModal.filename}
+                </h3>
+                <p className="text-[13px] text-[var(--hp-text-secondary)]">
+                  {isZh
+                    ? "基于向量与技能重叠度推荐本工作区最匹配的在招批次与岗位模板"
+                    : "Matched workspace batches and templates based on semantic and skill overlap"}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setRoleMatchModal(null)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--hp-text-tertiary)] hover:bg-[var(--hp-bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <RoleMatchPanel
+              taskId={roleMatchModal.taskId}
+              canWrite={canWrite}
+              autoLoad
+              onImported={() => {
+                setRoleMatchModal(null);
+              }}
+            />
           </div>
         </div>
       )}

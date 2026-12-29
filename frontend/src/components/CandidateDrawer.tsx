@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { InterviewScorecardPanel } from "@/components/InterviewScorecardPanel";
+import { RoleMatchPanel } from "@/components/RoleMatchPanel";
 import { ShareModal } from "@/components/ShareModal";
 import { useToast } from "@/components/ToastProvider";
 import {
@@ -1386,6 +1387,9 @@ export function CandidateDrawer({
                         })}
                       </div>
                     </div>
+
+                    {/* Reverse Candidate-to-Job Matching (Issue #16) */}
+                    <RoleMatchPanel taskId={task.id} canWrite={canWrite} autoLoad={false} />
 
                     {/* Structured GitHub Verification (Engineering roles or when GitHub URLs present) */}
                     {(
