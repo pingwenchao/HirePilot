@@ -649,6 +649,7 @@ class SemanticCandidateHit(BaseModel):
     id: UUID
     batch_id: UUID
     job_title: str
+    job_family: str = "engineering"
     filename: str
     file_sha256: str
     status: str
@@ -659,6 +660,7 @@ class SemanticCandidateHit(BaseModel):
     match_score: float = 0.0
     matched_snippet: str = ""
     cross_role_count: int = 1
+    blind_masked: bool = False
     created_at: datetime
 
 
@@ -838,3 +840,43 @@ class ImportCandidatesResponse(BaseModel):
     imported_count: int
     skipped_count: int
     created_task_ids: list[UUID]
+
+
+class StructuredTalentFilter(BaseModel):
+    semantic_query: str = Field(default="", max_length=300)
+    job_family: (
+        Literal["engineering", "product", "sales", "design", "marketing", "operations"] | None
+    ) = None
+    min_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    max_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    pipeline_stage: (
+        Literal["NEW", "SHORTLISTED", "INTERVIEWING", "OFFER", "REJECTED"] | None
+    ) = None
+    exclude_rejected: bool = False
+    exclude_flagged: bool = False
+    flagged_only: bool = False
+    days_ago: int | None = Field(default=None, ge=1, le=3650)
+    sort_by: Literal["relevance", "score_desc", "recent"] = "relevance"
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+class NLQueryRequest(BaseModel):
+    query: str = Field(default="", max_length=500)
+    override_filters: StructuredTalentFilter | None = None
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+class SuggestedActionItem(BaseModel):
+    type: Literal["navigate", "new_batch"] = "navigate"
+    label_zh: str
+    label_en: str
+    href: str
+
+
+class NLQueryResponse(BaseModel):
+    interpreted_filters: StructuredTalentFilter
+    parser_mode: Literal["rule", "llm_refined", "override"]
+    search_mode: Literal["hybrid", "lexical", "filter_only"]
+    total: int
+    items: list[SemanticCandidateHit]
+    suggested_actions: list[SuggestedActionItem] = []

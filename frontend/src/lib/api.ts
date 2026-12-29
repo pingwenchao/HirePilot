@@ -1495,6 +1495,7 @@ export interface SemanticCandidateHit {
   id: string;
   batch_id: string;
   job_title: string;
+  job_family?: string;
   filename: string;
   file_sha256: string;
   status: string;
@@ -1505,6 +1506,7 @@ export interface SemanticCandidateHit {
   match_score: number;
   matched_snippet: string;
   cross_role_count: number;
+  blind_masked?: boolean;
   created_at: string;
 }
 
@@ -1988,5 +1990,49 @@ export async function importCandidatesToBatch(
     body: JSON.stringify({ source_task_ids: sourceTaskIds }),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to import candidates"));
+  return res.json();
+}
+
+export interface StructuredTalentFilter {
+  semantic_query: string;
+  job_family: string | null;
+  min_score: number | null;
+  max_score: number | null;
+  pipeline_stage: string | null;
+  exclude_rejected: boolean;
+  exclude_flagged: boolean;
+  flagged_only: boolean;
+  days_ago: number | null;
+  sort_by: "relevance" | "score_desc" | "recent";
+  limit: number;
+}
+
+export interface SuggestedActionItem {
+  type: "navigate" | "new_batch";
+  label_zh: string;
+  label_en: string;
+  href: string;
+}
+
+export interface NLQueryResponse {
+  interpreted_filters: StructuredTalentFilter;
+  parser_mode: "rule" | "llm_refined" | "override";
+  search_mode: "hybrid" | "lexical" | "filter_only";
+  total: number;
+  items: SemanticCandidateHit[];
+  suggested_actions: SuggestedActionItem[];
+}
+
+export async function nlQueryCandidates(payload: {
+  query: string;
+  override_filters?: StructuredTalentFilter | null;
+  limit?: number;
+}): Promise<NLQueryResponse> {
+  const res = await apiFetch("/api/v1/candidates/nl-query", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to query candidates"));
   return res.json();
 }

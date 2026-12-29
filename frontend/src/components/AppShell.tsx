@@ -16,6 +16,7 @@ import {
   Menu,
   Moon,
   Plus,
+  Search,
   Settings,
   Sun,
   UserPlus,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { BrandLogo } from "@/components/BrandLogo";
+import { CommandPalette } from "@/components/CommandPalette";
 import { WorkspaceModal } from "@/components/WorkspaceModal";
 import { API_BASE, getSystemHealth } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -391,6 +393,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
+        {/* Global Cmd+K Search Trigger */}
+        <button
+          type="button"
+          onClick={() => {
+            setDrawerOpen(false);
+            window.dispatchEvent(new CustomEvent("hirepilot:open-command-palette"));
+          }}
+          className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-tertiary)] transition hover:border-[var(--hp-border-strong)] hover:text-[var(--hp-text-primary)]"
+        >
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{locale === "zh" ? "智能搜人..." : "Search talent..."}</span>
+          </span>
+          <span className="shrink-0 rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+            ⌘K
+          </span>
+        </button>
+
         {/* Primary Action CTA */}
         {canWrite && (
           <button
@@ -598,6 +618,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("hirepilot:open-command-palette"))}
+            aria-label={locale === "zh" ? "打开智能指令栏" : "Open command palette"}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] text-[var(--hp-text-secondary)]"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={toggleLocale}
             aria-label={t.switchLangTitle}
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2 text-[13px] font-medium text-[var(--hp-text-secondary)]"
@@ -650,6 +678,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         initialTab={wsModalTab}
         onClose={() => setWsModalOpen(false)}
       />
+
+      <CommandPalette />
     </div>
   );
 }

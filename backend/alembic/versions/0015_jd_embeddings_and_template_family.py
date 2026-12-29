@@ -1,6 +1,6 @@
 """Add jd_embedding vectors to screening_batches/job_templates and job_family to job_templates.
 
-Revision ID: 0015_jd_embeddings_and_template_family
+Revision ID: 0015_jd_embeddings
 Revises: 0014_batch_job_family
 Create Date: 2026-12-29
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 from pgvector.sqlalchemy import Vector
 
-revision: str = "0015_jd_embeddings_and_template_family"
+revision: str = "0015_jd_embeddings"
 down_revision: str | Sequence[str] | None = "0014_batch_job_family"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
