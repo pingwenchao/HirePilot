@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   FileText,
   KeyRound,
   Loader2,
@@ -19,7 +20,7 @@ import { useToast } from "@/components/ToastProvider";
 import {
   CustomWeights,
   DormantCandidateItem,
-  JdLintResponse,
+  IntakeCopilotResponse,
   JobFamily,
   JobTemplateItem,
   createBatch,
@@ -28,9 +29,9 @@ import {
   deleteJobTemplate,
   importCandidatesToBatch,
   isQuotaExceededError,
-  lintBatchJd,
   listJobTemplates,
   openAccountSettingsModal,
+  runIntakeCopilot,
   semanticSearchCandidates,
   suggestDormantCandidates,
 } from "@/lib/api";
@@ -108,9 +109,11 @@ export function NewBatchDrawer({
   const [savingTemplate, setSavingTemplate] = useState(false);
 
   const [lintingJd, setLintingJd] = useState(false);
-  const [jdLint, setJdLint] = useState<JdLintResponse | null>(null);
+  const [intakeResult, setIntakeResult] = useState<IntakeCopilotResponse | null>(null);
+  const [intakeTab, setIntakeTab] = useState<"diag" | "rewrite" | "checklist">("diag");
   const [jdImprovedDraft, setJdImprovedDraft] = useState("");
   const [jdLintQuotaBlocked, setJdLintQuotaBlocked] = useState(false);
+  const [savingIntakeTemplate, setSavingIntakeTemplate] = useState(false);
 
   const [showCustomWeights, setShowCustomWeights] = useState(false);
   const [weightsModified, setWeightsModified] = useState(false);
@@ -632,18 +635,19 @@ export function NewBatchDrawer({
                       setLintingJd(true);
                       setJdLintQuotaBlocked(false);
                       try {
-                        const res = await lintBatchJd({
+                        const res = await runIntakeCopilot({
                           job_title: jobTitle.trim() || "Role",
                           jd_text: jdText.trim(),
                           locale,
                           job_family: selectedPreset as JobFamily,
                         });
-                        setJdLint(res);
-                        setJdImprovedDraft(res.improved_jd);
+                        setIntakeResult(res);
+                        setIntakeTab("diag");
+                        setJdImprovedDraft(res.rewritten_jd);
                         refreshUser().catch(() => {});
                       } catch (err) {
                         toast.error(
-                          err instanceof Error ? err.message : "JD analysis failed."
+                          err instanceof Error ? err.message : "JD intake analysis failed."
                         );
                         if (isQuotaExceededError(err)) {
                           setJdLintQuotaBlocked(true);
@@ -659,7 +663,9 @@ export function NewBatchDrawer({
                     ) : (
                       <Check className="h-3.5 w-3.5" />
                     )}
-                    <span>{locale === "zh" ? "JD 体检" : "Check JD"}</span>
+                    <span>
+                      {locale === "zh" ? "JD 体检与需求对齐" : "JD Intake Copilot"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -714,90 +720,261 @@ export function NewBatchDrawer({
                 </div>
               )}
 
-              {jdLint && (
+              {intakeResult && (
                 <div className="mt-3 space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/55 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
-                        {locale === "zh" ? "JD 清晰度评分" : "JD Specificity Score"}
+                        {locale === "zh" ? "JD 体检与需求对齐" : "Hiring Intake Copilot"}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[13px] font-semibold ${
-                          jdLint.overall_score >= 75
+                        className={`tabular-nums rounded-full px-2 py-0.5 text-[13px] font-semibold ${
+                          intakeResult.lint_summary.score >= 75
                             ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
-                            : jdLint.overall_score >= 45
+                            : intakeResult.lint_summary.score >= 45
                               ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
                               : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
                         }`}
                       >
-                        {jdLint.overall_score}/100
+                        {intakeResult.lint_summary.score}/100
                       </span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setJdLint(null)}
+                      onClick={() => setIntakeResult(null)}
                       className="text-[13px] text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
                     >
                       {locale === "zh" ? "收起" : "Dismiss"}
                     </button>
                   </div>
 
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {jdLint.dimensions.map((dim) => (
-                      <div
-                        key={dim.key}
-                        className="rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5"
+                  {/* 3-tab Switcher */}
+                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-0.5">
+                    {(
+                      [
+                        { id: "diag", zh: "诊断", en: "Diagnostics" },
+                        { id: "rewrite", zh: "润色重写", en: "Rewritten JD" },
+                        { id: "checklist", zh: "对齐清单 5 问", en: "5 Alignment Qs" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setIntakeTab(tab.id)}
+                        className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition ${
+                          intakeTab === tab.id
+                            ? "bg-[var(--hp-action-bg)] text-[var(--hp-action-fg)]"
+                            : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[13px]">
-                          <span className="font-medium text-[var(--hp-text-primary)]">
-                            {dim.label}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[13px] font-semibold ${
-                              dim.status === "strong"
-                                ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
-                                : dim.status === "partial"
-                                  ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
-                                  : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
-                            }`}
-                          >
-                            {dim.score}/{dim.max_score}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
-                          {dim.suggestion}
-                        </p>
-                      </div>
+                        {locale === "zh" ? tab.zh : tab.en}
+                      </button>
                     ))}
                   </div>
 
-                  <div className="space-y-1.5">
-                    <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
-                      {locale === "zh" ? "建议优化版 JD（可编辑）" : "Suggested Improved JD (editable)"}
+                  {/* Recommended Weights Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                        <span className="font-semibold text-[var(--hp-text-primary)]">
+                          {locale === "zh" ? "推荐 4 维权重" : "Recommended Weights"}
+                        </span>
+                        <span className="tabular-nums text-[var(--hp-text-secondary)]">
+                          {intakeResult.recommended_weights.experience}/
+                          {intakeResult.recommended_weights.project_depth}/
+                          {intakeResult.recommended_weights.impact}/
+                          {intakeResult.recommended_weights.originality}
+                        </span>
+                      </div>
+                      <p className="text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                        {intakeResult.weight_rationale}
+                      </p>
                     </div>
-                    <textarea
-                      rows={4}
-                      value={jdImprovedDraft}
-                      onChange={(e) => setJdImprovedDraft(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5 text-[13px] leading-[1.5] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
-                    />
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setJdText(jdImprovedDraft);
-                          setJdLint(null);
-                          toast.success(
-                            locale === "zh" ? "已应用优化版 JD" : "Applied improved JD"
-                          );
-                        }}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-accent)] px-3 text-[13px] font-medium text-white hover:opacity-95"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>{locale === "zh" ? "一键应用优化版" : "Apply Improved JD"}</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeights(intakeResult.recommended_weights);
+                        setWeightsModified(true);
+                        setShowCustomWeights(true);
+                        toast.success(
+                          locale === "zh"
+                            ? "已将推荐权重同步至滑块"
+                            : "Applied recommended weights"
+                        );
+                      }}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--hp-accent)] px-3 text-[13px] font-medium text-white hover:opacity-95"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>
+                        {locale === "zh" ? "一键应用推荐权重" : "Apply Weights"}
+                      </span>
+                    </button>
                   </div>
+
+                  {intakeTab === "diag" && (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {intakeResult.lint_summary.dimensions.map((dim) => (
+                        <div
+                          key={dim.key}
+                          className="rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[13px]">
+                            <span className="font-medium text-[var(--hp-text-primary)]">
+                              {dim.label}
+                            </span>
+                            <span
+                              className={`tabular-nums rounded px-1.5 py-0.5 text-[13px] font-semibold ${
+                                dim.status === "strong"
+                                  ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                                  : dim.status === "partial"
+                                    ? "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]"
+                                    : "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
+                              }`}
+                            >
+                              {dim.score}/{dim.max_score}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
+                            {dim.suggestion}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {intakeTab === "rewrite" && (
+                    <div className="space-y-2">
+                      <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                        {locale === "zh"
+                          ? "结构化重写 JD（可直接微调后替换）"
+                          : "Structured Rewritten JD (editable before applying)"}
+                      </div>
+                      <textarea
+                        rows={7}
+                        value={jdImprovedDraft}
+                        onChange={(e) => setJdImprovedDraft(e.target.value)}
+                        className="w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-2.5 text-[13px] leading-[1.55] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                      />
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJdText(jdImprovedDraft);
+                            toast.success(
+                              locale === "zh" ? "已替换当前 JD" : "Replaced JD text"
+                            );
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[13px] font-medium text-[var(--hp-action-fg)] hover:opacity-90"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{locale === "zh" ? "一键替换 JD" : "Replace JD"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {intakeTab === "checklist" && (
+                    <div className="space-y-2.5">
+                      <div className="space-y-2">
+                        {intakeResult.intake_questions.map((q, idx) => (
+                          <div
+                            key={idx}
+                            className="space-y-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <span className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                                {idx + 1}. {q.question}
+                              </span>
+                              <span className="shrink-0 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
+                                {formatDimensionForFamily(q.dimension, intakeResult.job_family)}
+                              </span>
+                            </div>
+                            <p className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
+                              {q.why_it_matters}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const lines = intakeResult.intake_questions.map(
+                              (q, idx) =>
+                                `${idx + 1}. ${q.question}\n   - ${
+                                  locale === "zh" ? "关联维度" : "Dimension"
+                                }: ${formatDimensionForFamily(q.dimension, intakeResult.job_family)}\n   - ${
+                                  locale === "zh" ? "为什么重要" : "Why it matters"
+                                }: ${q.why_it_matters}`
+                            );
+                            try {
+                              await navigator.clipboard.writeText(lines.join("\n"));
+                              toast.success(
+                                locale === "zh"
+                                  ? "已复制 5 问对齐清单"
+                                  : "Checklist copied"
+                              );
+                            } catch {
+                              toast.error(
+                                locale === "zh"
+                                  ? "无法访问剪贴板"
+                                  : "Clipboard access denied."
+                              );
+                            }
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)]"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>
+                            {locale === "zh" ? "一键复制清单" : "Copy Checklist"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingIntakeTemplate}
+                          onClick={async () => {
+                            setSavingIntakeTemplate(true);
+                            try {
+                              const tpl = await createJobTemplate({
+                                name: `${jobTitle.trim() || "Role"}`.slice(0, 64),
+                                job_title: jobTitle.trim() || "Role",
+                                job_family: intakeResult.job_family as JobFamily,
+                                jd_text: jdImprovedDraft.trim() || jdText.trim(),
+                                weights_json: intakeResult.recommended_weights,
+                              });
+                              setSavedTemplates((prev) => [tpl, ...prev]);
+                              setSelectedTemplateId(tpl.id);
+                              toast.success(
+                                locale === "zh"
+                                  ? "已保存为岗位模板"
+                                  : "Saved as job template"
+                              );
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : locale === "zh"
+                                    ? "保存模板失败"
+                                    : "Failed to save template"
+                              );
+                            } finally {
+                              setSavingIntakeTemplate(false);
+                            }
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[13px] font-medium text-[var(--hp-action-fg)] hover:opacity-90 disabled:opacity-50"
+                        >
+                          {savingIntakeTemplate ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {locale === "zh" ? "保存为岗位模板" : "Save as Template"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

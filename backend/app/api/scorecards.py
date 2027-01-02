@@ -11,19 +11,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import infer_role_category, normalize_role_category
 from app.agent.memory import store_calibration_feedback
-from app.auth.deps import get_current_user, verify_batch_access
+from app.auth.deps import (
+    consume_free_ai_call_quota,
+    get_current_user,
+    resolve_batch_access,
+    resolve_effective_byok_override,
+    verify_batch_access,
+)
 from app.auth.rate_limit import enforce_rate_limit
 from app.db.models import InterviewScorecard, ResumeTask, ScreeningBatch
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingServiceError
 from app.schemas import (
     CalibrationDraftOut,
+    DebriefRequest,
+    DebriefResponse,
     PublicScorecardResponse,
     ScorecardAnswerItem,
     ScorecardListResponse,
     ScorecardOut,
     ScorecardQuestionItem,
 )
+from app.services.audit import record_audit_event
+from app.services.debrief_synthesizer import (
+    build_deterministic_debrief,
+    synthesize_debrief_with_llm,
+)
+from app.services.pii_redactor import blind_candidate_label
 
 router = APIRouter(prefix="/api/v1", tags=["scorecards"])
 public_router = APIRouter(prefix="/api/v1/public/interviews", tags=["public-interviews"])
@@ -530,3 +544,110 @@ async def submit_public_interview_scorecard(
     await db.commit()
     await db.refresh(sc)
     return _to_public_scorecard(sc, task, batch)
+
+
+@router.post("/tasks/{task_id}/debrief", response_model=DebriefResponse)
+async def generate_task_debrief(
+    task_id: UUID,
+    payload: DebriefRequest,
+    request: Request,
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DebriefResponse:
+    row = (
+        await db.execute(
+            select(ResumeTask, ScreeningBatch)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(ResumeTask.id == task_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    task, batch = row
+    ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    can_write = effective_role != "viewer"
+
+    submitted_scs = list(
+        (
+            await db.execute(
+                select(InterviewScorecard)
+                .where(
+                    InterviewScorecard.task_id == task.id,
+                    InterviewScorecard.status == "SUBMITTED",
+                )
+                .order_by(InterviewScorecard.submitted_at.asc(), InterviewScorecard.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not submitted_scs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one submitted interview scorecard is required to generate a debrief.",
+        )
+
+    is_blind = bool(getattr(batch, "blind_mode", False))
+    is_revealed = getattr(batch, "blind_revealed_at", None) is not None
+    should_mask = is_blind and not is_revealed
+    if should_mask:
+        ordered_ids = list(
+            (
+                await db.execute(
+                    select(ResumeTask.id)
+                    .where(ResumeTask.batch_id == batch.id)
+                    .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rank_idx = ordered_ids.index(task.id) + 1 if task.id in ordered_ids else 1
+        candidate_label = blind_candidate_label(rank_idx)
+    else:
+        candidate_label = task.filename
+
+    if not can_write:
+        det = build_deterministic_debrief(
+            task=task,
+            batch=batch,
+            submitted_scorecards=submitted_scs,
+            locale=payload.locale,
+            blind_masked=should_mask,
+            candidate_label=candidate_label,
+        )
+        result = DebriefResponse.model_validate(det)
+    else:
+        await enforce_rate_limit(request, bucket="ai_debrief", max_requests=20, window_seconds=600)
+        byok_override, _src = resolve_effective_byok_override(current_user, ws)
+        if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
+            await db.commit()
+        result = await synthesize_debrief_with_llm(
+            task=task,
+            batch=batch,
+            submitted_scorecards=submitted_scs,
+            locale=payload.locale,
+            blind_masked=should_mask,
+            candidate_label=candidate_label,
+            byok_override=byok_override,
+        )
+
+    ws_id = getattr(batch, "workspace_id", None)
+    if ws_id is not None:
+        record_audit_event(
+            db,
+            workspace_id=ws_id,
+            actor=current_user,
+            action="task.debrief_generated",
+            target_type="task",
+            target_id=task.id,
+            summary=f"Generated hiring debrief for {candidate_label}",
+            metadata={
+                "round_count": result.metrics.round_count,
+                "has_disagreement": result.metrics.has_disagreement,
+                "recommended_decision": result.recommended_decision,
+            },
+        )
+        await db.commit()
+
+    return result

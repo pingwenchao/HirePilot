@@ -395,12 +395,52 @@ class PublicShareBatchOut(BaseModel):
     tasks: list[PublicShareTaskOut] = []
 
 
+class RecommendationReportRequest(BaseModel):
+    locale: Literal["en", "zh"] = "en"
+    audience: Literal["hiring_manager", "executive", "client"] = "hiring_manager"
+    include_interview_guide: bool = True
+
+
+class RecommendationHighlightItem(BaseModel):
+    point: str
+    evidence_quote: str
+    verified: bool = True
+    dimension: str = "project_depth"
+
+
+class RecommendationRiskItem(BaseModel):
+    point: str
+    severity: Literal["medium", "high"] = "medium"
+    verification_question: str
+
+
+class RecommendationReportResponse(BaseModel):
+    task_id: UUID
+    candidate_label: str
+    job_title: str
+    job_family: str = "engineering"
+    overall_score: float | None = None
+    tier: Literal["S", "A", "B", "C"]
+    audience: Literal["hiring_manager", "executive", "client"] = "hiring_manager"
+    locale: Literal["en", "zh"] = "en"
+    headline: str
+    fit_verdict: Literal["STRONG_RECOMMEND", "RECOMMEND", "CONDITIONAL", "HOLD"]
+    highlights: list[RecommendationHighlightItem]
+    risks_and_checks: list[RecommendationRiskItem]
+    interview_focus: list[str]
+    markdown_report: str
+    blind_masked: bool = False
+    model_used: str = "deterministic-grounded"
+    degraded: bool = False
+
+
 class PublicShareResponse(BaseModel):
     kind: str  # "batch" | "task"
     created_at: datetime
     expires_at: datetime | None = None
     batch: PublicShareBatchOut
     task: PublicShareTaskOut | None = None
+    one_pager: RecommendationReportResponse | None = None
 
 
 class WorkspaceByokOut(BaseModel):
@@ -880,3 +920,71 @@ class NLQueryResponse(BaseModel):
     total: int
     items: list[SemanticCandidateHit]
     suggested_actions: list[SuggestedActionItem] = []
+
+
+class IntakeCopilotRequest(BaseModel):
+    job_title: str = Field(..., min_length=2, max_length=128)
+    jd_text: str = Field(..., min_length=10, max_length=12000)
+    job_family: str | None = Field(default=None, max_length=32)
+    locale: Literal["en", "zh"] = "en"
+
+
+class IntakeLintSummaryOut(BaseModel):
+    score: int
+    dimensions: list[JdLintDimensionOut]
+    issues: list[str]
+    strengths: list[str]
+
+
+class IntakeQuestionItem(BaseModel):
+    question: str
+    dimension: Literal["experience", "project_depth", "impact", "originality"]
+    why_it_matters: str
+
+
+class IntakeCopilotResponse(BaseModel):
+    job_family: str
+    lint_summary: IntakeLintSummaryOut
+    rewritten_jd: str
+    intake_questions: list[IntakeQuestionItem]
+    recommended_weights: dict[str, int]
+    weight_rationale: str
+    model_used: str = "deterministic-intake"
+    degraded: bool = False
+
+
+class DebriefRequest(BaseModel):
+    locale: Literal["en", "zh"] = "en"
+
+
+class DebriefMetricsOut(BaseModel):
+    round_count: int
+    ai_score: float | None = None
+    avg_interviewer_score: float
+    score_spread: float
+    ai_vs_human_delta: float | None = None
+    verdict_counts: dict[str, int]
+    has_disagreement: bool
+
+
+class DebriefCalibrationSuggestion(BaseModel):
+    should_calibrate: bool
+    original_score: float | None = None
+    adjusted_score: float | None = None
+    reason: str = ""
+
+
+class DebriefResponse(BaseModel):
+    task_id: UUID
+    candidate_label: str
+    metrics: DebriefMetricsOut
+    consensus_points: list[str]
+    divergence_points: list[str]
+    unresolved_risks: list[str]
+    recommended_decision: Literal["OFFER", "EXTRA_ROUND", "HOLD", "REJECT"]
+    decision_rationale: str
+    suggested_calibration_rule: DebriefCalibrationSuggestion
+    markdown_debrief: str
+    blind_masked: bool = False
+    model_used: str = "deterministic-debrief"
+    degraded: bool = False

@@ -386,6 +386,7 @@ export interface PublicShareResponse {
     tasks: PublicShareTask[];
   };
   task: PublicShareTask | null;
+  one_pager?: RecommendationReportResponse | null;
 }
 
 export interface AgentTraceRagHit {
@@ -854,9 +855,13 @@ export async function deleteShareLink(shareId: string): Promise<void> {
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to revoke share link"));
 }
 
-export async function getPublicShare(token: string): Promise<PublicShareResponse> {
+export async function getPublicShare(
+  token: string,
+  locale?: "en" | "zh"
+): Promise<PublicShareResponse> {
+  const qs = locale ? `?locale=${encodeURIComponent(locale)}` : "";
   const res = await apiFetch(
-    `/api/v1/public/shares/${encodeURIComponent(token)}`,
+    `/api/v1/public/shares/${encodeURIComponent(token)}${qs}`,
     {},
     { skipAuth: true, emitUnauthorized: false }
   );
@@ -2034,5 +2039,140 @@ export async function nlQueryCandidates(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, "Failed to query candidates"));
+  return res.json();
+}
+
+export type RecommendationAudience = "hiring_manager" | "executive" | "client";
+
+export interface RecommendationHighlight {
+  point: string;
+  evidence_quote: string;
+  verified: boolean;
+  dimension: string;
+}
+
+export interface RecommendationRisk {
+  point: string;
+  severity: "medium" | "high";
+  verification_question: string;
+}
+
+export interface RecommendationReportResponse {
+  task_id: string;
+  candidate_label: string;
+  job_title: string;
+  job_family: string;
+  overall_score: number | null;
+  tier: "S" | "A" | "B" | "C";
+  audience: RecommendationAudience;
+  locale: "en" | "zh";
+  headline: string;
+  fit_verdict: "STRONG_RECOMMEND" | "RECOMMEND" | "CONDITIONAL" | "HOLD";
+  highlights: RecommendationHighlight[];
+  risks_and_checks: RecommendationRisk[];
+  interview_focus: string[];
+  markdown_report: string;
+  blind_masked: boolean;
+  model_used: string;
+  degraded: boolean;
+}
+
+export async function generateTaskRecommendationReport(
+  taskId: string,
+  payload: {
+    locale: "en" | "zh";
+    audience: RecommendationAudience;
+    include_interview_guide: boolean;
+  }
+): Promise<RecommendationReportResponse> {
+  const res = await apiFetch(`/api/v1/tasks/${encodeURIComponent(taskId)}/recommendation-report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to generate recommendation one-pager");
+  return res.json();
+}
+
+export interface IntakeQuestionItem {
+  question: string;
+  dimension: "experience" | "project_depth" | "impact" | "originality";
+  why_it_matters: string;
+}
+
+export interface IntakeCopilotResponse {
+  job_family: string;
+  lint_summary: {
+    score: number;
+    dimensions: JdLintDimension[];
+    issues: string[];
+    strengths: string[];
+  };
+  rewritten_jd: string;
+  intake_questions: IntakeQuestionItem[];
+  recommended_weights: CustomWeights;
+  weight_rationale: string;
+  model_used: string;
+  degraded: boolean;
+}
+
+export async function runIntakeCopilot(payload: {
+  job_title: string;
+  jd_text: string;
+  job_family?: string | null;
+  locale: "en" | "zh";
+}): Promise<IntakeCopilotResponse> {
+  const res = await apiFetch("/api/v1/batches/intake-copilot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to run Hiring Intake Copilot");
+  return res.json();
+}
+
+export interface DebriefMetrics {
+  round_count: number;
+  ai_score: number | null;
+  avg_interviewer_score: number;
+  score_spread: number;
+  ai_vs_human_delta: number | null;
+  verdict_counts: Record<string, number>;
+  has_disagreement: boolean;
+}
+
+export interface DebriefCalibrationSuggestion {
+  should_calibrate: boolean;
+  original_score: number | null;
+  adjusted_score: number | null;
+  reason: string;
+}
+
+export interface DebriefResponse {
+  task_id: string;
+  candidate_label: string;
+  metrics: DebriefMetrics;
+  consensus_points: string[];
+  divergence_points: string[];
+  unresolved_risks: string[];
+  recommended_decision: "OFFER" | "EXTRA_ROUND" | "HOLD" | "REJECT";
+  decision_rationale: string;
+  suggested_calibration_rule: DebriefCalibrationSuggestion;
+  markdown_debrief: string;
+  blind_masked: boolean;
+  model_used: string;
+  degraded: boolean;
+}
+
+export async function generateTaskDebrief(
+  taskId: string,
+  locale: "en" | "zh"
+): Promise<DebriefResponse> {
+  const res = await apiFetch(`/api/v1/tasks/${encodeURIComponent(taskId)}/debrief`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ locale }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to generate hiring debrief");
   return res.json();
 }

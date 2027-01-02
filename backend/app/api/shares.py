@@ -1,6 +1,6 @@
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -10,16 +10,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ActiveScope, get_active_scope, get_current_user, verify_batch_access
 from app.auth.rate_limit import enforce_rate_limit
-from app.db.models import ResumeTask, ScreeningBatch, ShareLink, User, WorkspaceMember
+from app.db.models import (
+    InterviewScorecard,
+    ResumeTask,
+    ScreeningBatch,
+    ShareLink,
+    User,
+    WorkspaceMember,
+)
 from app.db.session import get_db
 from app.schemas import (
     PublicShareBatchOut,
     PublicShareResponse,
     PublicShareTaskOut,
+    RecommendationReportResponse,
     ShareLinkListResponse,
     ShareLinkOut,
 )
 from app.services.pii_redactor import blind_candidate_label
+from app.services.recommendation_report import build_deterministic_recommendation_report
 
 router = APIRouter(prefix="/api/v1/shares", tags=["shares"])
 public_router = APIRouter(prefix="/api/v1/public/shares", tags=["public-shares"])
@@ -242,6 +251,7 @@ async def resolve_public_share(
     token: str,
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
+    locale: Annotated[Literal["en", "zh"], Query()] = "en",
 ) -> PublicShareResponse:
     await enforce_rate_limit(request, bucket="public_share", max_requests=60, window_seconds=600)
     share = (
@@ -275,6 +285,37 @@ async def resolve_public_share(
         pub_task = _to_public_task(task)
         if mask_blind:
             pub_task = pub_task.model_copy(update={"filename": blind_candidate_label(1)})
+        raw_scs = (
+            (
+                await db.execute(
+                    select(InterviewScorecard)
+                    .where(
+                        InterviewScorecard.task_id == task.id,
+                        InterviewScorecard.status == "SUBMITTED",
+                    )
+                    .order_by(InterviewScorecard.submitted_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        submitted_scs = (
+            [sc for sc in raw_scs if getattr(sc, "status", None) == "SUBMITTED"]
+            if isinstance(raw_scs, (list, tuple))
+            else []
+        )
+        one_pager_dict = build_deterministic_recommendation_report(
+            task=task,
+            batch=batch,
+            scorecards=submitted_scs,
+            locale=locale,
+            audience="executive",
+            include_interview_guide=True,
+            blind_masked=mask_blind,
+            candidate_label=pub_task.filename,
+            include_reviewer_notes=False,
+        )
+        one_pager = RecommendationReportResponse.model_validate(one_pager_dict)
         return PublicShareResponse(
             kind="task",
             created_at=share.created_at,
@@ -296,6 +337,7 @@ async def resolve_public_share(
                 tasks=[pub_task],
             ),
             task=pub_task,
+            one_pager=one_pager,
         )
 
     tasks = (

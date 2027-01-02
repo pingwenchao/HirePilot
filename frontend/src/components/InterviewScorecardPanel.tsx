@@ -15,13 +15,16 @@ import {
 import { useToast } from "@/components/ToastProvider";
 import {
   CopilotQuestion,
+  DebriefResponse,
   InterviewScorecardItem,
   ScorecardQuestionItem,
   TaskDetail,
   applyScorecardCalibration,
   createTaskScorecard,
   deleteTaskScorecard,
+  generateTaskDebrief,
   listTaskScorecards,
+  submitTaskFeedback,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
@@ -76,6 +79,10 @@ export function InterviewScorecardPanel({
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [draftScores, setDraftScores] = useState<Record<string, string>>({});
   const [draftReasons, setDraftReasons] = useState<Record<string, string>>({});
+  const [debrief, setDebrief] = useState<DebriefResponse | null>(null);
+  const [debriefLoading, setDebriefLoading] = useState(false);
+  const [debriefCalSaving, setDebriefCalSaving] = useState(false);
+  const [debriefCalSaved, setDebriefCalSaved] = useState(false);
 
   const loadScorecards = useCallback(async () => {
     setLoading(true);
@@ -190,6 +197,86 @@ export function InterviewScorecardPanel({
     }
   };
 
+  const submittedCards = cards.filter((c) => c.status === "SUBMITTED");
+
+  const handleGenerateDebrief = async () => {
+    setDebriefLoading(true);
+    setDebriefCalSaved(false);
+    try {
+      const res = await generateTaskDebrief(task.id, locale);
+      setDebrief(res);
+      toast.success(isZh ? "已生成面试合议总结" : "Hiring debrief generated");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? "生成合议总结失败"
+            : "Failed to generate debrief"
+      );
+    } finally {
+      setDebriefLoading(false);
+    }
+  };
+
+  const handleCopyDebrief = async () => {
+    if (!debrief?.markdown_debrief) return;
+    try {
+      await navigator.clipboard.writeText(debrief.markdown_debrief);
+      toast.success(isZh ? "已复制 Markdown 纪要" : "Debrief Markdown copied");
+    } catch {
+      toast.error(isZh ? "无法访问剪贴板" : "Clipboard access denied.");
+    }
+  };
+
+  const handleSaveDebriefCalibration = async () => {
+    const sug = debrief?.suggested_calibration_rule;
+    if (!sug || !sug.should_calibrate || sug.adjusted_score === null || !sug.reason) return;
+    setDebriefCalSaving(true);
+    try {
+      await submitTaskFeedback(task.id, sug.adjusted_score, sug.reason);
+      setDebriefCalSaved(true);
+      toast.success(isZh ? "已沉淀校准规则到记忆库" : "Saved to Calibration Memory");
+      onCalibrationApplied();
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? "沉淀校准规则失败"
+            : "Failed to save calibration rule"
+      );
+    } finally {
+      setDebriefCalSaving(false);
+    }
+  };
+
+  const decisionMeta: Record<
+    DebriefResponse["recommended_decision"],
+    { zh: string; en: string; cls: string }
+  > = {
+    OFFER: {
+      zh: "建议发 Offer",
+      en: "Extend Offer",
+      cls: "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]",
+    },
+    EXTRA_ROUND: {
+      zh: "建议加面消歧",
+      en: "Add Calibration Round",
+      cls: "bg-[var(--hp-warn-bg)] text-[var(--hp-warn-fg)]",
+    },
+    HOLD: {
+      zh: "暂缓观察",
+      en: "Hold",
+      cls: "bg-[var(--hp-bg-subtle)] text-[var(--hp-text-secondary)]",
+    },
+    REJECT: {
+      zh: "建议淘汰",
+      en: "Pass / Reject",
+      cls: "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]",
+    },
+  };
+
   return (
     <div className="space-y-4">
       {/* Create Scorecard Card */}
@@ -243,6 +330,199 @@ export function InterviewScorecardPanel({
           </div>
         )}
       </div>
+
+      {/* Multi-Round Hiring Debrief Synthesizer (#20) */}
+      {submittedCards.length >= 1 && (
+        <div className="space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Brain className="h-4 w-4 text-[var(--hp-accent)]" />
+                <span className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                  {isZh ? "面试合议总结" : "Hiring Debrief"}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[13px] font-medium ${
+                    submittedCards.length >= 2
+                      ? "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
+                      : "bg-[var(--hp-bg-subtle)] text-[var(--hp-text-secondary)]"
+                  }`}
+                >
+                  {submittedCards.length >= 2
+                    ? isZh
+                      ? `${submittedCards.length} 轮可合议`
+                      : `${submittedCards.length} rounds ready`
+                    : isZh
+                      ? "已提交 1 轮"
+                      : "1 round submitted"}
+                </span>
+              </div>
+              <p className="text-[13px] leading-[1.5] text-[var(--hp-text-secondary)]">
+                {isZh
+                  ? "所有均分、极差与 AI-人类偏差均由后端精确计算，自动提炼共识点、分歧点与未解决风险。"
+                  : "Averages, spread, and AI-vs-human deltas are deterministically computed to highlight consensus, divergence, and risks."}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={debriefLoading}
+              onClick={handleGenerateDebrief}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[13px] font-medium text-white transition hover:opacity-95 disabled:opacity-50"
+            >
+              {debriefLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Brain className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {debrief
+                  ? isZh
+                    ? "重新合议"
+                    : "Re-synthesize"
+                  : isZh
+                    ? "生成合议总结"
+                    : "Generate Debrief"}
+              </span>
+            </button>
+          </div>
+
+          {debrief && (
+            <div className="space-y-3 border-t border-[var(--hp-border-subtle)] pt-3">
+              {/* Deterministic Metrics Strip */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg bg-[var(--hp-bg-canvas)] p-2.5">
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "AI 初筛分" : "AI Score"}
+                  </div>
+                  <div className="tabular-nums text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {debrief.metrics.ai_score !== null ? debrief.metrics.ai_score.toFixed(1) : "-"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[var(--hp-bg-canvas)] p-2.5">
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "面试官均分" : "Human Avg"}
+                  </div>
+                  <div className="tabular-nums text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {debrief.metrics.avg_interviewer_score.toFixed(1)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[var(--hp-bg-canvas)] p-2.5">
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "评分极差" : "Spread"}
+                  </div>
+                  <div className="tabular-nums text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {debrief.metrics.score_spread.toFixed(1)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[var(--hp-bg-canvas)] p-2.5">
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "偏差 (人-AI)" : "Delta (H-AI)"}
+                  </div>
+                  <div className="tabular-nums text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {debrief.metrics.ai_vs_human_delta !== null
+                      ? `${debrief.metrics.ai_vs_human_delta >= 0 ? "+" : ""}${debrief.metrics.ai_vs_human_delta.toFixed(1)}`
+                      : "-"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Disagreement Alert & Decision Pill */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--hp-bg-canvas)] px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[13px] font-semibold ${decisionMeta[debrief.recommended_decision].cls}`}
+                  >
+                    {isZh
+                      ? decisionMeta[debrief.recommended_decision].zh
+                      : decisionMeta[debrief.recommended_decision].en}
+                  </span>
+                  {debrief.metrics.has_disagreement && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>{isZh ? "检测到显著分歧" : "Disagreement Alert"}</span>
+                    </span>
+                  )}
+                </div>
+                <span className="text-[13px] text-[var(--hp-text-secondary)]">
+                  {debrief.decision_rationale}
+                </span>
+              </div>
+
+              {/* 3-column Consensus / Divergence / Risks */}
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <div className="space-y-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-3">
+                  <div className="text-[13px] font-semibold text-[var(--hp-success-fg)]">
+                    {isZh ? "共识点" : "Consensus"}
+                  </div>
+                  <ul className="space-y-1 text-[13px] leading-[1.45] text-[var(--hp-text-primary)]">
+                    {debrief.consensus_points.map((pt, i) => (
+                      <li key={i}>• {pt}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="space-y-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-3">
+                  <div className="text-[13px] font-semibold text-[var(--hp-warn-fg)]">
+                    {isZh ? "分歧点" : "Divergence"}
+                  </div>
+                  <ul className="space-y-1 text-[13px] leading-[1.45] text-[var(--hp-text-primary)]">
+                    {debrief.divergence_points.map((pt, i) => (
+                      <li key={i}>• {pt}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="space-y-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-3">
+                  <div className="text-[13px] font-semibold text-[var(--hp-danger-fg)]">
+                    {isZh ? "未解决风险" : "Unresolved Risks"}
+                  </div>
+                  <ul className="space-y-1 text-[13px] leading-[1.45] text-[var(--hp-text-primary)]">
+                    {debrief.unresolved_risks.map((pt, i) => (
+                      <li key={i}>• {pt}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {debrief.suggested_calibration_rule.should_calibrate &&
+                  canWrite &&
+                  !debriefCalSaved && (
+                    <button
+                      type="button"
+                      disabled={debriefCalSaving}
+                      onClick={handleSaveDebriefCalibration}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[13px] font-medium text-[var(--hp-action-fg)] transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      {debriefCalSaving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Brain className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isZh ? "一键沉淀校准规则" : "Save Calibration Rule"}
+                      </span>
+                    </button>
+                  )}
+                {debriefCalSaved && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-success-bg)] px-2.5 py-1 text-[13px] font-medium text-[var(--hp-success-fg)]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>{isZh ? "已写入校准记忆" : "Calibration saved"}</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyDebrief}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{isZh ? "复制 Markdown 纪要" : "Copy Debrief Markdown"}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Scorecard List */}
       {loading ? (

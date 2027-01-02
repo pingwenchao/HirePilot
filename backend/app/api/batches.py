@@ -78,6 +78,8 @@ from app.schemas import (
     ExecutiveBriefResponse,
     ImportCandidatesRequest,
     ImportCandidatesResponse,
+    IntakeCopilotRequest,
+    IntakeCopilotResponse,
     JdLintDimensionOut,
     JdLintRequest,
     JdLintResponse,
@@ -88,6 +90,7 @@ from app.schemas import (
 )
 from app.services.audit import record_audit_event
 from app.services.bidirectional_match import safe_embed_jd, suggest_dormant_candidates
+from app.services.intake_copilot import run_intake_copilot_with_llm
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 from app.services.storage import (
     StagedUpload,
@@ -2165,6 +2168,40 @@ async def lint_batch_jd(
         improved_jd=improved,
         model_used=res.model_used,
         degraded=res.degraded,
+    )
+
+
+@router.post("/intake-copilot", response_model=IntakeCopilotResponse)
+async def run_batch_intake_copilot(
+    payload: IntakeCopilotRequest,
+    request: Request,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> IntakeCopilotResponse:
+    await enforce_rate_limit(request, bucket="ai_intake", max_requests=20, window_seconds=600)
+    require_scope_write(scope)
+
+    resolved_family = normalize_job_family(
+        payload.job_family, job_title=payload.job_title, jd_text=payload.jd_text
+    )
+    lint_dict = _analyze_jd_heuristic(
+        payload.job_title.strip(),
+        payload.jd_text.strip(),
+        payload.locale,
+        job_family=resolved_family,
+    )
+
+    byok_override, _src = resolve_effective_byok_override(scope.user, scope.workspace)
+    if await consume_free_ai_call_quota(db, scope.user, 1, workspace=scope.workspace):
+        await db.commit()
+
+    return await run_intake_copilot_with_llm(
+        job_title=payload.job_title.strip(),
+        jd_text=payload.jd_text.strip(),
+        job_family=resolved_family,
+        locale=payload.locale,
+        lint_dict=lint_dict,
+        byok_override=byok_override,
     )
 
 

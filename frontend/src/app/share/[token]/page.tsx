@@ -10,10 +10,12 @@ import {
   Eye,
   HelpCircle,
   Lock,
+  Printer,
   Quote,
   ShieldCheck,
   X,
 } from "lucide-react";
+import { OnePagerSheet } from "@/components/CandidateOnePagerModal";
 import { TableSkeleton } from "@/components/Skeletons";
 import { PublicShareResponse, PublicShareTask, getPublicShare } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -201,25 +203,28 @@ function PublicTaskReport({
 export default function PublicSharePage() {
   const params = useParams<{ token: string }>();
   const token = params.token;
-  const { t, formatPipelineStage, formatTier } = useI18n();
+  const { locale, t, formatPipelineStage, formatTier } = useI18n();
+  const isZh = locale === "zh";
 
   const [data, setData] = useState<PublicShareResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<PublicShareTask | null>(null);
+  const [taskViewMode, setTaskViewMode] = useState<"one_pager" | "full">("one_pager");
 
   useEffect(() => {
     setLoading(true);
-    getPublicShare(token)
+    getPublicShare(token, locale)
       .then((res) => {
         setData(res);
         setSelectedTask(res.task);
+        setTaskViewMode(res.one_pager ? "one_pager" : "full");
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "Share link unavailable.");
       })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, locale]);
 
   if (loading) {
     return <TableSkeleton rows={5} />;
@@ -270,7 +275,53 @@ export default function PublicSharePage() {
       </div>
 
       {data.kind === "task" && data.task ? (
-        <PublicTaskReport task={data.task} />
+        <div className="space-y-4">
+          {data.one_pager && (
+            <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+              <div className="inline-flex rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTaskViewMode("one_pager")}
+                  className={`rounded-md px-3 py-1 text-[13px] font-medium transition ${
+                    taskViewMode === "one_pager"
+                      ? "bg-[var(--hp-action-bg)] text-[var(--hp-action-fg)]"
+                      : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                  }`}
+                >
+                  {isZh ? "推荐一页纸" : "One-Pager"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTaskViewMode("full")}
+                  className={`rounded-md px-3 py-1 text-[13px] font-medium transition ${
+                    taskViewMode === "full"
+                      ? "bg-[var(--hp-action-bg)] text-[var(--hp-action-fg)]"
+                      : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                  }`}
+                >
+                  {isZh ? "详细评估报告" : "Full Breakdown"}
+                </button>
+              </div>
+
+              {taskViewMode === "one_pager" && (
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>{isZh ? "打印 / 导出 PDF" : "Print / Save PDF"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {taskViewMode === "one_pager" && data.one_pager ? (
+            <OnePagerSheet report={data.one_pager} />
+          ) : (
+            <PublicTaskReport task={data.task} />
+          )}
+        </div>
       ) : (
         <div className="space-y-6">
           {/* Mobile Cards */}

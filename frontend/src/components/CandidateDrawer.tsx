@@ -31,6 +31,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { CandidateOnePagerModal } from "@/components/CandidateOnePagerModal";
 import { InterviewScorecardPanel } from "@/components/InterviewScorecardPanel";
 import { RoleMatchPanel } from "@/components/RoleMatchPanel";
 import { ShareModal } from "@/components/ShareModal";
@@ -337,6 +338,7 @@ export function CandidateDrawer({
   const [rerunning, setRerunning] = useState(false);
   const [pdfResourceToken, setPdfResourceToken] = useState<string | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showOnePagerModal, setShowOnePagerModal] = useState(false);
 
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
@@ -473,7 +475,7 @@ export function CandidateDrawer({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showShareModal) return;
+      if (showShareModal || showOnePagerModal) return;
       if (e.key === "Escape") {
         onClose();
         return;
@@ -492,7 +494,7 @@ export function CandidateDrawer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, onPrev, onNext, showShareModal]);
+  }, [onClose, onPrev, onNext, showShareModal, showOnePagerModal]);
 
   useEffect(() => {
     if (activeQuote && resumeTab === "full") {
@@ -917,6 +919,17 @@ export function CandidateDrawer({
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {task && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setShowOnePagerModal(true)}
+                  aria-label={locale === "zh" ? "推荐一页纸" : "One-Pager"}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--hp-accent)]/35 bg-[var(--hp-accent-soft)] px-2.5 sm:px-3 text-[13px] leading-[1.4] font-medium text-[var(--hp-accent)] transition hover:opacity-90"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {locale === "zh" ? "推荐一页纸" : "One-Pager"}
+                  </span>
+                </button>
                 {canWrite && (
                   <>
                     <button
@@ -2211,12 +2224,24 @@ export function CandidateDrawer({
       </div>
 
       {task && (
-        <ShareModal
-          open={showShareModal}
-          batchId={task.batch_id}
-          taskId={task.id}
-          onClose={() => setShowShareModal(false)}
-        />
+        <>
+          <CandidateOnePagerModal
+            open={showOnePagerModal}
+            taskId={task.id}
+            canWrite={canWrite}
+            onClose={() => setShowOnePagerModal(false)}
+            onOpenShare={() => {
+              setShowOnePagerModal(false);
+              setShowShareModal(true);
+            }}
+          />
+          <ShareModal
+            open={showShareModal}
+            batchId={task.batch_id}
+            taskId={task.id}
+            onClose={() => setShowShareModal(false)}
+          />
+        </>
       )}
     </div>
   );

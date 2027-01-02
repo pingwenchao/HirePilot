@@ -155,3 +155,47 @@ html.dark mark.evidence-highlight {
     transition: none !important;
   }
 }
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .hp-one-pager-sheet,
+  .hp-one-pager-sheet * {
+    visibility: visible;
+  }
+
+  .hp-one-pager-sheet {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    max-width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .hp-one-pager-sheet .print-muted {
+    color: #4b5563 !important;
+  }
+
+  .hp-one-pager-sheet .print-card {
+    background: #f9fafb !important;
+    border-color: #e5e7eb !important;
+  }
+}

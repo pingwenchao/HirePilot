@@ -33,6 +33,7 @@ from app.auth.deps import (
 from app.auth.rate_limit import enforce_rate_limit
 from app.config import get_settings
 from app.db.models import (
+    InterviewScorecard,
     ResumeTask,
     ScreeningBatch,
     TaskComment,
@@ -50,6 +51,8 @@ from app.schemas import (
     CopilotResponse,
     DraftMessageRequest,
     DraftMessageResponse,
+    RecommendationReportRequest,
+    RecommendationReportResponse,
     StageUpdateResponse,
     TalentPoolItem,
     TalentPoolListResponse,
@@ -65,6 +68,10 @@ from app.services.pii_redactor import (
     blind_candidate_label,
     redact_parsed_sections,
     redact_pii_text,
+)
+from app.services.recommendation_report import (
+    build_deterministic_recommendation_report,
+    generate_recommendation_report_with_llm,
 )
 from app.services.storage import sanitize_filename
 
@@ -1242,3 +1249,92 @@ async def delete_task_comment(
     await db.delete(comment)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{task_id}/recommendation-report", response_model=RecommendationReportResponse)
+async def generate_task_recommendation_report(
+    task_id: UUID,
+    payload: RecommendationReportRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RecommendationReportResponse:
+    row = (
+        await db.execute(
+            select(ResumeTask, ScreeningBatch)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(ResumeTask.id == task_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    task, batch = row
+    ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    can_write = effective_role != "viewer"
+
+    is_blind = bool(getattr(batch, "blind_mode", False))
+    is_revealed = getattr(batch, "blind_revealed_at", None) is not None
+    should_mask = is_blind and not is_revealed
+    if should_mask:
+        ordered_ids = list(
+            (
+                await db.execute(
+                    select(ResumeTask.id)
+                    .where(ResumeTask.batch_id == batch.id)
+                    .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rank_idx = ordered_ids.index(task.id) + 1 if task.id in ordered_ids else 1
+        candidate_label = blind_candidate_label(rank_idx)
+    else:
+        candidate_label = task.filename
+
+    submitted_scs = list(
+        (
+            await db.execute(
+                select(InterviewScorecard)
+                .where(
+                    InterviewScorecard.task_id == task.id,
+                    InterviewScorecard.status == "SUBMITTED",
+                )
+                .order_by(InterviewScorecard.submitted_at.asc(), InterviewScorecard.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    if not can_write:
+        det = build_deterministic_recommendation_report(
+            task=task,
+            batch=batch,
+            scorecards=submitted_scs,
+            locale=payload.locale,
+            audience=payload.audience,
+            include_interview_guide=payload.include_interview_guide,
+            blind_masked=should_mask,
+            candidate_label=candidate_label,
+            include_reviewer_notes=True,
+        )
+        return RecommendationReportResponse.model_validate(det)
+
+    await enforce_rate_limit(request, bucket="ai_one_pager", max_requests=20, window_seconds=600)
+    byok_override, _src = resolve_effective_byok_override(current_user, ws)
+    if await consume_free_ai_call_quota(db, current_user, 1, workspace=ws):
+        await db.commit()
+
+    return await generate_recommendation_report_with_llm(
+        task=task,
+        batch=batch,
+        scorecards=submitted_scs,
+        locale=payload.locale,
+        audience=payload.audience,
+        include_interview_guide=payload.include_interview_guide,
+        blind_masked=should_mask,
+        candidate_label=candidate_label,
+        byok_override=byok_override,
+        include_reviewer_notes=True,
+    )
