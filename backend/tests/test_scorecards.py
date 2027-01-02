@@ -124,7 +124,13 @@ async def test_create_list_and_rbac_scorecards(monkeypatch: pytest.MonkeyPatch) 
             raise HTTPException(status_code=404, detail="Not found")
         return SimpleNamespace(id=ws_id)
 
+    async def fake_resolve(db, b, user, require_write=False):
+        ws = await fake_verify(db, b, user, require_write=require_write)
+        role = "viewer" if user.id == viewer_id else "owner"
+        return ws, role
+
     monkeypatch.setattr(scorecards_api, "verify_batch_access", fake_verify)
+    monkeypatch.setattr(scorecards_api, "resolve_batch_access", fake_resolve)
 
     def _add(obj):
         obj.id = uuid4()
