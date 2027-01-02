@@ -41,7 +41,8 @@ def append_stage_transition(
     if from_stage == to_stage:
         return
     ts = now or datetime.now(UTC)
-    existing = list(task.stage_history_json) if isinstance(task.stage_history_json, list) else []
+    raw_history = getattr(task, "stage_history_json", None)
+    existing = list(raw_history) if isinstance(raw_history, list) else []
     existing.append(
         {
             "from": from_stage,
