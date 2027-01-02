@@ -1,5 +1,6 @@
 import asyncio
 import codecs
+import csv
 import hashlib
 import io
 import json
@@ -48,6 +49,7 @@ from app.auth.deps import (
     get_current_user,
     get_user_from_header_or_resource_token,
     get_user_quota,
+    require_pat_scope,
     require_scope_write,
     resolve_batch_access,
     resolve_effective_byok_override,
@@ -95,8 +97,13 @@ from app.services.candidate_identity import (
     mark_profile_rejected_cooldown,
 )
 from app.services.intake_copilot import run_intake_copilot_with_llm
-from app.services.pii_redactor import blind_candidate_label, redact_pii_text
+from app.services.pii_redactor import (
+    blind_candidate_label,
+    redact_contact_pii_text,
+    redact_pii_text,
+)
 from app.services.recruiting_ops import append_stage_transition
+from app.services.retention import normalize_governance_policy
 from app.services.storage import (
     StagedUpload,
     compute_sha256,
@@ -342,6 +349,7 @@ async def list_batches(
     q: Annotated[str | None, Query()] = None,
     status_filter: Annotated[str | None, Query(alias="status")] = None,
 ) -> BatchListResponse:
+    require_pat_scope(scope, "batches:read")
     stmt = select(ScreeningBatch)
     if scope.workspace_id is not None:
         stmt = stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
@@ -763,6 +771,7 @@ async def create_batch(
     job_family: Annotated[str | None, Form()] = None,
     source_channel: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
+    require_pat_scope(scope, "batches:write")
     require_scope_write(scope)
     initial_rubric = _parse_custom_weights(weights_json)
     clean_title = job_title.strip()
@@ -1422,7 +1431,17 @@ async def get_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BatchDetailResponse:
     batch = await db.get(ScreeningBatch, batch_id)
-    _ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    require_pat_scope(current_user, "batches:read")
+    ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    gov_policy = normalize_governance_policy(
+        getattr(ws, "governance_policy_json", None) if ws is not None else None
+    )
+    allow_csv_export = (
+        ws is None or effective_role == "owner" or bool(gov_policy["allow_member_csv_export"])
+    )
+    dlp_pii_masked = (
+        ws is not None and effective_role != "owner" and bool(gov_policy["mask_pii_for_members"])
+    )
 
     result = await db.execute(
         select(ResumeTask)
@@ -1455,6 +1474,17 @@ async def get_batch(
         )
         if should_mask:
             ts = ts.model_copy(update={"filename": blind_candidate_label(idx)})
+        elif dlp_pii_masked:
+            ts = ts.model_copy(
+                update={
+                    "filename": redact_contact_pii_text(ts.filename),
+                    "reviewer_notes": (
+                        redact_contact_pii_text(ts.reviewer_notes)
+                        if isinstance(ts.reviewer_notes, str)
+                        else ts.reviewer_notes
+                    ),
+                }
+            )
         task_summaries.append(ts)
 
     return BatchDetailResponse(
@@ -1473,6 +1503,8 @@ async def get_batch(
         blind_mode=is_blind,
         blind_feedback_mode=bool(getattr(batch, "blind_feedback_mode", False)),
         blind_revealed=is_revealed,
+        allow_csv_export=allow_csv_export,
+        dlp_pii_masked=dlp_pii_masked,
         status=batch.status,
         total_files=batch.total_files,
         completed_files=batch.completed_files,
@@ -1484,6 +1516,97 @@ async def get_batch(
         created_at=batch.created_at,
         updated_at=batch.updated_at,
         tasks=task_summaries,
+    )
+
+
+@router.get("/{batch_id}/export-csv")
+async def export_batch_csv(
+    batch_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    require_pat_scope(current_user, "batches:read")
+    batch = await db.get(ScreeningBatch, batch_id)
+    ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    gov_policy = normalize_governance_policy(
+        getattr(ws, "governance_policy_json", None) if ws is not None else None
+    )
+    if ws is not None and effective_role != "owner" and not gov_policy["allow_member_csv_export"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSV export is disabled for non-owner members by workspace DLP policy.",
+        )
+
+    tasks = list(
+        (
+            await db.execute(
+                select(ResumeTask)
+                .where(ResumeTask.batch_id == batch_id)
+                .order_by(desc(ResumeTask.final_score).nulls_last(), ResumeTask.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    is_blind = bool(getattr(batch, "blind_mode", False)) and (
+        getattr(batch, "blind_revealed_at", None) is None
+    )
+    mask_dlp = (
+        not is_blind
+        and ws is not None
+        and effective_role != "owner"
+        and bool(gov_policy["mask_pii_for_members"])
+    )
+
+    def _safe_cell(val: Any) -> str:
+        s = "" if val is None else str(val)
+        if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+            return f"'{s}"
+        return s
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Rank", "Filename", "Score", "PipelineStage", "SourceChannel", "Status", "Flags"])
+    for idx, t in enumerate(tasks, start=1):
+        name = (
+            blind_candidate_label(idx)
+            if is_blind
+            else (redact_contact_pii_text(t.filename) if mask_dlp else t.filename)
+        )
+        flag_count = len(t.inflation_flags) if isinstance(t.inflation_flags, list) else 0
+        writer.writerow(
+            [
+                idx,
+                _safe_cell(name),
+                f"{float(t.final_score):.1f}" if t.final_score is not None else "",
+                _safe_cell(getattr(t, "pipeline_stage", "NEW") or "NEW"),
+                _safe_cell(getattr(t, "source_channel", "manual_upload") or "manual_upload"),
+                _safe_cell(t.status),
+                flag_count,
+            ]
+        )
+
+    if ws is not None:
+        record_audit_event(
+            db,
+            workspace_id=ws.id,
+            actor=current_user,
+            action="batch.csv_exported",
+            target_type="batch",
+            target_id=batch.id,
+            summary=f"Exported CSV leaderboard for '{batch.job_title}' ({len(tasks)} rows)",
+            metadata={"row_count": len(tasks), "dlp_masked": mask_dlp},
+        )
+        await db.commit()
+
+    csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="hirepilot-{str(batch.id)[:8]}-leaderboard.csv"',
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

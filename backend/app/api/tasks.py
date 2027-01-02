@@ -27,6 +27,7 @@ from app.auth.deps import (
     get_active_scope,
     get_current_user,
     get_user_from_header_or_resource_token,
+    require_pat_scope,
     resolve_batch_access,
     resolve_effective_byok_override,
     verify_batch_access,
@@ -84,6 +85,8 @@ from app.services.email_delivery import (
 )
 from app.services.pii_redactor import (
     blind_candidate_label,
+    redact_contact_parsed_sections,
+    redact_contact_pii_text,
     redact_parsed_sections,
     redact_pii_text,
 )
@@ -92,6 +95,7 @@ from app.services.recommendation_report import (
     generate_recommendation_report_with_llm,
 )
 from app.services.recruiting_ops import append_stage_transition
+from app.services.retention import normalize_governance_policy
 from app.services.storage import sanitize_filename
 
 logger = logging.getLogger("hirepilot.api.tasks")
@@ -152,6 +156,7 @@ async def list_talent_pool(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid pipeline_stage '{pipeline_stage}'.",
         )
+    require_pat_scope(scope, "candidates:read")
 
     stmt = (
         select(ResumeTask, ScreeningBatch.job_title)
@@ -204,6 +209,10 @@ async def list_talent_pool(
     has_more = len(all_rows) > limit
     rows = all_rows[:limit]
     profile_meta = await build_profile_meta_map(db, tasks=[t for t, _jt in rows])
+    gov_policy = normalize_governance_policy(
+        getattr(scope.workspace, "governance_policy_json", None) if scope.workspace is not None else None
+    )
+    mask_dlp = scope.workspace is not None and scope.role != "owner" and gov_policy["mask_pii_for_members"]
     items: list[TalentPoolItem] = []
     for task, job_title in rows:
         flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
@@ -216,12 +225,18 @@ async def list_talent_pool(
         )
         skills = [str(s) for s in raw_skills[:8]] if isinstance(raw_skills, list) else []
         pm = profile_meta.get(task.id, {})
+        safe_notes = getattr(task, "reviewer_notes", None)
+        safe_filename = task.filename
+        if mask_dlp:
+            safe_filename = redact_contact_pii_text(safe_filename)
+            if isinstance(safe_notes, str):
+                safe_notes = redact_contact_pii_text(safe_notes)
         items.append(
             TalentPoolItem(
                 id=task.id,
                 batch_id=task.batch_id,
                 job_title=job_title,
-                filename=task.filename,
+                filename=safe_filename,
                 status=task.status,
                 final_score=float(task.final_score) if task.final_score is not None else None,
                 sub_scores=task.sub_scores,
@@ -229,7 +244,7 @@ async def list_talent_pool(
                 model_tier_used=task.model_tier_used,
                 pipeline_stage=getattr(task, "pipeline_stage", "NEW") or "NEW",
                 source_channel=str(getattr(task, "source_channel", "manual_upload") or "manual_upload"),
-                reviewer_notes=getattr(task, "reviewer_notes", None),
+                reviewer_notes=safe_notes,
                 candidate_profile_id=pm.get("candidate_profile_id"),
                 profile_flag=pm.get("profile_flag"),
                 cooldown_until=pm.get("cooldown_until"),
@@ -315,9 +330,19 @@ async def get_task_detail(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     task, batch = row
-    _ws, effective_role = await resolve_batch_access(db, batch, current_user)
+    require_pat_scope(current_user, "candidates:read")
+    ws, effective_role = await resolve_batch_access(db, batch, current_user)
     is_blind_active = bool(getattr(batch, "blind_mode", False)) and (
         getattr(batch, "blind_revealed_at", None) is None
+    )
+    gov_policy = normalize_governance_policy(
+        getattr(ws, "governance_policy_json", None) if ws is not None else None
+    )
+    mask_dlp = (
+        not is_blind_active
+        and ws is not None
+        and effective_role != "owner"
+        and gov_policy["mask_pii_for_members"]
     )
     pm_map = await build_profile_meta_map(db, tasks=[task])
     pm = pm_map.get(task.id, {})
@@ -350,6 +375,19 @@ async def get_task_detail(
                 "raw_text": redact_pii_text(task.raw_text),
                 "parsed_sections": redact_parsed_sections(task.parsed_sections),
                 "blind_masked": True,
+            }
+        )
+    elif mask_dlp:
+        out = out.model_copy(
+            update={
+                "filename": redact_contact_pii_text(task.filename),
+                "raw_text": redact_contact_pii_text(task.raw_text),
+                "parsed_sections": redact_contact_parsed_sections(task.parsed_sections),
+                "reviewer_notes": (
+                    redact_contact_pii_text(out.reviewer_notes)
+                    if isinstance(out.reviewer_notes, str)
+                    else out.reviewer_notes
+                ),
             }
         )
     return out

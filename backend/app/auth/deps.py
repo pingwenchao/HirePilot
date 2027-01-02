@@ -1,4 +1,7 @@
+import hashlib
+import hmac
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -8,8 +11,56 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import SecretDecryptError, TokenError, decode_token, decrypt_secret
 from app.config import get_settings
-from app.db.models import ScreeningBatch, User, Workspace, WorkspaceMember
+from app.db.models import ScreeningBatch, User, Workspace, WorkspaceApiToken, WorkspaceMember
 from app.db.session import get_db
+
+PAT_PREFIX = "hp_pat_"
+VALID_PAT_SCOPES: frozenset[str] = frozenset(
+    {"batches:read", "batches:write", "candidates:read"}
+)
+
+
+@dataclass(slots=True)
+class PatContext:
+    """Scoped context attached to a User object authenticated via workspace PAT."""
+
+    token_id: UUID
+    workspace_id: UUID
+    scopes: frozenset[str]
+    token_name: str
+
+
+def get_pat_context(user_or_scope: Any) -> PatContext | None:
+    if user_or_scope is None:
+        return None
+    if isinstance(user_or_scope, ActiveScope):
+        return getattr(user_or_scope.user, "_pat_context", None)
+    return getattr(user_or_scope, "_pat_context", None)
+
+
+def forbid_pat(user_or_scope: Any) -> None:
+    """Block workspace PATs from account, member, BYOK, or governance admin endpoints."""
+    if get_pat_context(user_or_scope) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Workspace API tokens cannot access administrative or account endpoints.",
+        )
+
+
+def require_pat_scope(user_or_scope: Any, scope_name: str) -> None:
+    """Verify PAT carries the required scope; session JWT users pass unconditionally."""
+    ctx = get_pat_context(user_or_scope)
+    if ctx is None:
+        return
+    if scope_name not in ctx.scopes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Workspace API token is missing required scope '{scope_name}'.",
+        )
+
+
+def hash_pat_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 @dataclass(slots=True)
@@ -39,6 +90,71 @@ def _extract_bearer_token(request: Request) -> str | None:
     return parts[1].strip() or None
 
 
+async def _authenticate_pat(token: str, db: AsyncSession) -> User:
+    token_hash = hash_pat_token(token)
+    pat = (
+        await db.execute(
+            select(WorkspaceApiToken).where(WorkspaceApiToken.token_hash == token_hash)
+        )
+    ).scalar_one_or_none()
+    if pat is None or not hmac.compare_digest(str(pat.token_hash), token_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid workspace API token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if pat.revoked_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Workspace API token has been revoked.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if pat.expires_at is not None:
+        exp = pat.expires_at if pat.expires_at.tzinfo is not None else pat.expires_at.replace(tzinfo=UTC)
+        if exp <= datetime.now(UTC):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Workspace API token has expired.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    actor_user: User | None = None
+    if pat.created_by is not None:
+        actor_user = await db.get(User, pat.created_by)
+    if actor_user is None:
+        owner_member = (
+            await db.execute(
+                select(User)
+                .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+                .where(
+                    WorkspaceMember.workspace_id == pat.workspace_id,
+                    WorkspaceMember.role == "owner",
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        actor_user = owner_member
+    if actor_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Workspace API token owner no longer exists.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    pat.last_used_at = datetime.now(UTC)
+    await db.commit()
+
+    raw_scopes = pat.scopes_json if isinstance(pat.scopes_json, list) else []
+    scopes = frozenset(str(s) for s in raw_scopes if str(s) in VALID_PAT_SCOPES)
+    actor_user._pat_context = PatContext(  # type: ignore[attr-defined]
+        token_id=pat.id,
+        workspace_id=pat.workspace_id,
+        scopes=scopes,
+        token_name=str(pat.name or "API Token"),
+    )
+    return actor_user
+
+
 async def get_current_user(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -50,6 +166,8 @@ async def get_current_user(
             detail="Authentication required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if token.startswith(PAT_PREFIX):
+        return await _authenticate_pat(token, db)
     try:
         payload = decode_token(token)
         if payload.get("scope") != "access":
@@ -232,6 +350,23 @@ async def get_active_scope(
     db: Annotated[AsyncSession, Depends(get_db)],
     x_workspace_id: Annotated[str | None, Header(alias="X-Workspace-ID")] = None,
 ) -> ActiveScope:
+    pat_ctx = get_pat_context(current_user)
+    if pat_ctx is not None:
+        raw_ws_header = (x_workspace_id or "").strip()
+        if raw_ws_header and raw_ws_header != str(pat_ctx.workspace_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Workspace API token is scoped to a different workspace.",
+            )
+        ws = await db.get(Workspace, pat_ctx.workspace_id)
+        if ws is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Workspace for API token no longer exists.",
+            )
+        role = "member" if "batches:write" in pat_ctx.scopes else "viewer"
+        return ActiveScope(user=current_user, workspace=ws, role=role)
+
     raw_ws_id = (x_workspace_id or "").strip()
     if not raw_ws_id:
         return ActiveScope(user=current_user, workspace=None, role="owner")
@@ -281,6 +416,21 @@ async def resolve_batch_access(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
 
     ws_id = getattr(batch, "workspace_id", None)
+    pat_ctx = get_pat_context(user)
+    if pat_ctx is not None:
+        if ws_id is None or ws_id != pat_ctx.workspace_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+        if require_write and "batches:write" not in pat_ctx.scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Workspace API token is missing required scope 'batches:write'.",
+            )
+        ws = await db.get(Workspace, pat_ctx.workspace_id)
+        if ws is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+        role = "member" if "batches:write" in pat_ctx.scopes else "viewer"
+        return ws, role
+
     if ws_id is None:
         if batch.owner_id != user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")

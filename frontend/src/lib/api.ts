@@ -142,6 +142,8 @@ export interface BatchDetail {
   blind_mode?: boolean;
   blind_feedback_mode?: boolean;
   blind_revealed?: boolean;
+  allow_csv_export?: boolean;
+  dlp_pii_masked?: boolean;
   status: string;
   total_files: number;
   completed_files: number;
@@ -290,6 +292,29 @@ export interface WorkspaceEmailInfo {
   secret_hint: string;
 }
 
+export interface WorkspaceGovernancePolicy {
+  retention_days_rejected: 30 | 90 | 180 | null;
+  allow_member_csv_export: boolean;
+  mask_pii_for_members: boolean;
+}
+
+export type WorkspaceApiTokenScope = "batches:read" | "batches:write" | "candidates:read";
+
+export interface WorkspaceApiTokenItem {
+  id: string;
+  name: string;
+  token_prefix: string;
+  scopes: WorkspaceApiTokenScope[] | string[];
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface WorkspaceApiTokenCreateResult extends WorkspaceApiTokenItem {
+  plaintext_token: string;
+}
+
 export interface WorkspaceDetail {
   id: string;
   name: string;
@@ -299,9 +324,59 @@ export interface WorkspaceDetail {
   byok: WorkspaceByokInfo;
   webhook?: WorkspaceWebhookInfo;
   email?: WorkspaceEmailInfo;
+  governance?: WorkspaceGovernancePolicy;
   members: WorkspaceMember[];
   created_at: string;
   updated_at: string;
+}
+
+export async function listWorkspaceTokens(workspaceId: string): Promise<WorkspaceApiTokenItem[]> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/tokens`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load API tokens");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function createWorkspaceToken(
+  workspaceId: string,
+  payload: {
+    name: string;
+    scopes: WorkspaceApiTokenScope[];
+    expires_in_days?: number | null;
+  }
+): Promise<WorkspaceApiTokenCreateResult> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to create API token");
+  return res.json();
+}
+
+export async function revokeWorkspaceToken(workspaceId: string, tokenId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/tokens/${tokenId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to revoke API token");
+}
+
+export async function updateWorkspaceGovernance(
+  workspaceId: string,
+  payload: {
+    retention_days_rejected?: 30 | 90 | 180 | null;
+    clear_retention?: boolean;
+    allow_member_csv_export?: boolean;
+    mask_pii_for_members?: boolean;
+  }
+): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/governance`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update governance policy");
+  return res.json();
 }
 
 export interface WorkspaceInviteItem {

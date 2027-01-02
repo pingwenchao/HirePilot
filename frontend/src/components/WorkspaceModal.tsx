@@ -23,25 +23,31 @@ import {
   ByokTestResult,
   WebhookEventType,
   WebhookProvider,
+  WorkspaceApiTokenItem,
+  WorkspaceApiTokenScope,
   WorkspaceDetail,
   WorkspaceInviteItem,
   WorkspaceWebhookTestResult,
   createWorkspace,
   createWorkspaceInvite,
+  createWorkspaceToken,
   deleteWorkspace,
   getWorkspaceDetail,
   isQuotaExceededError,
   joinWorkspaceByCode,
   listWorkspaceAuditLogs,
   listWorkspaceInvites,
+  listWorkspaceTokens,
   openAccountSettingsModal,
   removeWorkspaceMember,
   revokeWorkspaceInvite,
+  revokeWorkspaceToken,
   testWorkspaceByok,
   testWorkspaceEmail,
   testWorkspaceWebhook,
   updateWorkspace,
   updateWorkspaceEmail,
+  updateWorkspaceGovernance,
   updateWorkspaceMemberRole,
   updateWorkspaceWebhook,
 } from "@/lib/api";
@@ -68,7 +74,7 @@ const TEAM_BYOK_PRESETS = [
 interface Props {
   open: boolean;
   mode: "create" | "join" | "settings";
-  initialTab?: "members" | "byok" | "webhooks" | "email" | "audit" | "general";
+  initialTab?: "members" | "byok" | "webhooks" | "email" | "governance" | "audit" | "general";
   onClose: () => void;
 }
 
@@ -92,7 +98,7 @@ export function WorkspaceModal({
   const [createQuotaBlocked, setCreateQuotaBlocked] = useState(false);
 
   // Settings mode state
-  const [tab, setTab] = useState<"members" | "byok" | "webhooks" | "email" | "audit" | "general">(initialTab);
+  const [tab, setTab] = useState<"members" | "byok" | "webhooks" | "email" | "governance" | "audit" | "general">(initialTab);
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [invites, setInvites] = useState<WorkspaceInviteItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -153,6 +159,18 @@ export function WorkspaceModal({
   const [auditActionFilter, setAuditActionFilter] = useState("");
   const [loadingAudit, setLoadingAudit] = useState(false);
 
+  // Governance, Retention TTL, DLP & PAT (#26)
+  const [tokens, setTokens] = useState<WorkspaceApiTokenItem[]>([]);
+  const [newTokenName, setNewTokenName] = useState("");
+  const [newTokenScopes, setNewTokenScopes] = useState<WorkspaceApiTokenScope[]>(["batches:read"]);
+  const [newTokenExpiryDays, setNewTokenExpiryDays] = useState<number>(90);
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [revealedPlaintextToken, setRevealedPlaintextToken] = useState<string | null>(null);
+  const [retentionDays, setRetentionDays] = useState<string>("none");
+  const [allowMemberCsvExport, setAllowMemberCsvExport] = useState(true);
+  const [maskPiiForMembers, setMaskPiiForMembers] = useState(false);
+  const [savingGov, setSavingGov] = useState(false);
+
   const loadSettingsData = useCallback(async () => {
     if (!activeWorkspaceId) return;
     setDetail(null);
@@ -188,11 +206,23 @@ export function WorkspaceModal({
         setSmtpUseTls(ws.email.smtp_use_tls ?? true);
         setEmailSecret("");
       }
+      if (ws.governance) {
+        setRetentionDays(
+          ws.governance.retention_days_rejected ? String(ws.governance.retention_days_rejected) : "none"
+        );
+        setAllowMemberCsvExport(ws.governance.allow_member_csv_export ?? true);
+        setMaskPiiForMembers(ws.governance.mask_pii_for_members ?? false);
+      }
       if (ws.role === "owner") {
-        const inv = await listWorkspaceInvites(activeWorkspaceId);
+        const [inv, tokList] = await Promise.all([
+          listWorkspaceInvites(activeWorkspaceId),
+          listWorkspaceTokens(activeWorkspaceId).catch(() => [] as WorkspaceApiTokenItem[]),
+        ]);
         setInvites(inv);
+        setTokens(tokList);
       } else {
         setInvites([]);
+        setTokens([]);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load workspace.";
@@ -214,6 +244,7 @@ export function WorkspaceModal({
     setWhTestResult(null);
     setWhTestError(null);
     setAuditOffset(0);
+    setRevealedPlaintextToken(null);
     if (mode === "settings") {
       setTab(initialTab);
       loadSettingsData();
@@ -656,6 +687,7 @@ export function WorkspaceModal({
                   { key: "byok", label: t.wsTabByok, icon: KeyRound, ownerOnly: false },
                   { key: "webhooks", label: isZh ? "消息推送 (Webhook)" : "Webhooks", icon: Bell, ownerOnly: true },
                   { key: "email", label: isZh ? "邮件发信" : "Email", icon: Mail, ownerOnly: true },
+                  { key: "governance", label: isZh ? "合规与 API" : "Compliance & API", icon: Shield, ownerOnly: true },
                   { key: "audit", label: isZh ? "操作审计日志" : "Audit Log", icon: History, ownerOnly: true },
                   { key: "general", label: t.wsTabGeneral, icon: Settings2, ownerOnly: false },
                 ] as const
@@ -1571,6 +1603,290 @@ export function WorkspaceModal({
                     </div>
                   )}
 
+                  {tab === "governance" && isOwner && (
+                    <div className="space-y-5">
+                      {/* Data Retention TTL & DLP Policy */}
+                      <div className="space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-4">
+                        <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                          {isZh ? "数据留存策略与防泄露 (DLP)" : "Data Retention TTL & DLP"}
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="space-y-1">
+                            <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                              {isZh ? "淘汰简历自动匿名化期限" : "Rejected Resume Retention TTL"}
+                            </span>
+                            <select
+                              value={retentionDays}
+                              onChange={(e) => setRetentionDays(e.target.value)}
+                              className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                            >
+                              <option value="none">{isZh ? "不自动清理" : "Do not auto-purge"}</option>
+                              <option value="30">{isZh ? "30 天后清理" : "Purge after 30 days"}</option>
+                              <option value="90">{isZh ? "90 天后清理" : "Purge after 90 days"}</option>
+                              <option value="180">{isZh ? "180 天后清理" : "Purge after 180 days"}</option>
+                            </select>
+                          </label>
+                          <div className="flex flex-col justify-end text-[13px] text-[var(--hp-text-secondary)]">
+                            {isZh
+                              ? "到期后自动删除 PDF 并脱敏原文，保留分数与来源渠道用于看板统计。"
+                              : "Deletes uploaded files and anonymizes raw text while preserving scores & analytics."}
+                          </div>
+                        </div>
+                        <div className="space-y-2 pt-1">
+                          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2 text-[13px]">
+                            <span className="text-[var(--hp-text-primary)]">
+                              {isZh ? "允许普通成员导出 CSV 榜单" : "Allow members to export CSV leaderboard"}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={allowMemberCsvExport}
+                              onChange={(e) => setAllowMemberCsvExport(e.target.checked)}
+                              className="h-4 w-4 rounded accent-[var(--hp-accent)]"
+                            />
+                          </label>
+                          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2 text-[13px]">
+                            <span className="text-[var(--hp-text-primary)]">
+                              {isZh
+                                ? "对普通成员掩码候选人电话与邮箱"
+                                : "Mask candidate phone & email for non-owner members"}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={maskPiiForMembers}
+                              onChange={(e) => setMaskPiiForMembers(e.target.checked)}
+                              className="h-4 w-4 rounded accent-[var(--hp-accent)]"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex justify-end pt-1">
+                          <button
+                            type="button"
+                            disabled={savingGov}
+                            onClick={async () => {
+                              if (!activeWorkspaceId) return;
+                              setSavingGov(true);
+                              try {
+                                const updated = await updateWorkspaceGovernance(activeWorkspaceId, {
+                                  retention_days_rejected:
+                                    retentionDays === "none"
+                                      ? null
+                                      : (Number(retentionDays) as 30 | 90 | 180),
+                                  clear_retention: retentionDays === "none",
+                                  allow_member_csv_export: allowMemberCsvExport,
+                                  mask_pii_for_members: maskPiiForMembers,
+                                });
+                                setDetail(updated);
+                                toast.success(
+                                  isZh ? "合规与 DLP 策略已保存" : "Governance policy saved"
+                                );
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : isZh
+                                      ? "保存策略失败"
+                                      : "Failed to save policy"
+                                );
+                              } finally {
+                                setSavingGov(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-4 text-[13px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                          >
+                            {savingGov && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{isZh ? "保存治理策略" : "Save Policy"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Workspace API Tokens (PAT) */}
+                      <div className="space-y-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-4">
+                        <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                          {isZh ? "工作组 API 令牌 (PAT)" : "Workspace API Tokens (PAT)"}
+                        </div>
+                        <p className="text-[13px] text-[var(--hp-text-secondary)]">
+                          {isZh
+                            ? "供飞书机器人、Dify、n8n 或内部脚本通过 Authorization: Bearer hp_pat_... 安全调用授权接口；仅在创建时展示一次明文。"
+                            : "Scoped bearer tokens (hp_pat_...) for n8n, Dify, bots, or internal scripts. Plaintext is shown only once."}
+                        </p>
+
+                        {revealedPlaintextToken && (
+                          <div className="space-y-2 rounded-xl border border-[var(--hp-warn-fg)]/40 bg-[var(--hp-warn-bg)] p-3 text-[13px]">
+                            <div className="font-semibold text-[var(--hp-warn-fg)]">
+                              {isZh
+                                ? "请立即复制保存！关闭后将无法再次查看完整令牌："
+                                : "Copy this token now — it will never be shown again:"}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code className="break-all rounded-md bg-[var(--hp-bg-surface)] px-2.5 py-1.5 font-mono text-[13px] text-[var(--hp-text-primary)]">
+                                {revealedPlaintextToken}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(revealedPlaintextToken);
+                                    toast.success(isZh ? "已复制令牌" : "Token copied");
+                                  } catch {
+                                    toast.info(revealedPlaintextToken);
+                                  }
+                                }}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--hp-action-bg)] px-3 text-[13px] font-medium text-[var(--hp-action-fg)]"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>{isZh ? "复制" : "Copy"}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid gap-2.5 sm:grid-cols-12">
+                          <input
+                            type="text"
+                            value={newTokenName}
+                            onChange={(e) => setNewTokenName(e.target.value)}
+                            maxLength={80}
+                            placeholder={isZh ? "令牌名称，如：n8n 自动化" : "Token name (e.g., n8n sync)"}
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-5"
+                          />
+                          <select
+                            value={newTokenExpiryDays}
+                            onChange={(e) => setNewTokenExpiryDays(Number(e.target.value))}
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-3"
+                          >
+                            <option value={30}>{isZh ? "30 天有效" : "30 days"}</option>
+                            <option value={90}>{isZh ? "90 天有效" : "90 days"}</option>
+                            <option value={180}>{isZh ? "180 天有效" : "180 days"}</option>
+                            <option value={365}>{isZh ? "365 天有效" : "365 days"}</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={creatingToken || !newTokenName.trim() || newTokenScopes.length === 0}
+                            onClick={async () => {
+                              if (!activeWorkspaceId) return;
+                              setCreatingToken(true);
+                              try {
+                                const created = await createWorkspaceToken(activeWorkspaceId, {
+                                  name: newTokenName.trim(),
+                                  scopes: newTokenScopes,
+                                  expires_in_days: newTokenExpiryDays,
+                                });
+                                setRevealedPlaintextToken(created.plaintext_token);
+                                setTokens((prev) => [created, ...prev]);
+                                setNewTokenName("");
+                                toast.success(isZh ? "已签发 API 令牌" : "API token created");
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : isZh
+                                      ? "签发令牌失败"
+                                      : "Failed to create token"
+                                );
+                              } finally {
+                                setCreatingToken(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-3.5 text-[13px] font-medium text-white transition hover:opacity-95 disabled:opacity-50 sm:col-span-4"
+                          >
+                            {creatingToken && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{isZh ? "签发新令牌" : "Create Token"}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["batches:read", isZh ? "读取批次 (batches:read)" : "batches:read"],
+                              ["batches:write", isZh ? "创建/写入批次 (batches:write)" : "batches:write"],
+                              ["candidates:read", isZh ? "读取候选人 (candidates:read)" : "candidates:read"],
+                            ] as const
+                          ).map(([scKey, scLabel]) => {
+                            const checked = newTokenScopes.includes(scKey);
+                            return (
+                              <label
+                                key={scKey}
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2.5 py-1.5 text-[13px] text-[var(--hp-text-primary)]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setNewTokenScopes((prev) =>
+                                      checked ? prev.filter((x) => x !== scKey) : [...prev, scKey]
+                                    )
+                                  }
+                                  className="h-3.5 w-3.5 rounded accent-[var(--hp-accent)]"
+                                />
+                                <span>{scLabel}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        {tokens.length > 0 && (
+                          <div className="space-y-2 pt-2">
+                            {tokens.map((tok) => (
+                              <div
+                                key={tok.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2.5 text-[13px]"
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-[var(--hp-text-primary)]">
+                                      {tok.name}
+                                    </span>
+                                    <span className="rounded bg-[var(--hp-bg-subtle)] px-1.5 py-0.5 text-[13px] text-[var(--hp-text-secondary)]">
+                                      {tok.token_prefix}
+                                    </span>
+                                    {tok.revoked_at && (
+                                      <span className="rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                                        {isZh ? "已吊销" : "Revoked"}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                                    {tok.scopes.join(", ")}
+                                    {tok.expires_at
+                                      ? ` · ${isZh ? "到期 " : "Exp "}${new Date(tok.expires_at).toLocaleDateString(isZh ? "zh-CN" : "en-US")}`
+                                      : ""}
+                                  </div>
+                                </div>
+                                {!tok.revoked_at && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!activeWorkspaceId) return;
+                                      try {
+                                        await revokeWorkspaceToken(activeWorkspaceId, tok.id);
+                                        setTokens((prev) =>
+                                          prev.map((x) =>
+                                            x.id === tok.id
+                                              ? { ...x, revoked_at: new Date().toISOString() }
+                                              : x
+                                          )
+                                        );
+                                        toast.success(isZh ? "令牌已吊销" : "Token revoked");
+                                      } catch (err) {
+                                        toast.error(
+                                          err instanceof Error ? err.message : "Failed to revoke token"
+                                        );
+                                      }
+                                    }}
+                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-danger-fg)]/35 px-2.5 text-[13px] font-medium text-[var(--hp-danger-fg)] transition hover:bg-[var(--hp-danger-bg)]"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>{isZh ? "吊销" : "Revoke"}</span>
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {tab === "audit" && isOwner && (
                     <div className="space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1583,6 +1899,7 @@ export function WorkspaceModal({
                           value={auditActionFilter}
                           onChange={(e) => {
                             setAuditOffset(0);
+    setRevealedPlaintextToken(null);
                             setAuditActionFilter(e.target.value);
                           }}
                           className="h-8 rounded-lg border border-black/[0.1] bg-[#F4F4F5]/70 px-2.5 text-[13px] text-[#09090B] outline-none dark:border-white/[0.14] dark:bg-[#18181B] dark:text-[#FAFAFA]"

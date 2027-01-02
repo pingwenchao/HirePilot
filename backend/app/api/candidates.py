@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import (
     ActiveScope,
     get_active_scope,
+    require_pat_scope,
     require_scope_write,
     resolve_effective_byok_override,
 )
@@ -264,6 +265,7 @@ async def semantic_search_candidates(
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SemanticSearchResponse:
+    require_pat_scope(scope, "candidates:read")
     if payload.pipeline_stage is not None and payload.pipeline_stage not in VALID_PIPELINE_STAGES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -392,6 +394,7 @@ async def nl_query_candidates(
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> NLQueryResponse:
+    require_pat_scope(scope, "candidates:read")
     await enforce_rate_limit(request, bucket="nl_query", max_requests=40, window_seconds=600)
 
     if payload.override_filters is not None:
@@ -712,6 +715,7 @@ async def get_candidate_profile(
     scope: Annotated[ActiveScope, Depends(get_active_scope)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CandidateProfileResponse:
+    require_pat_scope(scope, "candidates:read")
     profile = (
         await db.execute(
             select(CandidateProfile).where(

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import (
+    forbid_pat,
     get_current_user,
     get_user_quota,
     is_valid_byok_api_key,
@@ -311,6 +312,7 @@ async def upgrade_guest_account(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AuthTokenResponse:
+    forbid_pat(current_user)
     await enforce_rate_limit(request, bucket="auth_upgrade", max_requests=15, window_seconds=600)
     if current_user.role != "guest":
         raise HTTPException(
@@ -361,6 +363,7 @@ async def get_me(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserProfileOut:
+    forbid_pat(current_user)
     return await _build_user_profile(db, current_user)
 
 
@@ -371,6 +374,7 @@ async def update_me(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserProfileOut:
+    forbid_pat(current_user)
     await enforce_rate_limit(request, bucket="auth_me_patch", max_requests=30, window_seconds=600)
     if payload.name is not None:
         clean_name = payload.name.strip()
@@ -487,6 +491,7 @@ async def logout_all_sessions(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, str]:
+    forbid_pat(current_user)
     current_user.token_version = int(getattr(current_user, "token_version", None) or 1) + 1
     await db.commit()
     return {"status": "ok"}
@@ -532,6 +537,7 @@ async def test_byok_connection(
     request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ByokTestResponse:
+    forbid_pat(current_user)
     await enforce_rate_limit(request, bucket="auth_byok_test", max_requests=12, window_seconds=600)
     if current_user.role == "guest":
         raise HTTPException(

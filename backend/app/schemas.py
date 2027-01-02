@@ -63,6 +63,8 @@ class BatchDetailResponse(BaseModel):
     blind_mode: bool = False
     blind_feedback_mode: bool = False
     blind_revealed: bool = False
+    allow_csv_export: bool = True
+    dlp_pii_masked: bool = False
     status: str
     total_files: int
     completed_files: int
@@ -667,6 +669,47 @@ class WorkspaceMemberOut(BaseModel):
     joined_at: datetime
 
 
+class WorkspaceGovernancePolicyOut(BaseModel):
+    retention_days_rejected: int | None = None
+    allow_member_csv_export: bool = True
+    mask_pii_for_members: bool = False
+
+
+class WorkspaceGovernanceUpdateRequest(BaseModel):
+    retention_days_rejected: Literal[30, 90, 180] | None = None
+    clear_retention: bool = False
+    allow_member_csv_export: bool | None = None
+    mask_pii_for_members: bool | None = None
+
+
+class WorkspaceApiTokenOut(BaseModel):
+    id: UUID
+    name: str
+    token_prefix: str
+    scopes: list[str]
+    expires_at: datetime | None = None
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+
+class WorkspaceApiTokenCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    scopes: list[Literal["batches:read", "batches:write", "candidates:read"]] = Field(
+        ..., min_length=1, max_length=3
+    )
+    expires_in_days: int | None = Field(default=90, ge=1, le=365)
+
+
+class WorkspaceApiTokenCreateResponse(WorkspaceApiTokenOut):
+    plaintext_token: str
+
+
+class WorkspaceApiTokenListResponse(BaseModel):
+    count: int
+    items: list[WorkspaceApiTokenOut]
+
+
 class WorkspaceDetailOut(BaseModel):
     id: UUID
     name: str
@@ -676,6 +719,7 @@ class WorkspaceDetailOut(BaseModel):
     byok: WorkspaceByokOut
     webhook: WorkspaceWebhookOut = Field(default_factory=WorkspaceWebhookOut)
     email: WorkspaceEmailOut = Field(default_factory=WorkspaceEmailOut)
+    governance: WorkspaceGovernancePolicyOut = Field(default_factory=WorkspaceGovernancePolicyOut)
     members: list[WorkspaceMemberOut]
     created_at: datetime
     updated_at: datetime

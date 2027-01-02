@@ -397,6 +397,14 @@ function BatchDetailWorkspace() {
 
   const handleExportCsv = () => {
     if (!batch) return;
+    if (batch.allow_csv_export === false) {
+      toast.error(
+        locale === "zh"
+          ? "当前工作组 DLP 策略已禁止普通成员导出 CSV"
+          : "CSV export is disabled for non-owner members by workspace DLP policy."
+      );
+      return;
+    }
     const headers = [
       "Rank",
       "Filename",
@@ -743,7 +751,15 @@ function BatchDetailWorkspace() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)]"
+            disabled={batch.allow_csv_export === false}
+            title={
+              batch.allow_csv_export === false
+                ? locale === "zh"
+                  ? "工作组 DLP 策略已禁止普通成员导出 CSV"
+                  : "Disabled by workspace DLP policy"
+                : undefined
+            }
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Download className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
             <span>{t.exportCsvBtn}</span>

@@ -58,5 +58,36 @@ def redact_parsed_sections(parsed: dict[str, Any] | None) -> dict[str, Any] | No
     return redacted
 
 
+def redact_contact_pii_text(text: str | None) -> str:
+    """Mask only direct contact details (email and phone) for member DLP policies."""
+    if not text:
+        return ""
+    out = EMAIL_RE.sub("[EMAIL]", text)
+    out = PHONE_RE.sub("[PHONE]", out)
+    return out
+
+
+def redact_contact_parsed_sections(parsed: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Strip email/phone keys and mask inline email/phone inside parsed sections."""
+    if not isinstance(parsed, dict):
+        return parsed
+    redacted: dict[str, Any] = {}
+    for key, val in parsed.items():
+        if key.lower() in {"email", "phone"}:
+            continue
+        if key.lower() in {"skills", "github_urls"}:
+            redacted[key] = val
+        elif isinstance(val, str):
+            redacted[key] = redact_contact_pii_text(val)
+        elif isinstance(val, list):
+            redacted[key] = [
+                redact_contact_pii_text(str(item)) if isinstance(item, str) else item
+                for item in val
+            ]
+        else:
+            redacted[key] = val
+    return redacted
+
+
 def blind_candidate_label(index_1based: int) -> str:
     return f"Candidate #{index_1based:02d}"

@@ -17,9 +17,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import (
+    PAT_PREFIX,
     build_quota_exceeded_exception,
+    forbid_pat,
     get_current_user,
     get_user_quota,
+    hash_pat_token,
     is_valid_byok_api_key,
 )
 from app.auth.rate_limit import enforce_rate_limit
@@ -30,6 +33,7 @@ from app.db.models import (
     ScreeningBatch,
     User,
     Workspace,
+    WorkspaceApiToken,
     WorkspaceInvite,
     WorkspaceMember,
 )
@@ -48,11 +52,17 @@ from app.schemas import (
     AuditLogListResponse,
     ByokTestResponse,
     PublicInvitePreviewOut,
+    WorkspaceApiTokenCreateRequest,
+    WorkspaceApiTokenCreateResponse,
+    WorkspaceApiTokenListResponse,
+    WorkspaceApiTokenOut,
     WorkspaceByokOut,
     WorkspaceDetailOut,
     WorkspaceEmailTestRequest,
     WorkspaceEmailTestResponse,
     WorkspaceEmailUpdateRequest,
+    WorkspaceGovernancePolicyOut,
+    WorkspaceGovernanceUpdateRequest,
     WorkspaceInviteListResponse,
     WorkspaceInviteOut,
     WorkspaceListResponse,
@@ -71,6 +81,7 @@ from app.services.email_delivery import (
     validate_email_address,
     validate_no_crlf,
 )
+from app.services.retention import normalize_governance_policy
 from app.services.webhooks import (
     VALID_WEBHOOK_EVENTS,
     detect_webhook_provider,
@@ -157,7 +168,10 @@ async def _require_membership(
     user_id: UUID,
     *,
     owner_only: bool = False,
+    actor: User | None = None,
 ) -> tuple[Workspace, WorkspaceMember]:
+    if actor is not None:
+        forbid_pat(actor)
     row = (
         await db.execute(
             select(Workspace, WorkspaceMember).where(
@@ -210,6 +224,9 @@ async def _build_workspace_detail(
         byok=_sanitize_ws_byok(getattr(ws, "byok_preferences_json", None)),
         webhook=_sanitize_ws_webhook(getattr(ws, "webhook_config_json", None)),
         email=sanitize_ws_email_config(getattr(ws, "email_config_json", None)),
+        governance=WorkspaceGovernancePolicyOut(
+            **normalize_governance_policy(getattr(ws, "governance_policy_json", None))
+        ),
         members=members,
         created_at=ws.created_at,
         updated_at=ws.updated_at,
@@ -233,6 +250,7 @@ async def list_workspaces(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceListResponse:
+    forbid_pat(current_user)
     rows = (
         await db.execute(
             select(Workspace, WorkspaceMember.role)
@@ -277,6 +295,7 @@ async def create_workspace(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
+    forbid_pat(current_user)
     _require_registered_account(current_user, "create a team workspace")
 
     clean_name = payload.name.strip()
@@ -339,6 +358,7 @@ async def get_workspace_detail(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
+    forbid_pat(current_user)
     ws, member = await _require_membership(db, workspace_id, current_user.id)
     return await _build_workspace_detail(db, ws, member.role)
 
@@ -350,6 +370,7 @@ async def update_workspace(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
+    forbid_pat(current_user)
     ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
 
     if payload.name is not None:
@@ -448,6 +469,7 @@ async def update_workspace_webhook(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
+    forbid_pat(current_user)
     ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
     raw_existing = getattr(ws, "webhook_config_json", None)
     cfg: dict[str, Any] = dict(raw_existing) if isinstance(raw_existing, dict) else {}
@@ -521,7 +543,7 @@ async def test_workspace_webhook(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceWebhookTestResponse:
     await enforce_rate_limit(request, bucket="ws_webhook_test", max_requests=12, window_seconds=600)
-    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     raw_cfg = getattr(ws, "webhook_config_json", None)
     cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
 
@@ -581,7 +603,7 @@ async def update_workspace_email(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceDetailOut:
-    ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     raw_existing = getattr(ws, "email_config_json", None)
     cfg: dict[str, Any] = dict(raw_existing) if isinstance(raw_existing, dict) else {}
 
@@ -670,7 +692,7 @@ async def test_workspace_email(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceEmailTestResponse:
     await enforce_rate_limit(request, bucket="ws_email_test", max_requests=10, window_seconds=600)
-    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     target_email = (payload.to_email or "").strip() or (current_user.email or "").strip()
     if not target_email:
         raise HTTPException(
@@ -708,7 +730,7 @@ async def list_workspace_audit_logs(
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
 ) -> AuditLogListResponse:
-    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     filters = [AuditLog.workspace_id == workspace_id]
     if action and action.strip():
         filters.append(AuditLog.action == action.strip())
@@ -745,7 +767,7 @@ async def test_workspace_byok(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ByokTestResponse:
     await enforce_rate_limit(request, bucket="ws_byok_test", max_requests=12, window_seconds=600)
-    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
 
     prefs = ws.byok_preferences_json if isinstance(ws.byok_preferences_json, dict) else {}
     saved_base = (
@@ -835,6 +857,7 @@ async def delete_workspace(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
+    forbid_pat(current_user)
     await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
     batch_ids = list(
@@ -868,7 +891,7 @@ async def update_member_role(
 ) -> WorkspaceDetailOut:
     # Lock workspace before membership check to prevent TOCTOU RBAC races & ownerless states
     await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
-    ws, actor = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    ws, actor = await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     target = (
         await db.execute(
             select(WorkspaceMember).where(
@@ -928,6 +951,7 @@ async def remove_member(
         workspace_id,
         current_user.id,
         owner_only=not is_self,
+        actor=current_user,
     )
     target = (
         await db.execute(
@@ -988,7 +1012,7 @@ async def create_workspace_invite(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceInviteOut:
-    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     expires_at = (
         datetime.now(UTC) + timedelta(hours=payload.expires_in_hours)
         if payload.expires_in_hours is not None
@@ -1016,7 +1040,7 @@ async def list_workspace_invites(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceInviteListResponse:
-    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     now = datetime.now(UTC)
     rows = (
         await db.execute(
@@ -1050,7 +1074,7 @@ async def revoke_workspace_invite(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
-    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True, actor=current_user)
     invite = await db.get(WorkspaceInvite, invite_id)
     if invite is None or invite.workspace_id != workspace_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found.")
@@ -1073,6 +1097,7 @@ async def join_workspace(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceSummaryOut:
+    forbid_pat(current_user)
     await enforce_rate_limit(request, bucket="ws_invite_join", max_requests=20, window_seconds=600)
     _require_registered_account(current_user, "join a team workspace")
     code = _extract_invite_code(payload.code)
@@ -1171,6 +1196,177 @@ async def join_workspace(
         created_by=ws.created_by,
         created_at=ws.created_at,
     )
+
+
+@router.get("/{workspace_id}/tokens", response_model=WorkspaceApiTokenListResponse)
+async def list_workspace_tokens(
+    workspace_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceApiTokenListResponse:
+    forbid_pat(current_user)
+    await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    rows = list(
+        (
+            await db.execute(
+                select(WorkspaceApiToken)
+                .where(WorkspaceApiToken.workspace_id == workspace_id)
+                .order_by(desc(WorkspaceApiToken.created_at))
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items = [
+        WorkspaceApiTokenOut(
+            id=r.id,
+            name=r.name,
+            token_prefix=r.token_prefix,
+            scopes=list(r.scopes_json or []),
+            expires_at=r.expires_at,
+            last_used_at=r.last_used_at,
+            revoked_at=r.revoked_at,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+    return WorkspaceApiTokenListResponse(count=len(items), items=items)
+
+
+@router.post(
+    "/{workspace_id}/tokens",
+    response_model=WorkspaceApiTokenCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_workspace_token(
+    workspace_id: UUID,
+    payload: WorkspaceApiTokenCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceApiTokenCreateResponse:
+    forbid_pat(current_user)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Token name cannot be empty.",
+        )
+
+    plaintext = f"{PAT_PREFIX}{secrets.token_urlsafe(24)}"
+    token_prefix = f"{plaintext[:12]}..."
+    token_hash = hash_pat_token(plaintext)
+    deduped_scopes = list(dict.fromkeys(payload.scopes))
+    expires_at = (
+        datetime.now(UTC) + timedelta(days=payload.expires_in_days)
+        if payload.expires_in_days is not None
+        else None
+    )
+
+    row = WorkspaceApiToken(
+        workspace_id=ws.id,
+        name=clean_name,
+        token_prefix=token_prefix,
+        token_hash=token_hash,
+        scopes_json=deduped_scopes,
+        expires_at=expires_at,
+        created_by=current_user.id,
+    )
+    db.add(row)
+    record_audit_event(
+        db,
+        workspace_id=ws.id,
+        actor=current_user,
+        action="workspace.pat_created",
+        target_type="api_token",
+        target_id=token_prefix,
+        summary=f"Created API token '{clean_name}' ({token_prefix})",
+        metadata={"scopes": deduped_scopes, "expires_in_days": payload.expires_in_days},
+    )
+    await db.commit()
+    await db.refresh(row)
+    return WorkspaceApiTokenCreateResponse(
+        id=row.id,
+        name=row.name,
+        token_prefix=row.token_prefix,
+        scopes=list(row.scopes_json or []),
+        expires_at=row.expires_at,
+        last_used_at=row.last_used_at,
+        revoked_at=row.revoked_at,
+        created_at=row.created_at,
+        plaintext_token=plaintext,
+    )
+
+
+@router.delete("/{workspace_id}/tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_workspace_token(
+    workspace_id: UUID,
+    token_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    forbid_pat(current_user)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    row = (
+        await db.execute(
+            select(WorkspaceApiToken).where(
+                WorkspaceApiToken.id == token_id,
+                WorkspaceApiToken.workspace_id == workspace_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API token not found.")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(UTC)
+        record_audit_event(
+            db,
+            workspace_id=ws.id,
+            actor=current_user,
+            action="workspace.pat_revoked",
+            target_type="api_token",
+            target_id=row.id,
+            summary=f"Revoked API token '{row.name}' ({row.token_prefix})",
+            metadata={"token_prefix": row.token_prefix},
+        )
+        await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.patch("/{workspace_id}/governance", response_model=WorkspaceDetailOut)
+async def update_workspace_governance(
+    workspace_id: UUID,
+    payload: WorkspaceGovernanceUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceDetailOut:
+    forbid_pat(current_user)
+    ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    policy = normalize_governance_policy(getattr(ws, "governance_policy_json", None))
+    if payload.clear_retention:
+        policy["retention_days_rejected"] = None
+    elif payload.retention_days_rejected is not None:
+        policy["retention_days_rejected"] = int(payload.retention_days_rejected)
+    if payload.allow_member_csv_export is not None:
+        policy["allow_member_csv_export"] = bool(payload.allow_member_csv_export)
+    if payload.mask_pii_for_members is not None:
+        policy["mask_pii_for_members"] = bool(payload.mask_pii_for_members)
+
+    ws.governance_policy_json = policy
+    record_audit_event(
+        db,
+        workspace_id=ws.id,
+        actor=current_user,
+        action="workspace.governance_updated",
+        target_type="workspace",
+        target_id=ws.id,
+        summary="Updated workspace retention & DLP governance policy",
+        metadata=policy,
+    )
+    await db.commit()
+    await db.refresh(ws)
+    return await _build_workspace_detail(db, ws, member.role)
 
 
 @public_router.get("/{code}", response_model=PublicInvitePreviewOut)
