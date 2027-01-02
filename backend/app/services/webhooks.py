@@ -26,8 +26,28 @@ VALID_WEBHOOK_PROVIDERS: frozenset[str] = frozenset(
     {"feishu", "dingtalk", "wecom", "slack", "generic"}
 )
 VALID_WEBHOOK_EVENTS: frozenset[str] = frozenset(
-    {"batch_completed", "s_tier_candidate_found"}
+    {"batch_completed", "s_tier_candidate_found", "scorecard_overdue"}
 )
+
+
+def build_scorecard_overdue_lines(
+    *,
+    job_title: str,
+    round_name: str,
+    interviewer_name: str | None,
+    candidate_label: str,
+    overdue_duration: str,
+) -> list[str]:
+    """Build PII-safe webhook notification lines for overdue interview scorecards."""
+    lines = [
+        f"Role: {job_title}",
+        f"Round: {round_name}",
+        f"Candidate: {candidate_label}",
+    ]
+    if interviewer_name and interviewer_name.strip():
+        lines.append(f"Interviewer: {interviewer_name.strip()}")
+    lines.append(f"Overdue by: {overdue_duration}")
+    return lines
 WEBHOOK_TIMEOUT_SECONDS: float = 5.0
 
 

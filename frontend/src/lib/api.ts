@@ -30,6 +30,7 @@ export interface BatchListItem {
   apply_expires_at?: string | null;
   apply_max_submissions?: number;
   blind_mode?: boolean;
+  blind_feedback_mode?: boolean;
   blind_revealed?: boolean;
   status: string;
   total_files: number;
@@ -139,6 +140,7 @@ export interface BatchDetail {
   apply_expires_at?: string | null;
   apply_max_submissions?: number;
   blind_mode?: boolean;
+  blind_feedback_mode?: boolean;
   blind_revealed?: boolean;
   status: string;
   total_files: number;
@@ -275,6 +277,19 @@ export interface WorkspaceMember {
   joined_at: string;
 }
 
+export interface WorkspaceEmailInfo {
+  enabled: boolean;
+  provider: "resend" | "smtp" | string;
+  from_email: string;
+  from_name: string;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_use_tls: boolean;
+  has_secret: boolean;
+  secret_hint: string;
+}
+
 export interface WorkspaceDetail {
   id: string;
   name: string;
@@ -283,6 +298,7 @@ export interface WorkspaceDetail {
   created_by: string;
   byok: WorkspaceByokInfo;
   webhook?: WorkspaceWebhookInfo;
+  email?: WorkspaceEmailInfo;
   members: WorkspaceMember[];
   created_at: string;
   updated_at: string;
@@ -921,7 +937,8 @@ export async function createBatch(
   weights?: CustomWeights | null,
   blindMode?: boolean,
   jobFamily?: JobFamily | string,
-  sourceChannel?: SourceChannel | string
+  sourceChannel?: SourceChannel | string,
+  blindFeedbackMode?: boolean
 ): Promise<BatchCreateResponse> {
   const form = new FormData();
   form.append("job_title", jobTitle);
@@ -937,6 +954,9 @@ export async function createBatch(
   }
   if (blindMode) {
     form.append("blind_mode", "true");
+  }
+  if (blindFeedbackMode) {
+    form.append("blind_feedback_mode", "true");
   }
   for (const file of files) {
     form.append("files", file);
@@ -1422,6 +1442,10 @@ export interface InterviewScorecardItem {
   calibration_memory_id: string | null;
   calibration_draft: CalibrationDraft | null;
   expires_at: string | null;
+  sla_due_at?: string | null;
+  reminder_sent_at?: string | null;
+  sla_overdue?: boolean;
+  redacted_until_submit?: boolean;
   submitted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -1461,6 +1485,7 @@ export async function createTaskScorecard(
     interviewer_name?: string;
     questions?: ScorecardQuestionItem[];
     expires_in_hours?: number | null;
+    sla_hours?: number | null;
   }
 ): Promise<InterviewScorecardItem> {
   const res = await apiFetch(`/api/v1/tasks/${taskId}/scorecards`, {
@@ -1469,6 +1494,21 @@ export async function createTaskScorecard(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to create interview scorecard");
+  return res.json();
+}
+
+export interface ScorecardRemindResponse {
+  scorecard_id: string;
+  reminder_sent_at: string;
+  webhook_dispatched: boolean;
+  message: string;
+}
+
+export async function remindTaskScorecard(scorecardId: string): Promise<ScorecardRemindResponse> {
+  const res = await apiFetch(`/api/v1/scorecards/${scorecardId}/remind`, {
+    method: "POST",
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to send scorecard reminder");
   return res.json();
 }
 
@@ -1822,7 +1862,124 @@ export async function deleteEvalRun(runId: string): Promise<void> {
 }
 
 export type WebhookProvider = "feishu" | "dingtalk" | "wecom" | "slack" | "generic";
-export type WebhookEventType = "batch_completed" | "s_tier_candidate_found";
+export type WebhookEventType =
+  | "batch_completed"
+  | "s_tier_candidate_found"
+  | "scorecard_overdue";
+
+export interface WorkspaceEmailTestResult {
+  ok: boolean;
+  provider: string;
+  provider_message_id: string | null;
+  message: string;
+}
+
+export interface OutreachLogItem {
+  id: string;
+  task_id: string;
+  channel: "email" | "ics_download" | string;
+  intent: "invite" | "follow_up" | "reject" | string;
+  recipient_masked: string;
+  subject: string;
+  status: "SENT" | "FAILED" | "GENERATED" | string;
+  provider_message_id: string | null;
+  ics_attached: boolean;
+  sent_at: string;
+}
+
+export async function updateWorkspaceEmail(
+  workspaceId: string,
+  payload: {
+    enabled?: boolean;
+    provider?: "resend" | "smtp";
+    from_email?: string;
+    from_name?: string;
+    smtp_host?: string;
+    smtp_port?: number;
+    smtp_username?: string;
+    smtp_use_tls?: boolean;
+    secret?: string;
+    clear_secret?: boolean;
+  }
+): Promise<WorkspaceDetail> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/email`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update email settings");
+  return res.json();
+}
+
+export async function testWorkspaceEmail(
+  workspaceId: string,
+  toEmail?: string
+): Promise<WorkspaceEmailTestResult> {
+  const res = await apiFetch(`/api/v1/workspaces/${workspaceId}/email/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_email: toEmail || undefined }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to send test email");
+  return res.json();
+}
+
+export async function downloadTaskCalendarInvite(
+  taskId: string,
+  payload: {
+    start_time: string;
+    duration_minutes: number;
+    meeting_url?: string;
+    summary?: string;
+    notes?: string;
+    attendee_email?: string;
+  }
+): Promise<void> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/calendar-invite`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to generate calendar invite");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "interview-invite.ics";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function sendTaskEmail(
+  taskId: string,
+  payload: {
+    intent: DraftMessageIntent;
+    recipient_email: string;
+    subject: string;
+    body: string;
+    attach_ics?: boolean;
+    start_time?: string;
+    duration_minutes?: number;
+    meeting_url?: string;
+  }
+): Promise<OutreachLogItem> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/send-message`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to send email");
+  return res.json();
+}
+
+export async function listTaskOutreachLogs(taskId: string): Promise<OutreachLogItem[]> {
+  const res = await apiFetch(`/api/v1/tasks/${taskId}/outreach-logs`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load outreach history");
+  const data = await res.json();
+  return Array.isArray(data?.items) ? data.items : [];
+}
 
 export interface WorkspaceWebhookInfo {
   enabled: boolean;

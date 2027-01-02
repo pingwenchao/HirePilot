@@ -382,6 +382,7 @@ async def list_batches(
                 job_family=getattr(b, "job_family", "engineering") or "engineering",
                 billing_mode=getattr(b, "billing_mode", "free") or "free",
                 blind_mode=bool(getattr(b, "blind_mode", False)),
+                blind_feedback_mode=bool(getattr(b, "blind_feedback_mode", False)),
                 blind_revealed=getattr(b, "blind_revealed_at", None) is not None,
                 status=b.status,
                 total_files=b.total_files,
@@ -570,6 +571,7 @@ async def _persist_and_enqueue_batch(
     staged_uploads: list[StagedUpload | tuple[str, bytes]],
     initial_rubric: dict[str, Any] | None = None,
     blind_mode: bool = False,
+    blind_feedback_mode: bool = False,
     job_family: str | None = None,
     source_channel: str = "manual_upload",
 ) -> BatchCreateResponse:
@@ -638,6 +640,7 @@ async def _persist_and_enqueue_batch(
         rubric_json=initial_rubric,
         billing_mode=billing_mode,
         blind_mode=blind_mode,
+        blind_feedback_mode=blind_feedback_mode,
         status="PENDING",
         total_files=len(staged_uploads),
     )
@@ -756,6 +759,7 @@ async def create_batch(
     db: Annotated[AsyncSession, Depends(get_db)],
     weights_json: Annotated[str | None, Form()] = None,
     blind_mode: Annotated[bool, Form()] = False,
+    blind_feedback_mode: Annotated[bool, Form()] = False,
     job_family: Annotated[str | None, Form()] = None,
     source_channel: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
@@ -890,6 +894,7 @@ async def create_batch(
             staged_uploads=staged_uploads,
             initial_rubric=initial_rubric,
             blind_mode=bool(blind_mode),
+            blind_feedback_mode=bool(blind_feedback_mode),
             job_family=job_family,
             source_channel=norm_channel,
         )
@@ -1466,6 +1471,7 @@ async def get_batch(
         apply_expires_at=getattr(batch, "apply_expires_at", None),
         apply_max_submissions=int(getattr(batch, "apply_max_submissions", 100) or 100),
         blind_mode=is_blind,
+        blind_feedback_mode=bool(getattr(batch, "blind_feedback_mode", False)),
         blind_revealed=is_revealed,
         status=batch.status,
         total_files=batch.total_files,

@@ -80,6 +80,9 @@ class Workspace(Base):
     webhook_config_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+    email_config_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -342,6 +345,9 @@ class ScreeningBatch(Base):
         Integer, nullable=False, default=100, server_default=text("100")
     )
     blind_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    blind_feedback_mode: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     blind_revealed_at: Mapped[datetime | None] = mapped_column(
@@ -672,6 +678,13 @@ class InterviewScorecard(Base):
         Index("idx_interview_scorecards_workspace", "workspace_id"),
         Index("idx_interview_scorecards_owner", "owner_id"),
         Index("idx_interview_scorecards_status", "status"),
+        Index(
+            "idx_interview_scorecards_sla_pending",
+            "sla_due_at",
+            postgresql_where=text(
+                "status = 'OPEN' AND reminder_sent_at IS NULL AND sla_due_at IS NOT NULL"
+            ),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -720,6 +733,10 @@ class InterviewScorecard(Base):
         nullable=True,
     )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -831,5 +848,43 @@ class AuditLog(Base):
         JSONB(none_as_null=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class OutreachLog(Base):
+    __tablename__ = "outreach_logs"
+    __table_args__ = (Index("idx_outreach_logs_task_sent", "task_id", "sent_at"),)
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("resume_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    channel: Mapped[str] = mapped_column(String(24), nullable=False)
+    intent: Mapped[str] = mapped_column(String(24), nullable=False)
+    recipient_masked: Mapped[str] = mapped_column(String(120), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    ics_attached: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

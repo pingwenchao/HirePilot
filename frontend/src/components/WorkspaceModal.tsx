@@ -9,6 +9,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Mail,
   Settings2,
   Shield,
   Trash2,
@@ -37,8 +38,10 @@ import {
   removeWorkspaceMember,
   revokeWorkspaceInvite,
   testWorkspaceByok,
+  testWorkspaceEmail,
   testWorkspaceWebhook,
   updateWorkspace,
+  updateWorkspaceEmail,
   updateWorkspaceMemberRole,
   updateWorkspaceWebhook,
 } from "@/lib/api";
@@ -65,7 +68,7 @@ const TEAM_BYOK_PRESETS = [
 interface Props {
   open: boolean;
   mode: "create" | "join" | "settings";
-  initialTab?: "members" | "byok" | "webhooks" | "audit" | "general";
+  initialTab?: "members" | "byok" | "webhooks" | "email" | "audit" | "general";
   onClose: () => void;
 }
 
@@ -89,7 +92,7 @@ export function WorkspaceModal({
   const [createQuotaBlocked, setCreateQuotaBlocked] = useState(false);
 
   // Settings mode state
-  const [tab, setTab] = useState<"members" | "byok" | "webhooks" | "audit" | "general">(initialTab);
+  const [tab, setTab] = useState<"members" | "byok" | "webhooks" | "email" | "audit" | "general">(initialTab);
   const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
   const [invites, setInvites] = useState<WorkspaceInviteItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -129,6 +132,20 @@ export function WorkspaceModal({
   const [whTestResult, setWhTestResult] = useState<WorkspaceWebhookTestResult | null>(null);
   const [whTestError, setWhTestError] = useState<string | null>(null);
 
+  // Email BYOK
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailProvider, setEmailProvider] = useState<"resend" | "smtp">("resend");
+  const [emailFromAddr, setEmailFromAddr] = useState("");
+  const [emailFromName, setEmailFromName] = useState("");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpUseTls, setSmtpUseTls] = useState(true);
+  const [emailSecret, setEmailSecret] = useState("");
+  const [emailTestTo, setEmailTestTo] = useState("");
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+
   // Audit logs
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditTotal, setAuditTotal] = useState(0);
@@ -159,6 +176,17 @@ export function WorkspaceModal({
             : ["batch_completed", "s_tier_candidate_found"]) as WebhookEventType[]
         );
         setWhUrl("");
+      }
+      if (ws.email) {
+        setEmailEnabled(ws.email.enabled);
+        setEmailProvider(ws.email.provider === "smtp" ? "smtp" : "resend");
+        setEmailFromAddr(ws.email.from_email || "");
+        setEmailFromName(ws.email.from_name || "");
+        setSmtpHost(ws.email.smtp_host || "");
+        setSmtpPort(ws.email.smtp_port || 587);
+        setSmtpUser(ws.email.smtp_username || "");
+        setSmtpUseTls(ws.email.smtp_use_tls ?? true);
+        setEmailSecret("");
       }
       if (ws.role === "owner") {
         const inv = await listWorkspaceInvites(activeWorkspaceId);
@@ -627,6 +655,7 @@ export function WorkspaceModal({
                   { key: "members", label: t.wsTabMembers, icon: Users, ownerOnly: false },
                   { key: "byok", label: t.wsTabByok, icon: KeyRound, ownerOnly: false },
                   { key: "webhooks", label: isZh ? "消息推送 (Webhook)" : "Webhooks", icon: Bell, ownerOnly: true },
+                  { key: "email", label: isZh ? "邮件发信" : "Email", icon: Mail, ownerOnly: true },
                   { key: "audit", label: isZh ? "操作审计日志" : "Audit Log", icon: History, ownerOnly: true },
                   { key: "general", label: t.wsTabGeneral, icon: Settings2, ownerOnly: false },
                 ] as const
@@ -1112,6 +1141,10 @@ export function WorkspaceModal({
                                 "s_tier_candidate_found",
                                 isZh ? "发现 S 档候选人 (≥ 85)" : "S-Tier Candidate Found (≥ 85)",
                               ],
+                              [
+                                "scorecard_overdue",
+                                isZh ? "评分卡 SLA 超期催办" : "Scorecard SLA Overdue",
+                              ],
                             ] as const
                           ).map(([evKey, evLabel]) => {
                             const checked = whEvents.includes(evKey);
@@ -1262,6 +1295,278 @@ export function WorkspaceModal({
                           {savingWebhook && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <span>{isZh ? "保存推送配置" : "Save Webhook"}</span>
                         </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {tab === "email" && isOwner && (
+                    <div className="space-y-4">
+                      <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-3.5">
+                        <div className="space-y-0.5">
+                          <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                            {isZh ? "启用工作组 BYOK 邮件直发" : "Enable Workspace BYOK Email"}
+                          </div>
+                          <div className="text-[13px] text-[var(--hp-text-secondary)]">
+                            {isZh
+                              ? "凭据经 Fernet/AES 加密落库，支持 Resend API 或 TLS SMTP，用于面试邀约与日历附件发送。"
+                              : "Credentials are encrypted at rest. Supports Resend API or TLS SMTP for interview invites."}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={emailEnabled}
+                          onChange={(e) => setEmailEnabled(e.target.checked)}
+                          className="mt-1 h-4 w-4 rounded accent-[var(--hp-accent)]"
+                        />
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="space-y-1">
+                          <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                            {isZh ? "发信通道" : "Provider"}
+                          </span>
+                          <select
+                            value={emailProvider}
+                            onChange={(e) =>
+                              setEmailProvider(e.target.value === "smtp" ? "smtp" : "resend")
+                            }
+                            className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          >
+                            <option value="resend">Resend (HTTPS API)</option>
+                            <option value="smtp">SMTP (TLS / STARTTLS)</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                            {isZh ? "发件人显示名" : "From Name"}
+                          </span>
+                          <input
+                            type="text"
+                            value={emailFromName}
+                            onChange={(e) => setEmailFromName(e.target.value)}
+                            placeholder="Acme Recruiting"
+                            className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="space-y-1">
+                          <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                            {isZh ? "发件人邮箱" : "From Email"}
+                          </span>
+                          <input
+                            type="email"
+                            value={emailFromAddr}
+                            onChange={(e) => setEmailFromAddr(e.target.value)}
+                            placeholder="recruiting@company.com"
+                            className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                            {emailProvider === "resend"
+                              ? isZh
+                                ? "Resend API Key"
+                                : "Resend API Key"
+                              : isZh
+                                ? "SMTP 密码 / 授权码"
+                                : "SMTP Password"}
+                            {detail?.email?.has_secret && (
+                              <span className="ml-1.5 text-[var(--hp-success-fg)]">
+                                ({detail.email.secret_hint})
+                              </span>
+                            )}
+                          </span>
+                          <input
+                            type="password"
+                            value={emailSecret}
+                            onChange={(e) => setEmailSecret(e.target.value)}
+                            placeholder={
+                              detail?.email?.has_secret
+                                ? isZh
+                                  ? "留空保持现有密钥不变"
+                                  : "Leave blank to keep existing"
+                                : emailProvider === "resend"
+                                  ? "re_..."
+                                  : "••••••••"
+                            }
+                            className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          />
+                        </label>
+                      </div>
+
+                      {emailProvider === "smtp" && (
+                        <div className="grid gap-3 sm:grid-cols-12">
+                          <label className="space-y-1 sm:col-span-5">
+                            <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                              {isZh ? "SMTP 服务器" : "SMTP Host"}
+                            </span>
+                            <input
+                              type="text"
+                              value={smtpHost}
+                              onChange={(e) => setSmtpHost(e.target.value)}
+                              placeholder="smtp.company.com"
+                              className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                            />
+                          </label>
+                          <label className="space-y-1 sm:col-span-2">
+                            <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                              {isZh ? "端口" : "Port"}
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={65535}
+                              value={smtpPort}
+                              onChange={(e) => setSmtpPort(Number(e.target.value) || 587)}
+                              className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                            />
+                          </label>
+                          <label className="space-y-1 sm:col-span-5">
+                            <span className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                              {isZh ? "SMTP 用户名" : "SMTP Username"}
+                            </span>
+                            <input
+                              type="text"
+                              value={smtpUser}
+                              onChange={(e) => setSmtpUser(e.target.value)}
+                              placeholder="recruiting@company.com"
+                              className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                            />
+                          </label>
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--hp-text-secondary)] sm:col-span-12">
+                            <input
+                              type="checkbox"
+                              checked={smtpUseTls}
+                              onChange={(e) => setSmtpUseTls(e.target.checked)}
+                              className="h-4 w-4 rounded accent-[var(--hp-accent)]"
+                            />
+                            <span>
+                              {isZh ? "强制启用 TLS / STARTTLS 加密传输" : "Require TLS / STARTTLS"}
+                            </span>
+                          </label>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hp-border-subtle)] pt-3">
+                        <div className="flex flex-1 flex-wrap items-center gap-2">
+                          <input
+                            type="email"
+                            value={emailTestTo}
+                            onChange={(e) => setEmailTestTo(e.target.value)}
+                            placeholder={
+                              user?.email || (isZh ? "测试收件邮箱" : "Test recipient email")
+                            }
+                            className="h-9 min-w-[200px] flex-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={testingEmail || !detail?.email?.has_secret}
+                            onClick={async () => {
+                              if (!activeWorkspaceId) return;
+                              setTestingEmail(true);
+                              try {
+                                const res = await testWorkspaceEmail(
+                                  activeWorkspaceId,
+                                  emailTestTo.trim() || undefined
+                                );
+                                toast.success(
+                                  isZh
+                                    ? `测试邮件已发出（${res.provider}）`
+                                    : `Test email sent (${res.provider})`
+                                );
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : isZh
+                                      ? "测试发信失败"
+                                      : "Test email failed"
+                                );
+                              } finally {
+                                setTestingEmail(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-50"
+                          >
+                            {testingEmail && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{isZh ? "发送测试邮件" : "Send Test Email"}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {detail?.email?.has_secret && (
+                            <button
+                              type="button"
+                              disabled={savingEmail}
+                              onClick={async () => {
+                                if (!activeWorkspaceId) return;
+                                setSavingEmail(true);
+                                try {
+                                  const updated = await updateWorkspaceEmail(activeWorkspaceId, {
+                                    clear_secret: true,
+                                  });
+                                  setDetail(updated);
+                                  setEmailEnabled(false);
+                                  setEmailSecret("");
+                                  toast.success(
+                                    isZh ? "已清除发信凭据" : "Email credentials cleared"
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error ? err.message : "Failed to clear email key"
+                                  );
+                                } finally {
+                                  setSavingEmail(false);
+                                }
+                              }}
+                              className="inline-flex h-9 items-center rounded-lg border border-[var(--hp-danger-fg)]/35 px-3 text-[13px] font-medium text-[var(--hp-danger-fg)] transition hover:bg-[var(--hp-danger-bg)] disabled:opacity-50"
+                            >
+                              {isZh ? "清除凭据" : "Clear Key"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={savingEmail}
+                            onClick={async () => {
+                              if (!activeWorkspaceId) return;
+                              setSavingEmail(true);
+                              try {
+                                const updated = await updateWorkspaceEmail(activeWorkspaceId, {
+                                  enabled: emailEnabled,
+                                  provider: emailProvider,
+                                  from_email: emailFromAddr.trim(),
+                                  from_name: emailFromName.trim(),
+                                  smtp_host: smtpHost.trim(),
+                                  smtp_port: smtpPort,
+                                  smtp_username: smtpUser.trim(),
+                                  smtp_use_tls: smtpUseTls,
+                                  secret: emailSecret.trim() || undefined,
+                                });
+                                setDetail(updated);
+                                setEmailSecret("");
+                                toast.success(
+                                  isZh ? "邮件发信配置已保存" : "Email settings saved"
+                                );
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : isZh
+                                      ? "保存发信配置失败"
+                                      : "Failed to save email settings"
+                                );
+                              } finally {
+                                setSavingEmail(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#09090B] px-5 text-[13px] font-medium text-white hover:bg-[#27272A] disabled:opacity-50 dark:bg-[#FAFAFA] dark:text-[#09090B]"
+                          >
+                            {savingEmail && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{isZh ? "保存发信配置" : "Save Email"}</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}

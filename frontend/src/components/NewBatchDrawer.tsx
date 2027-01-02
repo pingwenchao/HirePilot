@@ -120,6 +120,7 @@ export function NewBatchDrawer({
   const [weightsModified, setWeightsModified] = useState(false);
   const [weights, setWeights] = useState<CustomWeights>(DEFAULT_WEIGHTS);
   const [blindMode, setBlindMode] = useState(false);
+  const [blindFeedbackMode, setBlindFeedbackMode] = useState(false);
   const [sourceChannel, setSourceChannel] = useState<SourceChannel>("manual_upload");
 
   const [inputMode, setInputMode] = useState<"files" | "paste" | "pool">("files");
@@ -466,7 +467,8 @@ export function NewBatchDrawer({
         normalized,
         blindMode,
         selectedPreset as JobFamily,
-        sourceChannel
+        sourceChannel,
+        blindFeedbackMode
       );
       if (hasDormantSelected) {
         try {
@@ -1068,6 +1070,26 @@ export function NewBatchDrawer({
                 type="checkbox"
                 checked={blindMode}
                 onChange={(e) => setBlindMode(e.target.checked)}
+                className="mt-1 h-4 w-4 shrink-0 rounded border-[var(--hp-border-strong)] accent-[var(--hp-accent)]"
+              />
+            </label>
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3.5 py-2.5 transition hover:border-[var(--hp-accent)]/40">
+              <div className="space-y-0.5">
+                <div className="text-[13px] font-semibold text-[var(--hp-text-primary)]">
+                  {locale === "zh"
+                    ? "盲态面评（提交前隐藏他人打分）"
+                    : "Anti-Anchoring Blind Feedback"}
+                </div>
+                <div className="text-[13px] leading-[1.45] text-[var(--hp-text-secondary)]">
+                  {locale === "zh"
+                    ? "面试官提交本人评分卡前，系统自动屏蔽同候选人其他轮次的分数与评语，避免锚定偏见。"
+                    : "Hides peer interview scores and notes until an interviewer submits their own scorecard."}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={blindFeedbackMode}
+                onChange={(e) => setBlindFeedbackMode(e.target.checked)}
                 className="mt-1 h-4 w-4 shrink-0 rounded border-[var(--hp-border-strong)] accent-[var(--hp-accent)]"
               />
             </label>

@@ -19,6 +19,7 @@ from app.auth.deps import (
     verify_batch_access,
 )
 from app.auth.rate_limit import enforce_rate_limit
+from app.auth.security import SecretDecryptError, decrypt_secret
 from app.db.models import InterviewScorecard, ResumeTask, ScreeningBatch
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingServiceError
@@ -31,13 +32,22 @@ from app.schemas import (
     ScorecardListResponse,
     ScorecardOut,
     ScorecardQuestionItem,
+    ScorecardRemindResponse,
 )
 from app.services.audit import record_audit_event
 from app.services.debrief_synthesizer import (
     build_deterministic_debrief,
     synthesize_debrief_with_llm,
 )
-from app.services.pii_redactor import blind_candidate_label
+from app.services.pii_redactor import blind_candidate_label, redact_pii_text
+from app.services.scorecard_sla import (
+    format_overdue_duration,
+    safe_candidate_label_for_webhook,
+)
+from app.services.webhooks import (
+    build_scorecard_overdue_lines,
+    send_webhook_request,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["scorecards"])
 public_router = APIRouter(prefix="/api/v1/public/interviews", tags=["public-interviews"])
@@ -56,6 +66,7 @@ class ScorecardCreateRequest(BaseModel):
     interviewer_name: str | None = Field(default=None, max_length=100)
     questions: list[ScorecardQuestionItem] | None = Field(default=None, max_length=20)
     expires_in_hours: int | None = Field(default=168, ge=1, le=720)
+    sla_hours: int | None = Field(default=24, ge=4, le=168)
 
 
 class ScorecardSubmitRequest(BaseModel):
@@ -205,9 +216,49 @@ def compute_calibration_draft(
     )
 
 
-def _to_scorecard_out(task: ResumeTask, sc: InterviewScorecard) -> ScorecardOut:
+def _to_scorecard_out(
+    task: ResumeTask,
+    sc: InterviewScorecard,
+    *,
+    redacted_until_submit: bool = False,
+) -> ScorecardOut:
     raw_qs = sc.questions_json if isinstance(sc.questions_json, list) else []
     questions = [ScorecardQuestionItem.model_validate(q) for q in raw_qs if isinstance(q, dict)]
+    sla_due_at = getattr(sc, "sla_due_at", None)
+    reminder_sent_at = getattr(sc, "reminder_sent_at", None)
+    now = datetime.now(UTC)
+    if sla_due_at is not None:
+        due_cmp = sla_due_at if sla_due_at.tzinfo is not None else sla_due_at.replace(tzinfo=UTC)
+        sla_overdue = sc.status == "OPEN" and due_cmp < now
+    else:
+        sla_overdue = False
+
+    if redacted_until_submit:
+        return ScorecardOut(
+            id=sc.id,
+            task_id=sc.task_id,
+            token=sc.token,
+            round_name=sc.round_name,
+            interviewer_name=sc.interviewer_name,
+            questions=questions,
+            responses=None,
+            overall_verdict=None,
+            overall_score=None,
+            summary_notes=None,
+            status=sc.status,
+            calibration_applied=bool(sc.calibration_applied),
+            calibration_memory_id=None,
+            calibration_draft=None,
+            expires_at=sc.expires_at,
+            sla_due_at=sla_due_at,
+            reminder_sent_at=reminder_sent_at,
+            sla_overdue=sla_overdue,
+            redacted_until_submit=True,
+            submitted_at=sc.submitted_at,
+            created_at=sc.created_at,
+            updated_at=sc.updated_at,
+        )
+
     raw_res = sc.responses_json if isinstance(sc.responses_json, list) else None
     responses = (
         [ScorecardAnswerItem.model_validate(r) for r in raw_res if isinstance(r, dict)]
@@ -230,6 +281,10 @@ def _to_scorecard_out(task: ResumeTask, sc: InterviewScorecard) -> ScorecardOut:
         calibration_memory_id=sc.calibration_memory_id,
         calibration_draft=compute_calibration_draft(task, sc),
         expires_at=sc.expires_at,
+        sla_due_at=sla_due_at,
+        reminder_sent_at=reminder_sent_at,
+        sla_overdue=sla_overdue,
+        redacted_until_submit=False,
         submitted_at=sc.submitted_at,
         created_at=sc.created_at,
         updated_at=sc.updated_at,
@@ -256,17 +311,29 @@ def _to_public_scorecard(
         else None
     )
     ai_val = task.ai_original_score if task.ai_original_score is not None else task.final_score
+    is_blind = bool(getattr(batch, "blind_mode", False)) and (
+        getattr(batch, "blind_revealed_at", None) is None
+    )
+    candidate_label = "Blind Candidate" if is_blind else task.filename
+    safe_quotes = task.evidence_quotes
+    if is_blind and isinstance(safe_quotes, list):
+        safe_quotes = [
+            {**q, "quote": redact_pii_text(str(q.get("quote") or ""))}
+            if isinstance(q, dict)
+            else redact_pii_text(str(q))
+            for q in safe_quotes
+        ]
     return PublicScorecardResponse(
         id=sc.id,
         round_name=sc.round_name,
         interviewer_name=sc.interviewer_name,
         status=sc.status,
         job_title=batch.job_title,
-        candidate_label=task.filename,
+        candidate_label=candidate_label,
         ai_score=float(ai_val) if ai_val is not None else None,
         skills=skills,
         inflation_flags=task.inflation_flags,
-        evidence_quotes=task.evidence_quotes,
+        evidence_quotes=safe_quotes,
         questions=questions,
         responses=responses,
         overall_verdict=sc.overall_verdict,
@@ -305,9 +372,15 @@ async def create_task_scorecard(
         if payload.questions
         else _build_default_questions(task)
     )
+    now_utc = datetime.now(UTC)
     expires_at = (
-        datetime.now(UTC) + timedelta(hours=payload.expires_in_hours)
+        now_utc + timedelta(hours=payload.expires_in_hours)
         if payload.expires_in_hours is not None
+        else None
+    )
+    sla_due_at = (
+        now_utc + timedelta(hours=payload.sla_hours)
+        if payload.sla_hours is not None
         else None
     )
     sc = InterviewScorecard(
@@ -321,6 +394,7 @@ async def create_task_scorecard(
         status="OPEN",
         calibration_applied=False,
         expires_at=expires_at,
+        sla_due_at=sla_due_at,
     )
     db.add(sc)
     await db.commit()
@@ -344,17 +418,136 @@ async def list_task_scorecards(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     task, batch = row
-    await verify_batch_access(db, batch, current_user, require_write=False)
+    _ws, effective_role = await resolve_batch_access(db, batch, current_user, require_write=False)
 
-    rows = (
-        await db.execute(
-            select(InterviewScorecard)
-            .where(InterviewScorecard.task_id == task.id)
-            .order_by(desc(InterviewScorecard.created_at))
+    rows = list(
+        (
+            await db.execute(
+                select(InterviewScorecard)
+                .where(InterviewScorecard.task_id == task.id)
+                .order_by(desc(InterviewScorecard.created_at))
+            )
         )
-    ).scalars().all()
-    items = [_to_scorecard_out(task, sc) for sc in rows]
+        .scalars()
+        .all()
+    )
+
+    blind_feedback = bool(getattr(batch, "blind_feedback_mode", False))
+    own_open_ids: set[UUID] = set()
+    if blind_feedback and effective_role != "owner":
+        user_name = str(getattr(current_user, "name", "") or "").strip().lower()
+        user_email = str(getattr(current_user, "email", "") or "").strip().lower()
+        for sc in rows:
+            if sc.status != "OPEN":
+                continue
+            int_name = str(getattr(sc, "interviewer_name", "") or "").strip().lower()
+            matches_identity = bool(int_name) and int_name in {user_name, user_email}
+            matches_owner = not int_name and getattr(sc, "owner_id", None) == current_user.id
+            if matches_identity or matches_owner:
+                own_open_ids.add(sc.id)
+
+    has_pending_own = bool(own_open_ids)
+    items = [
+        _to_scorecard_out(
+            task,
+            sc,
+            redacted_until_submit=(
+                has_pending_own and sc.id not in own_open_ids and sc.status == "SUBMITTED"
+            ),
+        )
+        for sc in rows
+    ]
     return ScorecardListResponse(count=len(items), items=items)
+
+
+@router.post("/scorecards/{scorecard_id}/remind", response_model=ScorecardRemindResponse)
+async def send_scorecard_reminder(
+    scorecard_id: UUID,
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ScorecardRemindResponse:
+    row = (
+        await db.execute(
+            select(InterviewScorecard, ResumeTask, ScreeningBatch)
+            .join(ResumeTask, InterviewScorecard.task_id == ResumeTask.id)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(InterviewScorecard.id == scorecard_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scorecard not found")
+    sc, task, batch = row
+    ws, _effective_role = await resolve_batch_access(db, batch, current_user, require_write=True)
+
+    if sc.status != "OPEN":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only open scorecards can receive reminders.",
+        )
+
+    now_utc = datetime.now(UTC)
+    sc.reminder_sent_at = now_utc
+    webhook_dispatched = False
+    candidate_label = safe_candidate_label_for_webhook(batch, task)
+    sla_due_at = getattr(sc, "sla_due_at", None)
+    overdue_label = (
+        format_overdue_duration(sla_due_at, now_utc)
+        if sla_due_at is not None and (
+            (sla_due_at if sla_due_at.tzinfo else sla_due_at.replace(tzinfo=UTC)) < now_utc
+        )
+        else "pending (manual nudge)"
+    )
+
+    if ws is not None:
+        raw_cfg = getattr(ws, "webhook_config_json", None)
+        cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+        enc_url = str(cfg.get("webhook_url_enc") or "").strip()
+        if cfg.get("enabled") and enc_url:
+            try:
+                webhook_url = decrypt_secret(enc_url).strip()
+            except SecretDecryptError:
+                webhook_url = ""
+            if webhook_url:
+                lines = build_scorecard_overdue_lines(
+                    job_title=str(getattr(batch, "job_title", "") or ""),
+                    round_name=str(getattr(sc, "round_name", "") or "Interview"),
+                    interviewer_name=getattr(sc, "interviewer_name", None),
+                    candidate_label=candidate_label,
+                    overdue_duration=overdue_label,
+                )
+                try:
+                    res = await send_webhook_request(
+                        webhook_url,
+                        provider=str(cfg.get("provider") or "").strip() or None,
+                        title=f"Scorecard Reminder · {getattr(batch, 'job_title', '')}",
+                        lines=lines,
+                    )
+                    webhook_dispatched = bool(res.get("ok"))
+                except Exception:  # noqa: BLE001
+                    webhook_dispatched = False
+
+        record_audit_event(
+            db,
+            workspace_id=ws.id,
+            actor=current_user,
+            action="scorecard.reminded",
+            target_type="scorecard",
+            target_id=sc.id,
+            summary=f"Sent reminder for {sc.round_name} ({candidate_label})",
+            metadata={"webhook_dispatched": webhook_dispatched, "overdue": overdue_label},
+        )
+
+    await db.commit()
+    return ScorecardRemindResponse(
+        scorecard_id=sc.id,
+        reminder_sent_at=now_utc,
+        webhook_dispatched=webhook_dispatched,
+        message=(
+            "Reminder sent via workspace webhook."
+            if webhook_dispatched
+            else "Reminder timestamp recorded (no active workspace webhook configured)."
+        ),
+    )
 
 
 @router.post("/scorecards/{scorecard_id}/apply-calibration", response_model=ScorecardOut)

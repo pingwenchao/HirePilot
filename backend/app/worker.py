@@ -91,6 +91,7 @@ class ResumeWorker:
         orphan_min_age_seconds: float = 60.0,
         heartbeat_interval_sec: float = 10.0,
         cleanup_interval_sec: float = 3600.0,
+        sla_sweep_interval_sec: float = 900.0,
         upload_ttl_hours: float = 72.0,
         task_lock_ms: int | None = None,
         heartbeat_file: Path | None = None,
@@ -118,6 +119,7 @@ class ResumeWorker:
         self.orphan_min_age_seconds = orphan_min_age_seconds
         self.heartbeat_interval_sec = heartbeat_interval_sec
         self.cleanup_interval_sec = cleanup_interval_sec
+        self.sla_sweep_interval_sec = sla_sweep_interval_sec
         self.upload_ttl_hours = upload_ttl_hours
         self.task_lock_ms = (
             task_lock_ms if task_lock_ms is not None else max(30_000, self.claim_idle_ms)
@@ -835,6 +837,11 @@ class ResumeWorker:
             active_batch_ids=protected_batch_ids,
         )
 
+    async def sweep_overdue_scorecards_once(self) -> int:
+        from app.services.scorecard_sla import sweep_overdue_scorecards
+
+        return await sweep_overdue_scorecards(self.session_factory)
+
     async def read_once(self, count: int | None = None, block_ms: int = 1000) -> int:
         """Read a batch of new messages from Redis Streams and process them concurrently."""
         await self.ensure_group()
@@ -982,11 +989,26 @@ class ResumeWorker:
                     except Exception:
                         logger.exception("Error during expired upload cleanup loop")
 
+        async def _sla_reminder_loop() -> None:
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=self.sla_sweep_interval_sec)
+                except TimeoutError:
+                    try:
+                        reminded = await self.sweep_overdue_scorecards_once()
+                        if reminded:
+                            logger.info("Sent %d overdue scorecard SLA reminder(s)", reminded)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logger.exception("Error during scorecard SLA reminder loop")
+
         bg_tasks = [
             asyncio.create_task(_reclaim_loop()),
             asyncio.create_task(_sweep_orphan_pending_loop()),
             asyncio.create_task(_heartbeat_loop()),
             asyncio.create_task(_cleanup_uploads_loop()),
+            asyncio.create_task(_sla_reminder_loop()),
         ]
         try:
             while not stop.is_set():

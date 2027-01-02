@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
   Brain,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Copy,
   ExternalLink,
   Loader2,
+  Lock,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -24,6 +27,7 @@ import {
   deleteTaskScorecard,
   generateTaskDebrief,
   listTaskScorecards,
+  remindTaskScorecard,
   submitTaskFeedback,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
@@ -76,6 +80,8 @@ export function InterviewScorecardPanel({
   const [creating, setCreating] = useState(false);
   const [roundName, setRoundName] = useState(isZh ? "一面 · 技术深挖" : "Technical Round 1");
   const [interviewerName, setInterviewerName] = useState("");
+  const [slaHours, setSlaHours] = useState<string>("24");
+  const [remindingId, setRemindingId] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [draftScores, setDraftScores] = useState<Record<string, string>>({});
   const [draftReasons, setDraftReasons] = useState<Record<string, string>>({});
@@ -143,6 +149,7 @@ export function InterviewScorecardPanel({
         interviewer_name: interviewerName.trim() || undefined,
         questions: bundled.length > 0 ? bundled : undefined,
         expires_in_hours: 168,
+        sla_hours: slaHours === "none" ? null : Number(slaHours),
       });
       setCards((prev) => [created, ...prev]);
       setInterviewerName("");
@@ -171,6 +178,37 @@ export function InterviewScorecardPanel({
       toast.success(isZh ? "评分卡已删除" : "Scorecard deleted");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : isZh ? "删除失败" : "Failed to delete");
+    }
+  };
+
+  const handleSendReminder = async (id: string) => {
+    setRemindingId(id);
+    try {
+      const res = await remindTaskScorecard(id);
+      setCards((prev) =>
+        prev.map((c) =>
+          c.id === id ? { ...c, reminder_sent_at: res.reminder_sent_at } : c
+        )
+      );
+      toast.success(
+        res.webhook_dispatched
+          ? isZh
+            ? "已通过工作组 Webhook 发送催办提醒"
+            : "Reminder sent via workspace webhook"
+          : isZh
+            ? "已记录催办状态（当前未启用工作组 Webhook）"
+            : "Reminder recorded (no active workspace webhook)"
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? "发送催办失败"
+            : "Failed to send reminder"
+      );
+    } finally {
+      setRemindingId(null);
     }
   };
 
@@ -308,7 +346,7 @@ export function InterviewScorecardPanel({
               onChange={(e) => setRoundName(e.target.value)}
               maxLength={80}
               placeholder={isZh ? "面试轮次，例如：一面 · 系统设计" : "Round name (e.g., Technical Round 1)"}
-              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none transition focus:border-[var(--hp-accent)] focus:bg-[var(--hp-bg-surface)] sm:col-span-5"
+              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none transition focus:border-[var(--hp-accent)] focus:bg-[var(--hp-bg-surface)] sm:col-span-4"
             />
             <input
               type="text"
@@ -316,8 +354,21 @@ export function InterviewScorecardPanel({
               onChange={(e) => setInterviewerName(e.target.value)}
               maxLength={100}
               placeholder={isZh ? "面试官姓名（选填）" : "Interviewer (optional)"}
-              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none transition focus:border-[var(--hp-accent)] focus:bg-[var(--hp-bg-surface)] sm:col-span-4"
+              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none transition focus:border-[var(--hp-accent)] focus:bg-[var(--hp-bg-surface)] sm:col-span-3"
             />
+            <select
+              value={slaHours}
+              onChange={(e) => setSlaHours(e.target.value)}
+              aria-label={isZh ? "SLA 截止时长" : "SLA deadline"}
+              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none transition focus:border-[var(--hp-accent)] sm:col-span-2"
+            >
+              <option value="4">{isZh ? "SLA 4h" : "SLA 4h"}</option>
+              <option value="12">{isZh ? "SLA 12h" : "SLA 12h"}</option>
+              <option value="24">{isZh ? "SLA 24h" : "SLA 24h"}</option>
+              <option value="48">{isZh ? "SLA 48h" : "SLA 48h"}</option>
+              <option value="72">{isZh ? "SLA 72h" : "SLA 72h"}</option>
+              <option value="none">{isZh ? "不限 SLA" : "No SLA"}</option>
+            </select>
             <button
               type="button"
               disabled={creating || !roundName.trim()}
@@ -573,6 +624,32 @@ export function InterviewScorecardPanel({
                           {card.overall_score.toFixed(1)}
                         </span>
                       )}
+                      {card.status === "OPEN" && card.sla_overdue && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                          <Clock className="h-3 w-3" />
+                          <span>{isZh ? "SLA 已超期" : "SLA Overdue"}</span>
+                        </span>
+                      )}
+                      {card.status === "OPEN" && !card.sla_overdue && card.sla_due_at && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-warn-fg)]">
+                          <Clock className="h-3 w-3" />
+                          <span>
+                            {isZh ? "截止 " : "Due "}
+                            {new Date(card.sla_due_at).toLocaleString(isZh ? "zh-CN" : "en-US", {
+                              month: "numeric",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </span>
+                      )}
+                      {card.reminder_sent_at && card.status === "OPEN" && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-bg-subtle)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                          <Bell className="h-3 w-3" />
+                          <span>{isZh ? "已催办" : "Reminded"}</span>
+                        </span>
+                      )}
                     </div>
                     <div className="text-[13px] text-[var(--hp-text-tertiary)]">
                       {card.interviewer_name || (isZh ? "未指定面试官" : "Any interviewer")} ·{" "}
@@ -581,7 +658,22 @@ export function InterviewScorecardPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canWrite && card.status === "OPEN" && (
+                      <button
+                        type="button"
+                        disabled={remindingId === card.id}
+                        onClick={() => handleSendReminder(card.id)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--hp-warn-fg)]/35 bg-[var(--hp-warn-bg)] px-2.5 text-[13px] font-medium text-[var(--hp-warn-fg)] transition hover:opacity-90 disabled:opacity-50"
+                      >
+                        {remindingId === card.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Bell className="h-3.5 w-3.5" />
+                        )}
+                        <span>{isZh ? "发送催办" : "Remind"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCopyLink(card.token)}
@@ -612,10 +704,21 @@ export function InterviewScorecardPanel({
                   </div>
                 </div>
 
-                {card.summary_notes && (
-                  <p className="rounded-lg bg-[var(--hp-bg-canvas)] p-3 text-[13px] leading-[1.5] text-[var(--hp-text-primary)]">
-                    {card.summary_notes}
-                  </p>
+                {card.redacted_until_submit ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-dashed border-[var(--hp-border-strong)] bg-[var(--hp-bg-canvas)] px-3.5 py-3 text-[13px] text-[var(--hp-text-secondary)]">
+                    <Lock className="h-4 w-4 shrink-0 text-[var(--hp-accent)]" />
+                    <span>
+                      {isZh
+                        ? "盲态面评保护中：提交本轮评分后可见其他面试官的评分与评语。"
+                        : "Blind feedback active: scores and notes are hidden until you submit your own scorecard."}
+                    </span>
+                  </div>
+                ) : (
+                  card.summary_notes && (
+                    <p className="rounded-lg bg-[var(--hp-bg-canvas)] p-3 text-[13px] leading-[1.5] text-[var(--hp-text-primary)]">
+                      {card.summary_notes}
+                    </p>
+                  )
                 )}
 
                 {card.calibration_applied && (

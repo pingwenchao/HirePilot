@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Ban,
   Brain,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -29,6 +30,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Share2,
   Star,
   Trash2,
@@ -45,6 +47,7 @@ import {
   CopilotQuestion,
   DraftMessageChannel,
   DraftMessageIntent,
+  OutreachLogItem,
   PipelineStage,
   ProfileStatusFlag,
   TaskCommentItem,
@@ -53,6 +56,7 @@ import {
   askTaskCopilot,
   createTaskComment,
   deleteTaskComment,
+  downloadTaskCalendarInvite,
   draftTaskMessage,
   getCandidateProfile,
   getResourceToken,
@@ -60,8 +64,10 @@ import {
   getTaskFeedback,
   isQuotaExceededError,
   listTaskComments,
+  listTaskOutreachLogs,
   openAccountSettingsModal,
   rerunTask,
+  sendTaskEmail,
   submitTaskFeedback,
   taskFileUrl,
   updateCandidateProfile,
@@ -369,6 +375,15 @@ export function CandidateDrawer({
   const [outreachModelUsed, setOutreachModelUsed] = useState<string | null>(null);
   const outreachSeedKeyRef = useRef<string>("");
 
+  const [scheduleStart, setScheduleStart] = useState("");
+  const [scheduleDuration, setScheduleDuration] = useState<number>(45);
+  const [meetingUrl, setMeetingUrl] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState("");
+  const [attachIcsOnSend, setAttachIcsOnSend] = useState(true);
+  const [downloadingIcs, setDownloadingIcs] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [outreachLogs, setOutreachLogs] = useState<OutreachLogItem[]>([]);
+
   const [adjustedScore, setAdjustedScore] = useState("");
   const [reason, setReason] = useState("");
   const [savingFeedback, setSavingFeedback] = useState(false);
@@ -406,15 +421,17 @@ export function CandidateDrawer({
     setRightTab("assessment");
     setMobilePane("assessment");
     try {
-      const [detail, history, commentList] = await Promise.all([
+      const [detail, history, commentList, logList] = await Promise.all([
         getTaskDetail(taskId),
         getTaskFeedback(taskId).catch(() => [] as TaskFeedbackItem[]),
         listTaskComments(taskId).catch(() => [] as TaskCommentItem[]),
+        listTaskOutreachLogs(taskId).catch(() => [] as OutreachLogItem[]),
       ]);
       if (seq !== loadSeqRef.current) return;
       setTask(detail);
       setFeedbackHistory(history);
       setComments(commentList);
+      setOutreachLogs(logList);
       setAdjustedScore(detail.final_score !== null ? String(detail.final_score) : "");
       const stage = (detail.pipeline_stage as PipelineStage) || "NEW";
       setPipelineStage(stage);
@@ -2395,6 +2412,245 @@ export function CandidateDrawer({
                           <Copy className="h-3.5 w-3.5" />
                           <span>{t.outreachCopyBtn}</span>
                         </button>
+                      </div>
+
+                      {/* Interview Scheduling (.ics) & Direct BYOK Email (#25) */}
+                      <div className="space-y-3 border-t border-[var(--hp-border-subtle)] pt-3.5">
+                        <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                          <Calendar className="h-4 w-4 text-[var(--hp-accent)]" />
+                          <span>
+                            {locale === "zh"
+                              ? "面试排期与直发邮件"
+                              : "Interview Scheduling & Direct Email"}
+                          </span>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-12">
+                          <input
+                            type="datetime-local"
+                            value={scheduleStart}
+                            onChange={(e) => setScheduleStart(e.target.value)}
+                            aria-label={locale === "zh" ? "面试开始时间" : "Interview start time"}
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-5"
+                          />
+                          <select
+                            value={scheduleDuration}
+                            onChange={(e) => setScheduleDuration(Number(e.target.value))}
+                            aria-label={locale === "zh" ? "面试时长" : "Duration"}
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-3"
+                          >
+                            <option value={30}>{locale === "zh" ? "30 分钟" : "30 min"}</option>
+                            <option value={45}>{locale === "zh" ? "45 分钟" : "45 min"}</option>
+                            <option value={60}>{locale === "zh" ? "60 分钟" : "60 min"}</option>
+                            <option value={90}>{locale === "zh" ? "90 分钟" : "90 min"}</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!canWrite || downloadingIcs || !scheduleStart}
+                            onClick={async () => {
+                              if (!scheduleStart) return;
+                              setDownloadingIcs(true);
+                              try {
+                                await downloadTaskCalendarInvite(task.id, {
+                                  start_time: new Date(scheduleStart).toISOString(),
+                                  duration_minutes: scheduleDuration,
+                                  meeting_url: meetingUrl.trim() || undefined,
+                                  summary: outreachSubject.trim() || undefined,
+                                  attendee_email: recipientEmail.trim() || undefined,
+                                });
+                                toast.success(
+                                  locale === "zh"
+                                    ? "已生成并下载 .ics 会议日历"
+                                    : ".ics calendar invite downloaded"
+                                );
+                                listTaskOutreachLogs(task.id)
+                                  .then(setOutreachLogs)
+                                  .catch(() => {});
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : locale === "zh"
+                                      ? "生成日历失败"
+                                      : "Failed to download .ics"
+                                );
+                              } finally {
+                                setDownloadingIcs(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] transition hover:bg-[var(--hp-bg-subtle)] disabled:opacity-45 sm:col-span-4"
+                          >
+                            {downloadingIcs ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            <span>{locale === "zh" ? "下载 .ics 日历" : "Download .ics"}</span>
+                          </button>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-12">
+                          <input
+                            type="url"
+                            value={meetingUrl}
+                            onChange={(e) => setMeetingUrl(e.target.value)}
+                            placeholder={
+                              locale === "zh"
+                                ? "会议链接（腾讯会议 / Zoom / 飞书）"
+                                : "Meeting URL (Zoom / Meet / Feishu)"
+                            }
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-6"
+                          />
+                          <input
+                            type="email"
+                            value={recipientEmail}
+                            onChange={(e) => setRecipientEmail(e.target.value)}
+                            placeholder={
+                              locale === "zh" ? "候选人邮箱地址" : "Candidate email address"
+                            }
+                            className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none focus:border-[var(--hp-accent)] sm:col-span-6"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--hp-text-secondary)]">
+                            <input
+                              type="checkbox"
+                              checked={attachIcsOnSend}
+                              onChange={(e) => setAttachIcsOnSend(e.target.checked)}
+                              className="h-4 w-4 rounded border-[var(--hp-border-strong)] accent-[var(--hp-accent)]"
+                            />
+                            <span>
+                              {locale === "zh"
+                                ? "同时附带 .ics 会议日历附件"
+                                : "Attach .ics calendar invite"}
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={
+                              !canWrite ||
+                              sendingEmail ||
+                              task.blind_masked ||
+                              !recipientEmail.trim() ||
+                              !outreachSubject.trim() ||
+                              !outreachDraft.trim()
+                            }
+                            title={
+                              task.blind_masked
+                                ? locale === "zh"
+                                  ? "盲审未揭盲前禁止直发邮件"
+                                  : "Direct email blocked in Blind Mode"
+                                : undefined
+                            }
+                            onClick={async () => {
+                              setSendingEmail(true);
+                              try {
+                                const log = await sendTaskEmail(task.id, {
+                                  intent: outreachMode,
+                                  recipient_email: recipientEmail.trim(),
+                                  subject: outreachSubject.trim(),
+                                  body: outreachDraft,
+                                  attach_ics: Boolean(attachIcsOnSend && scheduleStart),
+                                  start_time: scheduleStart
+                                    ? new Date(scheduleStart).toISOString()
+                                    : undefined,
+                                  duration_minutes: scheduleDuration,
+                                  meeting_url: meetingUrl.trim() || undefined,
+                                });
+                                setOutreachLogs((prev) => [log, ...prev]);
+                                toast.success(
+                                  locale === "zh"
+                                    ? `已通过工作组邮箱发送至 ${log.recipient_masked}`
+                                    : `Email sent to ${log.recipient_masked}`
+                                );
+                              } catch (err) {
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : locale === "zh"
+                                      ? "发送邮件失败"
+                                      : "Failed to send email"
+                                );
+                                listTaskOutreachLogs(task.id)
+                                  .then(setOutreachLogs)
+                                  .catch(() => {});
+                              } finally {
+                                setSendingEmail(false);
+                              }
+                            }}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-accent)] px-4 text-[13px] font-medium text-white transition hover:opacity-95 disabled:opacity-45"
+                          >
+                            {sendingEmail ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {locale === "zh"
+                                ? "通过工作组邮箱发送"
+                                : "Send via Workspace Email"}
+                            </span>
+                          </button>
+                        </div>
+
+                        {task.blind_masked && (
+                          <p className="text-[13px] text-[var(--hp-warn-fg)]">
+                            {locale === "zh"
+                              ? "当前批次处于匿名盲审未揭盲状态，已阻断直发邮件。如需发信请先由 Owner 揭盲。"
+                              : "Direct email delivery is disabled while Blind Mode is active. Reveal identities first."}
+                          </p>
+                        )}
+
+                        {outreachLogs.length > 0 && (
+                          <div className="space-y-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] p-3">
+                            <div className="text-[13px] font-semibold text-[var(--hp-text-secondary)]">
+                              {locale === "zh" ? "沟通与发送记录" : "Outreach Timeline"}
+                            </div>
+                            <div className="space-y-1.5">
+                              {outreachLogs.slice(0, 6).map((log) => (
+                                <div
+                                  key={log.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-[13px]"
+                                >
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 font-medium ${
+                                        log.status === "SENT"
+                                          ? "bg-[var(--hp-success-bg)] text-[var(--hp-success-fg)]"
+                                          : log.status === "FAILED"
+                                            ? "bg-[var(--hp-danger-bg)] text-[var(--hp-danger-fg)]"
+                                            : "bg-[var(--hp-accent-soft)] text-[var(--hp-accent)]"
+                                      }`}
+                                    >
+                                      {log.channel === "ics_download" ? ".ics" : log.status}
+                                    </span>
+                                    <span className="truncate font-medium text-[var(--hp-text-primary)]">
+                                      {log.subject}
+                                    </span>
+                                    <span className="text-[var(--hp-text-tertiary)]">
+                                      → {log.recipient_masked}
+                                    </span>
+                                    {log.ics_attached && (
+                                      <span className="text-[var(--hp-accent)]">+ICS</span>
+                                    )}
+                                  </div>
+                                  <span className="tabular-nums text-[var(--hp-text-tertiary)]">
+                                    {new Date(log.sent_at).toLocaleString(
+                                      locale === "zh" ? "zh-CN" : "en-US",
+                                      {
+                                        month: "numeric",
+                                        day: "numeric",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      }
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </>

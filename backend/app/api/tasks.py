@@ -36,6 +36,7 @@ from app.config import get_settings
 from app.db.models import (
     CandidateProfile,
     InterviewScorecard,
+    OutreachLog,
     ResumeTask,
     ScreeningBatch,
     TaskComment,
@@ -49,12 +50,16 @@ from app.queue.streams import enqueue_task, ensure_consumer_group
 from app.rag.embeddings import EmbeddingServiceError
 from app.router.model_router import TieredModelRouter
 from app.schemas import (
+    CalendarInviteRequest,
     CopilotQuestion,
     CopilotResponse,
     DraftMessageRequest,
     DraftMessageResponse,
+    OutreachLogListResponse,
+    OutreachLogOut,
     RecommendationReportRequest,
     RecommendationReportResponse,
+    SendMessageRequest,
     StageUpdateResponse,
     TalentPoolItem,
     TalentPoolListResponse,
@@ -66,9 +71,16 @@ from app.schemas import (
     TaskRerunResponse,
 )
 from app.services.audit import record_audit_event
+from app.services.calendar_ics import build_interview_ics
 from app.services.candidate_identity import (
     build_profile_meta_map,
     mark_profile_rejected_cooldown,
+)
+from app.services.email_delivery import (
+    EmailDeliveryError,
+    mask_email_address,
+    send_workspace_email,
+    validate_no_crlf,
 )
 from app.services.pii_redactor import (
     blind_candidate_label,
@@ -1377,4 +1389,197 @@ async def generate_task_recommendation_report(
         candidate_label=candidate_label,
         byok_override=byok_override,
         include_reviewer_notes=True,
+    )
+
+
+@router.post("/{task_id}/calendar-invite")
+async def generate_task_calendar_invite(
+    task_id: UUID,
+    payload: CalendarInviteRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    task, batch, ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
+    is_blind = bool(getattr(batch, "blind_mode", False)) and (
+        getattr(batch, "blind_revealed_at", None) is None
+    )
+    candidate_label = "Candidate" if is_blind else (Path(task.filename).stem or "Candidate")
+    summary = (payload.summary or "").strip() or f"Interview · {batch.job_title} ({candidate_label})"
+    desc_parts = [f"Role: {batch.job_title}", f"Candidate: {candidate_label}"]
+    if payload.meeting_url.strip():
+        desc_parts.append(f"Meeting link: {payload.meeting_url.strip()}")
+    if payload.notes and payload.notes.strip():
+        desc_parts.append(payload.notes.strip())
+
+    ics_text = build_interview_ics(
+        uid_seed=f"{task.id}:{current_user.id}",
+        summary=summary,
+        start_time=payload.start_time,
+        duration_minutes=payload.duration_minutes,
+        description="\n".join(desc_parts),
+        location=payload.meeting_url.strip(),
+        organizer_name=getattr(current_user, "name", None),
+        organizer_email=getattr(current_user, "email", None),
+        attendee_name=None if is_blind else candidate_label,
+        attendee_email=payload.attendee_email,
+    )
+
+    recipient_masked = (
+        mask_email_address(payload.attendee_email)
+        if payload.attendee_email
+        else (candidate_label if not is_blind else "Blind Candidate")
+    )
+    log_row = OutreachLog(
+        task_id=task.id,
+        workspace_id=ws.id if ws is not None else getattr(batch, "workspace_id", None),
+        owner_id=current_user.id,
+        channel="ics_download",
+        intent="invite",
+        recipient_masked=recipient_masked[:120],
+        subject=summary[:255],
+        status="GENERATED",
+        ics_attached=True,
+        sent_at=datetime.now(UTC),
+    )
+    db.add(log_row)
+    await db.commit()
+
+    return Response(
+        content=ics_text.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="interview-invite.ics"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.post("/{task_id}/send-message", response_model=OutreachLogOut)
+async def send_task_email_message(
+    task_id: UUID,
+    payload: SendMessageRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OutreachLogOut:
+    await enforce_rate_limit(request, bucket="task_email_send", max_requests=20, window_seconds=600)
+    task, batch, ws = await _get_accessible_task_and_batch(
+        db, task_id, current_user, require_write=True
+    )
+    if bool(getattr(batch, "blind_mode", False)) and getattr(batch, "blind_revealed_at", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Direct email delivery is blocked while Blind Mode is active. Reveal identities first.",
+        )
+
+    try:
+        safe_recipient = validate_no_crlf(payload.recipient_email, "recipient_email")
+        safe_subject = validate_no_crlf(payload.subject, "subject")
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    if ws is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="BYOK email delivery requires a team workspace with configured email settings.",
+        )
+
+    raw_email_cfg = getattr(ws, "email_config_json", None)
+    ics_content: str | None = None
+    if payload.attach_ics and payload.start_time is not None:
+        candidate_label = Path(task.filename).stem or "Candidate"
+        ics_desc = payload.body[:1000]
+        if payload.meeting_url.strip():
+            ics_desc = f"Meeting link: {payload.meeting_url.strip()}\n\n{ics_desc}"
+        ics_content = build_interview_ics(
+            uid_seed=f"{task.id}:{safe_recipient}",
+            summary=safe_subject,
+            start_time=payload.start_time,
+            duration_minutes=payload.duration_minutes,
+            description=ics_desc,
+            location=payload.meeting_url.strip(),
+            organizer_name=getattr(current_user, "name", None),
+            organizer_email=str((raw_email_cfg or {}).get("from_email") or getattr(current_user, "email", "") or ""),
+            attendee_name=candidate_label,
+            attendee_email=safe_recipient,
+        )
+
+    recipient_masked = mask_email_address(safe_recipient)[:120]
+    provider_msg_id: str | None = None
+    delivery_status = "SENT"
+    error_to_raise: HTTPException | None = None
+
+    try:
+        send_res = await send_workspace_email(
+            raw_email_cfg,
+            to_email=safe_recipient,
+            subject=safe_subject,
+            body_text=payload.body,
+            ics_content=ics_content,
+        )
+        provider_msg_id = send_res.get("provider_message_id")
+    except EmailDeliveryError as exc:
+        delivery_status = "FAILED"
+        error_to_raise = HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    log_row = OutreachLog(
+        task_id=task.id,
+        workspace_id=ws.id,
+        owner_id=current_user.id,
+        channel="email",
+        intent=payload.intent,
+        recipient_masked=recipient_masked,
+        subject=safe_subject[:255],
+        status=delivery_status,
+        provider_message_id=provider_msg_id,
+        ics_attached=ics_content is not None,
+        sent_at=datetime.now(UTC),
+    )
+    db.add(log_row)
+    record_audit_event(
+        db,
+        workspace_id=ws.id,
+        actor=current_user,
+        action="task.email_sent" if delivery_status == "SENT" else "task.email_failed",
+        target_type="task",
+        target_id=task.id,
+        summary=f"{delivery_status.title()} {payload.intent} email to {recipient_masked}",
+        metadata={
+            "intent": payload.intent,
+            "ics_attached": ics_content is not None,
+            "status": delivery_status,
+        },
+    )
+    await db.commit()
+    await db.refresh(log_row)
+
+    if error_to_raise is not None:
+        raise error_to_raise
+    return OutreachLogOut.model_validate(log_row, from_attributes=True)
+
+
+@router.get("/{task_id}/outreach-logs", response_model=OutreachLogListResponse)
+async def list_task_outreach_logs(
+    task_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OutreachLogListResponse:
+    await _get_accessible_task_and_batch(db, task_id, current_user, require_write=False)
+    rows = list(
+        (
+            await db.execute(
+                select(OutreachLog)
+                .where(OutreachLog.task_id == task_id)
+                .order_by(desc(OutreachLog.sent_at))
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return OutreachLogListResponse(
+        count=len(rows),
+        items=[OutreachLogOut.model_validate(r, from_attributes=True) for r in rows],
     )

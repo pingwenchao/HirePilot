@@ -50,6 +50,9 @@ from app.schemas import (
     PublicInvitePreviewOut,
     WorkspaceByokOut,
     WorkspaceDetailOut,
+    WorkspaceEmailTestRequest,
+    WorkspaceEmailTestResponse,
+    WorkspaceEmailUpdateRequest,
     WorkspaceInviteListResponse,
     WorkspaceInviteOut,
     WorkspaceListResponse,
@@ -61,6 +64,13 @@ from app.schemas import (
     WorkspaceWebhookUpdateRequest,
 )
 from app.services.audit import record_audit_event
+from app.services.email_delivery import (
+    EmailDeliveryError,
+    sanitize_ws_email_config,
+    send_workspace_email,
+    validate_email_address,
+    validate_no_crlf,
+)
 from app.services.webhooks import (
     VALID_WEBHOOK_EVENTS,
     detect_webhook_provider,
@@ -199,6 +209,7 @@ async def _build_workspace_detail(
         created_by=ws.created_by,
         byok=_sanitize_ws_byok(getattr(ws, "byok_preferences_json", None)),
         webhook=_sanitize_ws_webhook(getattr(ws, "webhook_config_json", None)),
+        email=sanitize_ws_email_config(getattr(ws, "email_config_json", None)),
         members=members,
         created_at=ws.created_at,
         updated_at=ws.updated_at,
@@ -560,6 +571,131 @@ async def test_workspace_webhook(
             if result["ok"]
             else f"Endpoint responded with HTTP {result['status_code']}."
         ),
+    )
+
+
+@router.patch("/{workspace_id}/email", response_model=WorkspaceDetailOut)
+async def update_workspace_email(
+    workspace_id: UUID,
+    payload: WorkspaceEmailUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceDetailOut:
+    ws, member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    raw_existing = getattr(ws, "email_config_json", None)
+    cfg: dict[str, Any] = dict(raw_existing) if isinstance(raw_existing, dict) else {}
+
+    try:
+        if payload.provider is not None:
+            cfg["provider"] = payload.provider
+        if payload.from_email is not None:
+            cleaned_from = payload.from_email.strip()
+            cfg["from_email"] = validate_email_address(cleaned_from, "from_email") if cleaned_from else ""
+        if payload.from_name is not None:
+            cfg["from_name"] = validate_no_crlf(payload.from_name, "from_name")
+        if payload.smtp_host is not None:
+            cfg["smtp_host"] = validate_no_crlf(payload.smtp_host, "smtp_host")
+        if payload.smtp_port is not None:
+            cfg["smtp_port"] = int(payload.smtp_port)
+        if payload.smtp_username is not None:
+            cfg["smtp_username"] = validate_no_crlf(payload.smtp_username, "smtp_username")
+        if payload.smtp_use_tls is not None:
+            cfg["smtp_use_tls"] = bool(payload.smtp_use_tls)
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    if payload.clear_secret:
+        cfg.pop("secret_enc", None)
+        cfg.pop("secret_hint", None)
+        cfg["enabled"] = False
+    elif payload.secret is not None and payload.secret.strip():
+        raw_secret = payload.secret.strip()
+        if not is_valid_byok_api_key(raw_secret):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter a real API key or SMTP password.",
+            )
+        cfg["secret_enc"] = encrypt_secret(raw_secret)
+        cfg["secret_hint"] = mask_api_key(raw_secret)
+
+    if payload.enabled is not None:
+        if payload.enabled:
+            if not cfg.get("secret_enc"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please configure an API key or SMTP password before enabling email delivery.",
+                )
+            if not cfg.get("from_email"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter a valid sender email address before enabling email delivery.",
+                )
+            if cfg.get("provider") == "smtp" and not cfg.get("smtp_host"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter an SMTP host before enabling SMTP delivery.",
+                )
+        cfg["enabled"] = bool(payload.enabled)
+
+    ws.email_config_json = cfg
+    record_audit_event(
+        db,
+        workspace_id=ws.id,
+        actor=current_user,
+        action="workspace.email_updated",
+        target_type="workspace",
+        target_id=ws.id,
+        summary=(
+            "Cleared workspace email credentials"
+            if payload.clear_secret
+            else f"Updated email delivery ({cfg.get('provider', 'resend')}, {'enabled' if cfg.get('enabled') else 'disabled'})"
+        ),
+        metadata={
+            "provider": str(cfg.get("provider") or "resend"),
+            "enabled": bool(cfg.get("enabled", False)),
+            "cleared": bool(payload.clear_secret),
+        },
+    )
+    await db.commit()
+    await db.refresh(ws)
+    return await _build_workspace_detail(db, ws, member.role)
+
+
+@router.post("/{workspace_id}/email/test", response_model=WorkspaceEmailTestResponse)
+async def test_workspace_email(
+    workspace_id: UUID,
+    payload: WorkspaceEmailTestRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceEmailTestResponse:
+    await enforce_rate_limit(request, bucket="ws_email_test", max_requests=10, window_seconds=600)
+    ws, _member = await _require_membership(db, workspace_id, current_user.id, owner_only=True)
+    target_email = (payload.to_email or "").strip() or (current_user.email or "").strip()
+    if not target_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a recipient email address for the test email.",
+        )
+
+    try:
+        res = await send_workspace_email(
+            getattr(ws, "email_config_json", None),
+            to_email=target_email,
+            subject=f"[HirePilot] Email Delivery Test · {ws.name}",
+            body_text=(
+                f"Hello {current_user.name},\n\n"
+                f"Your BYOK email configuration for workspace '{ws.name}' is active and working.\n"
+            ),
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    return WorkspaceEmailTestResponse(
+        ok=True,
+        provider=str(res["provider"]),
+        provider_message_id=res.get("provider_message_id"),
+        message="Test email sent successfully.",
     )
 
 

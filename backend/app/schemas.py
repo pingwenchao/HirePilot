@@ -61,6 +61,7 @@ class BatchDetailResponse(BaseModel):
     apply_expires_at: datetime | None = None
     apply_max_submissions: int = 100
     blind_mode: bool = False
+    blind_feedback_mode: bool = False
     blind_revealed: bool = False
     status: str
     total_files: int
@@ -137,6 +138,7 @@ class BatchListItem(BaseModel):
     apply_expires_at: datetime | None = None
     apply_max_submissions: int = 100
     blind_mode: bool = False
+    blind_feedback_mode: bool = False
     blind_revealed: bool = False
     status: str
     total_files: int
@@ -499,7 +501,86 @@ class WorkspaceWebhookUpdateRequest(BaseModel):
     provider: Literal["feishu", "dingtalk", "wecom", "slack", "generic"] | None = None
     webhook_url: str | None = Field(default=None, max_length=512)
     clear_webhook_url: bool = False
-    events: list[Literal["batch_completed", "s_tier_candidate_found"]] | None = None
+    events: (
+        list[Literal["batch_completed", "s_tier_candidate_found", "scorecard_overdue"]] | None
+    ) = None
+
+
+class WorkspaceEmailOut(BaseModel):
+    enabled: bool = False
+    provider: str = "resend"
+    from_email: str = ""
+    from_name: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_use_tls: bool = True
+    has_secret: bool = False
+    secret_hint: str = ""
+
+
+class WorkspaceEmailUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    provider: Literal["resend", "smtp"] | None = None
+    from_email: str | None = Field(default=None, max_length=254)
+    from_name: str | None = Field(default=None, max_length=120)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_username: str | None = Field(default=None, max_length=255)
+    smtp_use_tls: bool | None = None
+    secret: str | None = Field(default=None, max_length=500)
+    clear_secret: bool = False
+
+
+class WorkspaceEmailTestRequest(BaseModel):
+    to_email: str | None = Field(default=None, max_length=254)
+
+
+class WorkspaceEmailTestResponse(BaseModel):
+    ok: bool
+    provider: str
+    provider_message_id: str | None = None
+    message: str
+
+
+class CalendarInviteRequest(BaseModel):
+    start_time: datetime
+    duration_minutes: int = Field(default=45, ge=15, le=240)
+    meeting_url: str = Field(default="", max_length=512)
+    summary: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+    attendee_email: str | None = Field(default=None, max_length=254)
+
+
+class SendMessageRequest(BaseModel):
+    intent: Literal["invite", "follow_up", "reject"] = "invite"
+    recipient_email: str = Field(..., min_length=3, max_length=254)
+    subject: str = Field(..., min_length=1, max_length=255)
+    body: str = Field(..., min_length=1, max_length=8000)
+    attach_ics: bool = False
+    start_time: datetime | None = None
+    duration_minutes: int = Field(default=45, ge=15, le=240)
+    meeting_url: str = Field(default="", max_length=512)
+
+
+class OutreachLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    task_id: UUID
+    channel: str
+    intent: str
+    recipient_masked: str
+    subject: str
+    status: str
+    provider_message_id: str | None = None
+    ics_attached: bool = False
+    sent_at: datetime
+
+
+class OutreachLogListResponse(BaseModel):
+    count: int
+    items: list[OutreachLogOut]
 
 
 class WorkspaceWebhookTestRequest(BaseModel):
@@ -594,6 +675,7 @@ class WorkspaceDetailOut(BaseModel):
     created_by: UUID | None = None
     byok: WorkspaceByokOut
     webhook: WorkspaceWebhookOut = Field(default_factory=WorkspaceWebhookOut)
+    email: WorkspaceEmailOut = Field(default_factory=WorkspaceEmailOut)
     members: list[WorkspaceMemberOut]
     created_at: datetime
     updated_at: datetime
@@ -678,9 +760,20 @@ class ScorecardOut(BaseModel):
     calibration_memory_id: UUID | None = None
     calibration_draft: CalibrationDraftOut | None = None
     expires_at: datetime | None = None
+    sla_due_at: datetime | None = None
+    reminder_sent_at: datetime | None = None
+    sla_overdue: bool = False
+    redacted_until_submit: bool = False
     submitted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ScorecardRemindResponse(BaseModel):
+    scorecard_id: UUID
+    reminder_sent_at: datetime
+    webhook_dispatched: bool = False
+    message: str
 
 
 class ScorecardListResponse(BaseModel):
