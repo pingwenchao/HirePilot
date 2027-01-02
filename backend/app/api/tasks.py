@@ -1,8 +1,9 @@
 import logging
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -33,6 +34,7 @@ from app.auth.deps import (
 from app.auth.rate_limit import enforce_rate_limit
 from app.config import get_settings
 from app.db.models import (
+    CandidateProfile,
     InterviewScorecard,
     ResumeTask,
     ScreeningBatch,
@@ -64,6 +66,10 @@ from app.schemas import (
     TaskRerunResponse,
 )
 from app.services.audit import record_audit_event
+from app.services.candidate_identity import (
+    build_profile_meta_map,
+    mark_profile_rejected_cooldown,
+)
 from app.services.pii_redactor import (
     blind_candidate_label,
     redact_parsed_sections,
@@ -123,6 +129,8 @@ async def list_talent_pool(
     min_score: Annotated[float | None, Query(ge=0.0, le=100.0)] = None,
     pipeline_stage: str | None = None,
     flagged_only: bool = False,
+    profile_flag: Annotated[Literal["NORMAL", "STARRED", "DO_NOT_HIRE"] | None, Query()] = None,
+    cooldown_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TalentPoolListResponse:
@@ -135,6 +143,7 @@ async def list_talent_pool(
     stmt = (
         select(ResumeTask, ScreeningBatch.job_title)
         .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+        .outerjoin(CandidateProfile, ResumeTask.candidate_profile_id == CandidateProfile.id)
     )
     if scope.workspace_id is not None:
         stmt = stmt.where(ScreeningBatch.workspace_id == scope.workspace_id)
@@ -143,6 +152,10 @@ async def list_talent_pool(
             ScreeningBatch.workspace_id.is_(None),
             ScreeningBatch.owner_id == scope.user.id,
         )
+    if profile_flag is not None:
+        stmt = stmt.where(CandidateProfile.status_flag == profile_flag)
+    if cooldown_only:
+        stmt = stmt.where(CandidateProfile.cooldown_until > datetime.now(UTC))
     if q and q.strip():
         escaped_q = (
             q.strip()
@@ -177,6 +190,7 @@ async def list_talent_pool(
     all_rows = list((await db.execute(stmt)).all())
     has_more = len(all_rows) > limit
     rows = all_rows[:limit]
+    profile_meta = await build_profile_meta_map(db, tasks=[t for t, _jt in rows])
     items: list[TalentPoolItem] = []
     for task, job_title in rows:
         flags = task.inflation_flags if isinstance(task.inflation_flags, list) else []
@@ -188,6 +202,7 @@ async def list_talent_pool(
             else None
         )
         skills = [str(s) for s in raw_skills[:8]] if isinstance(raw_skills, list) else []
+        pm = profile_meta.get(task.id, {})
         items.append(
             TalentPoolItem(
                 id=task.id,
@@ -201,6 +216,12 @@ async def list_talent_pool(
                 model_tier_used=task.model_tier_used,
                 pipeline_stage=getattr(task, "pipeline_stage", "NEW") or "NEW",
                 reviewer_notes=getattr(task, "reviewer_notes", None),
+                candidate_profile_id=pm.get("candidate_profile_id"),
+                profile_flag=pm.get("profile_flag"),
+                cooldown_until=pm.get("cooldown_until"),
+                cooldown_active=bool(pm.get("cooldown_active", False)),
+                prior_applications_count=int(pm.get("prior_applications_count", 0)),
+                cooldown_alert=pm.get("cooldown_alert"),
                 skills=skills,
                 token_usage=task.token_usage,
                 latency_ms=task.latency_ms,
@@ -232,7 +253,7 @@ async def update_task_stage(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StageUpdateResponse:
-    task, _batch, _ws = await _get_accessible_task_and_batch(
+    task, batch, _ws = await _get_accessible_task_and_batch(
         db, task_id, current_user, require_write=True
     )
 
@@ -243,6 +264,8 @@ async def update_task_stage(
                 detail=f"Invalid pipeline_stage '{payload.pipeline_stage}'.",
             )
         task.pipeline_stage = payload.pipeline_stage
+        if payload.pipeline_stage == "REJECTED":
+            await mark_profile_rejected_cooldown(db, task=task, batch=batch)
 
     if payload.reviewer_notes is not None:
         task.reviewer_notes = payload.reviewer_notes.strip() or None
@@ -275,12 +298,20 @@ async def get_task_detail(
     is_blind_active = bool(getattr(batch, "blind_mode", False)) and (
         getattr(batch, "blind_revealed_at", None) is None
     )
+    pm_map = await build_profile_meta_map(db, tasks=[task])
+    pm = pm_map.get(task.id, {})
     out = TaskDetailResponse.model_validate(task).model_copy(
         update={
             "workspace_id": batch.workspace_id,
             "effective_role": effective_role,
             "job_family": getattr(batch, "job_family", "engineering") or "engineering",
             "blind_masked": is_blind_active,
+            "candidate_profile_id": pm.get("candidate_profile_id"),
+            "profile_flag": pm.get("profile_flag"),
+            "cooldown_until": pm.get("cooldown_until"),
+            "cooldown_active": bool(pm.get("cooldown_active", False)),
+            "prior_applications_count": int(pm.get("prior_applications_count", 0)),
+            "cooldown_alert": pm.get("cooldown_alert"),
         }
     )
     if is_blind_active:

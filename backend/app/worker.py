@@ -543,8 +543,13 @@ class ResumeWorker:
                     done_task.error_message = None
                     done_task.status = "SUCCEEDED"
 
-                    # Flush task updates, then recompute batch stats (including SUM(estimated_cost))
-                    # under SELECT ... FOR UPDATE so re-runs can never double-bill.
+                    # Flush task updates, link unified candidate profile (#21), then recompute
+                    # batch stats under SELECT ... FOR UPDATE so re-runs can never double-bill.
+                    from app.services.candidate_identity import resolve_or_create_candidate_profile
+
+                    await resolve_or_create_candidate_profile(
+                        done_session, task=done_task, batch=done_batch
+                    )
                     await done_session.flush()
                     completed, failed, total, batch_status = await self._recompute_batch_stats(
                         done_session, batch_id, locked_batch=done_batch

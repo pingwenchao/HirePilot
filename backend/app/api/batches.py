@@ -90,6 +90,10 @@ from app.schemas import (
 )
 from app.services.audit import record_audit_event
 from app.services.bidirectional_match import safe_embed_jd, suggest_dormant_candidates
+from app.services.candidate_identity import (
+    build_profile_meta_map,
+    mark_profile_rejected_cooldown,
+)
 from app.services.intake_copilot import run_intake_copilot_with_llm
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 from app.services.storage import (
@@ -1130,6 +1134,8 @@ async def bulk_update_stage(
     tasks = list(result.scalars().all())
     for task in tasks:
         task.pipeline_stage = payload.pipeline_stage
+        if payload.pipeline_stage == "REJECTED":
+            await mark_profile_rejected_cooldown(db, task=task, batch=batch)
     await db.commit()
     return BulkStageResponse(
         batch_id=batch_id,
@@ -1367,10 +1373,21 @@ async def get_batch(
     is_blind = bool(getattr(batch, "blind_mode", False))
     is_revealed = getattr(batch, "blind_revealed_at", None) is not None
     should_mask = is_blind and not is_revealed
+    profile_meta = await build_profile_meta_map(db, tasks=tasks)
 
     task_summaries: list[TaskSummary] = []
     for idx, t in enumerate(tasks, start=1):
-        ts = TaskSummary.model_validate(t)
+        pm = profile_meta.get(t.id, {})
+        ts = TaskSummary.model_validate(t).model_copy(
+            update={
+                "candidate_profile_id": pm.get("candidate_profile_id"),
+                "profile_flag": pm.get("profile_flag"),
+                "cooldown_until": pm.get("cooldown_until"),
+                "cooldown_active": bool(pm.get("cooldown_active", False)),
+                "prior_applications_count": int(pm.get("prior_applications_count", 0)),
+                "cooldown_alert": pm.get("cooldown_alert"),
+            }
+        )
         if should_mask:
             ts = ts.model_copy(update={"filename": blind_candidate_label(idx)})
         task_summaries.append(ts)

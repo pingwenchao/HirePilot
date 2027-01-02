@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Ban,
   Brain,
   CheckCircle2,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   ClipboardCheck,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -28,6 +30,7 @@ import {
   RotateCcw,
   Search,
   Share2,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -38,10 +41,12 @@ import { ShareModal } from "@/components/ShareModal";
 import { useToast } from "@/components/ToastProvider";
 import {
   AgentTrace,
+  CandidateProfileDetail,
   CopilotQuestion,
   DraftMessageChannel,
   DraftMessageIntent,
   PipelineStage,
+  ProfileStatusFlag,
   TaskCommentItem,
   TaskDetail,
   TaskFeedbackItem,
@@ -49,6 +54,7 @@ import {
   createTaskComment,
   deleteTaskComment,
   draftTaskMessage,
+  getCandidateProfile,
   getResourceToken,
   getTaskDetail,
   getTaskFeedback,
@@ -58,6 +64,7 @@ import {
   rerunTask,
   submitTaskFeedback,
   taskFileUrl,
+  updateCandidateProfile,
   updateTaskStage,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -339,6 +346,10 @@ export function CandidateDrawer({
   const [pdfResourceToken, setPdfResourceToken] = useState<string | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showOnePagerModal, setShowOnePagerModal] = useState(false);
+  const [profileDetail, setProfileDetail] = useState<CandidateProfileDetail | null>(null);
+  const [showProfileTimeline, setShowProfileTimeline] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [updatingProfileFlag, setUpdatingProfileFlag] = useState(false);
 
   const [copilotFocus, setCopilotFocus] = useState("");
   const [copilotLoading, setCopilotLoading] = useState(false);
@@ -1259,6 +1270,189 @@ export function CandidateDrawer({
                             {t.degradedBannerDesc}
                           </p>
                         </div>
+                      </div>
+                    )}
+
+                    {/* Unified Candidate Profile & Cooldown Alert (#21) */}
+                    {task.candidate_profile_id && (
+                      <div
+                        className={`space-y-3 rounded-xl border p-4 ${
+                          task.profile_flag === "DO_NOT_HIRE"
+                            ? "border-[var(--hp-danger-fg)]/35 bg-[var(--hp-danger-bg)]"
+                            : task.cooldown_active
+                              ? "border-[var(--hp-warn-fg)]/35 bg-[var(--hp-warn-bg)]"
+                              : "border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)]"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                            {task.profile_flag === "DO_NOT_HIRE" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 font-semibold text-[var(--hp-danger-fg)]">
+                                <Ban className="h-3.5 w-3.5" />
+                                <span>{locale === "zh" ? "勿再联系（DO NOT HIRE）" : "Do Not Hire"}</span>
+                              </span>
+                            ) : task.profile_flag === "STARRED" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 font-semibold text-[var(--hp-accent)]">
+                                <Star className="h-3.5 w-3.5" />
+                                <span>{locale === "zh" ? "星标高潜储备" : "Starred Talent"}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--hp-text-primary)]">
+                                <History className="h-3.5 w-3.5 text-[var(--hp-accent)]" />
+                                <span>{locale === "zh" ? "统一候选人档案" : "Unified Profile"}</span>
+                              </span>
+                            )}
+                            {task.cooldown_active && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 font-medium text-[var(--hp-warn-fg)]">
+                                <Clock className="h-3.5 w-3.5" />
+                                <span>
+                                  {locale === "zh" ? "冷却期预警" : "Cooldown Active"}
+                                </span>
+                              </span>
+                            )}
+                            {(task.prior_applications_count ?? 0) > 0 && (
+                              <span className="tabular-nums text-[var(--hp-text-secondary)]">
+                                {locale === "zh"
+                                  ? `历史投递 ${task.prior_applications_count} 次`
+                                  : `${task.prior_applications_count} prior application(s)`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canWrite && (
+                              <div className="inline-flex rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-0.5">
+                                {(
+                                  [
+                                    { id: "NORMAL", zh: "常规", en: "Normal" },
+                                    { id: "STARRED", zh: "星标", en: "Star" },
+                                    { id: "DO_NOT_HIRE", zh: "勿录用", en: "DNH" },
+                                  ] as Array<{ id: ProfileStatusFlag; zh: string; en: string }>
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    disabled={updatingProfileFlag}
+                                    onClick={async () => {
+                                      if (!task.candidate_profile_id) return;
+                                      setUpdatingProfileFlag(true);
+                                      try {
+                                        const updated = await updateCandidateProfile(
+                                          task.candidate_profile_id,
+                                          { status_flag: opt.id }
+                                        );
+                                        setTask((prev) =>
+                                          prev ? { ...prev, profile_flag: updated.status_flag } : prev
+                                        );
+                                        setProfileDetail(updated);
+                                        toast.success(
+                                          locale === "zh"
+                                            ? "已更新候选人档案标记"
+                                            : "Updated profile status"
+                                        );
+                                        onFeedbackSaved();
+                                      } catch (err) {
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : locale === "zh"
+                                              ? "更新失败"
+                                              : "Update failed"
+                                        );
+                                      } finally {
+                                        setUpdatingProfileFlag(false);
+                                      }
+                                    }}
+                                    className={`rounded-md px-2 py-0.5 text-[13px] font-medium transition ${
+                                      (task.profile_flag || "NORMAL") === opt.id
+                                        ? opt.id === "DO_NOT_HIRE"
+                                          ? "bg-[var(--hp-danger-fg)] text-white"
+                                          : opt.id === "STARRED"
+                                            ? "bg-[var(--hp-accent)] text-white"
+                                            : "bg-[var(--hp-action-bg)] text-[var(--hp-action-fg)]"
+                                        : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                                    }`}
+                                  >
+                                    {locale === "zh" ? opt.zh : opt.en}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const next = !showProfileTimeline;
+                                setShowProfileTimeline(next);
+                                if (next && !profileDetail && task.candidate_profile_id) {
+                                  setLoadingProfile(true);
+                                  try {
+                                    const res = await getCandidateProfile(task.candidate_profile_id);
+                                    setProfileDetail(res);
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : locale === "zh"
+                                          ? "加载档案失败"
+                                          : "Failed to load profile"
+                                    );
+                                  } finally {
+                                    setLoadingProfile(false);
+                                  }
+                                }
+                              }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)]"
+                            >
+                              <History className="h-3.5 w-3.5" />
+                              <span>
+                                {locale === "zh" ? "历史投递档案" : "Timeline"}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {showProfileTimeline && (
+                          <div className="space-y-2 border-t border-[var(--hp-border-subtle)] pt-2.5">
+                            {loadingProfile ? (
+                              <div className="flex items-center gap-2 text-[13px] text-[var(--hp-text-secondary)]">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <span>{locale === "zh" ? "正在加载档案时间线..." : "Loading timeline..."}</span>
+                              </div>
+                            ) : profileDetail ? (
+                              <div className="space-y-1.5">
+                                {profileDetail.timeline.map((row) => (
+                                  <div
+                                    key={row.task_id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 py-2 text-[13px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-medium text-[var(--hp-text-primary)]">
+                                        {row.job_title}
+                                      </span>
+                                      <span className="ml-2 text-[var(--hp-text-tertiary)]">
+                                        {formatPipelineStage(row.pipeline_stage)}
+                                        {row.scorecard_count > 0
+                                          ? ` · ${row.scorecard_count} ${locale === "zh" ? "轮面评" : "sc"}${row.latest_verdict ? ` (${row.latest_verdict})` : ""}`
+                                          : ""}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 tabular-nums">
+                                      <span className="font-semibold text-[var(--hp-text-primary)]">
+                                        {row.final_score !== null ? row.final_score.toFixed(1) : "-"}
+                                      </span>
+                                      <span className="text-[var(--hp-text-tertiary)]">
+                                        {new Date(row.created_at).toLocaleDateString(
+                                          locale === "zh" ? "zh-CN" : "en-US"
+                                        )}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
                       </div>
                     )}
 

@@ -6,8 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Download,
   FileText,
   GripVertical,
@@ -19,6 +21,7 @@ import {
   Share2,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Table2,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
@@ -1225,6 +1228,30 @@ function BatchDetailWorkspace() {
                                 #{index + 1}
                               </span>
                               <span className="truncate">{taskItem.filename}</span>
+                              {taskItem.profile_flag === "STARRED" && (
+                                <span
+                                  title={locale === "zh" ? "星标高潜" : "Starred"}
+                                  className="inline-flex shrink-0 items-center text-[var(--hp-accent)]"
+                                >
+                                  <Star className="h-3.5 w-3.5" />
+                                </span>
+                              )}
+                              {taskItem.profile_flag === "DO_NOT_HIRE" && (
+                                <span
+                                  title={locale === "zh" ? "勿再联系" : "Do Not Hire"}
+                                  className="inline-flex shrink-0 items-center text-[var(--hp-danger-fg)]"
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                </span>
+                              )}
+                              {taskItem.cooldown_active && (
+                                <span
+                                  title={taskItem.cooldown_alert || (locale === "zh" ? "冷却期预警" : "Cooldown active")}
+                                  className="inline-flex shrink-0 items-center text-[var(--hp-warn-fg)]"
+                                >
+                                  <Clock className="h-3.5 w-3.5" />
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-2 text-[13px] leading-[1.4] text-[var(--hp-text-tertiary)]">
                               <span>{formatStage(taskItem.status)}</span>

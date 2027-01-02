@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -8,9 +9,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import ActiveScope, get_active_scope, resolve_effective_byok_override
+from app.auth.deps import (
+    ActiveScope,
+    get_active_scope,
+    require_scope_write,
+    resolve_effective_byok_override,
+)
 from app.auth.rate_limit import enforce_rate_limit
-from app.db.models import ResumeTask, ScreeningBatch
+from app.db.models import CandidateProfile, InterviewScorecard, ResumeTask, ScreeningBatch
 from app.db.session import get_db
 from app.rag.embeddings import EmbeddingClient, EmbeddingServiceError
 from app.rag.retriever import (
@@ -21,6 +27,11 @@ from app.rag.retriever import (
 from app.schemas import (
     CandidateCrossRoleItem,
     CandidateHistoryResponse,
+    CandidateProfileMergeRequest,
+    CandidateProfileMergeResponse,
+    CandidateProfileResponse,
+    CandidateProfileTimelineItem,
+    CandidateProfileUpdateRequest,
     MatchRolesRequest,
     MatchRolesResponse,
     NLQueryRequest,
@@ -30,7 +41,9 @@ from app.schemas import (
     StructuredTalentFilter,
     SuggestedActionItem,
 )
+from app.services.audit import record_audit_event
 from app.services.bidirectional_match import match_candidate_to_roles
+from app.services.candidate_identity import VALID_PROFILE_FLAGS, format_cooldown_alert
 from app.services.nl_query_parser import parse_nl_talent_query, refine_nl_query_with_llm
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
 
@@ -597,4 +610,298 @@ async def match_roles_for_candidate(
         include_batches=payload.include_batches,
         include_templates=payload.include_templates,
         limit=payload.limit,
+    )
+
+
+def _profile_scope_cond(scope: ActiveScope):
+    if scope.workspace_id is not None:
+        return CandidateProfile.workspace_id == scope.workspace_id
+    return and_(
+        CandidateProfile.workspace_id.is_(None),
+        CandidateProfile.owner_id == scope.user.id,
+    )
+
+
+async def _load_profile_response(
+    db: AsyncSession,
+    profile: CandidateProfile,
+    *,
+    force_blind: bool = False,
+) -> CandidateProfileResponse:
+    rows = (
+        await db.execute(
+            select(ResumeTask, ScreeningBatch)
+            .join(ScreeningBatch, ResumeTask.batch_id == ScreeningBatch.id)
+            .where(ResumeTask.candidate_profile_id == profile.id)
+            .order_by(desc(ResumeTask.created_at))
+        )
+    ).all()
+
+    task_ids = [t.id for t, _b in rows]
+    sc_summary: dict[UUID, tuple[int, str | None]] = {}
+    if task_ids:
+        sc_rows = (
+            await db.execute(
+                select(InterviewScorecard)
+                .where(
+                    InterviewScorecard.task_id.in_(task_ids),
+                    InterviewScorecard.status == "SUBMITTED",
+                )
+                .order_by(desc(InterviewScorecard.submitted_at), desc(InterviewScorecard.created_at))
+            )
+        ).scalars().all()
+        for sc in sc_rows:
+            cnt, latest = sc_summary.get(sc.task_id, (0, None))
+            sc_summary[sc.task_id] = (cnt + 1, latest or sc.overall_verdict)
+
+    has_unrevealed_blind = force_blind or any(
+        bool(getattr(b, "blind_mode", False)) and getattr(b, "blind_revealed_at", None) is None
+        for _t, b in rows
+    )
+
+    timeline: list[CandidateProfileTimelineItem] = []
+    for idx, (t, b) in enumerate(rows, start=1):
+        cnt, latest_v = sc_summary.get(t.id, (0, None))
+        is_row_blind = force_blind or (
+            bool(getattr(b, "blind_mode", False)) and getattr(b, "blind_revealed_at", None) is None
+        )
+        timeline.append(
+            CandidateProfileTimelineItem(
+                task_id=t.id,
+                batch_id=b.id,
+                job_title=b.job_title,
+                job_family=getattr(b, "job_family", "engineering") or "engineering",
+                filename=blind_candidate_label(idx) if is_row_blind else t.filename,
+                final_score=float(t.final_score) if t.final_score is not None else None,
+                pipeline_stage=str(t.pipeline_stage or "NEW"),
+                status=t.status,
+                scorecard_count=cnt,
+                latest_verdict=latest_v,
+                created_at=t.created_at,
+            )
+        )
+
+    cd_active, _cd_alert = format_cooldown_alert(
+        status_flag=profile.status_flag,
+        cooldown_until=profile.cooldown_until,
+        prior_applications_count=max(0, len(timeline) - 1),
+    )
+    flag_val = profile.status_flag if profile.status_flag in VALID_PROFILE_FLAGS else "NORMAL"
+    tags = [str(x) for x in (profile.tags_json or []) if str(x).strip()] if isinstance(profile.tags_json, list) else []
+
+    return CandidateProfileResponse(
+        id=profile.id,
+        canonical_name="Candidate Profile" if has_unrevealed_blind else profile.canonical_name,
+        status_flag=flag_val,  # type: ignore[arg-type]
+        cooldown_until=profile.cooldown_until,
+        cooldown_active=cd_active,
+        last_rejected_at=profile.last_rejected_at,
+        tags=tags,
+        notes=redact_pii_text(profile.notes) if (has_unrevealed_blind and profile.notes) else profile.notes,
+        blind_masked=has_unrevealed_blind,
+        total_applications=len(timeline),
+        timeline=timeline,
+        created_at=profile.created_at,
+        updated_at=profile.updated_at,
+    )
+
+
+@router.get("/profiles/{profile_id}", response_model=CandidateProfileResponse)
+async def get_candidate_profile(
+    profile_id: UUID,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CandidateProfileResponse:
+    profile = (
+        await db.execute(
+            select(CandidateProfile).where(
+                _profile_scope_cond(scope),
+                CandidateProfile.id == profile_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+    return await _load_profile_response(db, profile)
+
+
+@router.patch("/profiles/{profile_id}", response_model=CandidateProfileResponse)
+async def update_candidate_profile(
+    profile_id: UUID,
+    payload: CandidateProfileUpdateRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CandidateProfileResponse:
+    require_scope_write(scope)
+    profile = (
+        await db.execute(
+            select(CandidateProfile).where(
+                _profile_scope_cond(scope),
+                CandidateProfile.id == profile_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+
+    prev_flag = profile.status_flag
+    if payload.status_flag is not None:
+        profile.status_flag = payload.status_flag
+    if payload.tags is not None:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for raw_tag in payload.tags:
+            tag = raw_tag.strip()[:32]
+            key = tag.lower()
+            if tag and key not in seen:
+                seen.add(key)
+                deduped.append(tag)
+        profile.tags_json = deduped[:15]
+    if payload.notes is not None:
+        profile.notes = payload.notes.strip() or None
+    if payload.clear_cooldown:
+        profile.cooldown_until = None
+    elif payload.cooldown_until is not None:
+        profile.cooldown_until = (
+            payload.cooldown_until
+            if payload.cooldown_until.tzinfo is not None
+            else payload.cooldown_until.replace(tzinfo=UTC)
+        )
+
+    if scope.workspace_id is not None and payload.status_flag is not None and payload.status_flag != prev_flag:
+        record_audit_event(
+            db,
+            workspace_id=scope.workspace_id,
+            actor=scope.user,
+            action="candidate.status_updated",
+            target_type="candidate_profile",
+            target_id=profile.id,
+            summary=f"Updated candidate profile flag: {prev_flag} -> {payload.status_flag}",
+            metadata={"from_flag": prev_flag, "to_flag": payload.status_flag},
+        )
+
+    profile.updated_at = datetime.now(UTC)
+    await db.commit()
+    await db.refresh(profile)
+    return await _load_profile_response(db, profile)
+
+
+@router.post("/profiles/merge", response_model=CandidateProfileMergeResponse)
+async def merge_candidate_profiles(
+    payload: CandidateProfileMergeRequest,
+    scope: Annotated[ActiveScope, Depends(get_active_scope)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CandidateProfileMergeResponse:
+    if scope.workspace_id is not None and scope.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace owners can merge candidate profiles.",
+        )
+    if payload.source_profile_id == payload.target_profile_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Source and target profiles must be different.",
+        )
+
+    source = (
+        await db.execute(
+            select(CandidateProfile).where(
+                _profile_scope_cond(scope),
+                CandidateProfile.id == payload.source_profile_id,
+            )
+        )
+    ).scalar_one_or_none()
+    target = (
+        await db.execute(
+            select(CandidateProfile).where(
+                _profile_scope_cond(scope),
+                CandidateProfile.id == payload.target_profile_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if source is None or target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or both candidate profiles were not found in this workspace.",
+        )
+
+    src_tasks = list(
+        (
+            await db.execute(
+                select(ResumeTask).where(ResumeTask.candidate_profile_id == source.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for t in src_tasks:
+        t.candidate_profile_id = target.id
+
+    # Strictest flag precedence: DO_NOT_HIRE > STARRED > NORMAL
+    flag_rank = {"NORMAL": 0, "STARRED": 1, "DO_NOT_HIRE": 2}
+    if flag_rank.get(source.status_flag, 0) > flag_rank.get(target.status_flag, 0):
+        target.status_flag = source.status_flag
+
+    if not target.email_hash and source.email_hash:
+        target.email_hash = source.email_hash
+    if not target.phone_hash and source.phone_hash:
+        target.phone_hash = source.phone_hash
+    if not target.identity_fingerprint and source.identity_fingerprint:
+        target.identity_fingerprint = source.identity_fingerprint
+
+    if source.cooldown_until and (
+        not target.cooldown_until or source.cooldown_until > target.cooldown_until
+    ):
+        target.cooldown_until = source.cooldown_until
+    if source.last_rejected_at and (
+        not target.last_rejected_at or source.last_rejected_at > target.last_rejected_at
+    ):
+        target.last_rejected_at = source.last_rejected_at
+
+    merged_tags: list[str] = []
+    seen_tags: set[str] = set()
+    for raw_tag in [*(target.tags_json or []), *(source.tags_json or [])]:
+        tag = str(raw_tag).strip()[:32]
+        if tag and tag.lower() not in seen_tags:
+            seen_tags.add(tag.lower())
+            merged_tags.append(tag)
+    target.tags_json = merged_tags[:15] or None
+
+    if source.notes:
+        target.notes = f"{target.notes}\n{source.notes}".strip() if target.notes else source.notes
+    target.updated_at = datetime.now(UTC)
+
+    if scope.workspace_id is not None:
+        record_audit_event(
+            db,
+            workspace_id=scope.workspace_id,
+            actor=scope.user,
+            action="candidate.profiles_merged",
+            target_type="candidate_profile",
+            target_id=target.id,
+            summary=f"Merged {len(src_tasks)} application(s) into target profile",
+            metadata={
+                "source_profile_id": str(source.id),
+                "target_profile_id": str(target.id),
+                "merged_task_count": len(src_tasks),
+            },
+        )
+
+    await db.delete(source)
+    await db.flush()
+    total_apps = int(
+        (
+            await db.execute(
+                select(func.count(ResumeTask.id)).where(
+                    ResumeTask.candidate_profile_id == target.id
+                )
+            )
+        ).scalar_one()
+    )
+    await db.commit()
+    return CandidateProfileMergeResponse(
+        target_profile_id=target.id,
+        merged_task_count=len(src_tasks),
+        status_flag=target.status_flag,
+        total_applications=total_apps,
     )

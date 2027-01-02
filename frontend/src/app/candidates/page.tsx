@@ -5,11 +5,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Ban,
+  Clock,
   Compass,
   History,
   Loader2,
   Search,
   ShieldCheck,
+  Star,
   Users,
   X,
 } from "lucide-react";
@@ -22,6 +25,7 @@ import { useToast } from "@/components/ToastProvider";
 import {
   CandidateCrossRoleItem,
   PipelineStage,
+  ProfileStatusFlag,
   SemanticCandidateHit,
   TalentPoolItem,
   getCandidateHistory,
@@ -54,6 +58,7 @@ function TalentPoolWorkspace() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [stageFilter, setStageFilter] = useState("");
+  const [profileFilter, setProfileFilter] = useState<"ALL" | "STARRED" | "COOLDOWN" | "DO_NOT_HIRE">("ALL");
   const [minScore, setMinScore] = useState<number>(0);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [excludeRejected, setExcludeRejected] = useState(false);
@@ -95,6 +100,11 @@ function TalentPoolWorkspace() {
           minScore,
           pipelineStage: stageFilter || undefined,
           flaggedOnly,
+          profileFlag:
+            profileFilter === "STARRED" || profileFilter === "DO_NOT_HIRE"
+              ? (profileFilter as ProfileStatusFlag)
+              : undefined,
+          cooldownOnly: profileFilter === "COOLDOWN",
           limit: Math.max(50, limitOverride ?? 50),
           offset: 0,
         });
@@ -112,7 +122,7 @@ function TalentPoolWorkspace() {
         }
       }
     },
-    [q, minScore, stageFilter, flaggedOnly, toast, t.loadErrorRetryTitle]
+    [q, minScore, stageFilter, flaggedOnly, profileFilter, toast, t.loadErrorRetryTitle]
   );
 
   const handleLoadMore = async () => {
@@ -125,6 +135,11 @@ function TalentPoolWorkspace() {
         minScore,
         pipelineStage: stageFilter || undefined,
         flaggedOnly,
+        profileFlag:
+          profileFilter === "STARRED" || profileFilter === "DO_NOT_HIRE"
+            ? (profileFilter as ProfileStatusFlag)
+            : undefined,
+        cooldownOnly: profileFilter === "COOLDOWN",
         limit: 50,
         offset: items.length,
       });
@@ -234,6 +249,8 @@ function TalentPoolWorkspace() {
           matched_snippet: h.matched_snippet as string | undefined,
           cross_role_count: h.cross_role_count as number | undefined,
           file_sha256: h.file_sha256 as string | undefined,
+          profile_flag: undefined as string | null | undefined,
+          cooldown_active: false as boolean | undefined,
         }))
       : items.map((c) => ({
           id: c.id,
@@ -250,6 +267,8 @@ function TalentPoolWorkspace() {
           matched_snippet: undefined as string | undefined,
           cross_role_count: undefined as number | undefined,
           file_sha256: undefined as string | undefined,
+          profile_flag: c.profile_flag as string | null | undefined,
+          cooldown_active: c.cooldown_active as boolean | undefined,
         }));
 
   const selectedPoolOptions: PoolCandidateOption[] = displayedList
@@ -403,6 +422,30 @@ function TalentPoolWorkspace() {
               <span>{isZh ? "排除已淘汰" : "Hide Rejected"}</span>
             </label>
           )}
+          <div className="inline-flex flex-wrap gap-1 rounded-lg bg-[var(--hp-bg-subtle)] p-1">
+            {(
+              [
+                { id: "ALL", zh: "全部档案", en: "All" },
+                { id: "STARRED", zh: "星标高潜", en: "Starred" },
+                { id: "COOLDOWN", zh: "冷却期", en: "Cooldown" },
+                { id: "DO_NOT_HIRE", zh: "勿再联系", en: "Do Not Hire" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setProfileFilter(opt.id)}
+                className={`rounded-md px-2.5 py-1 text-[13px] font-medium leading-[1.4] transition ${
+                  profileFilter === opt.id
+                    ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
+                    : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                }`}
+              >
+                {isZh ? opt.zh : opt.en}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={() => setFlaggedOnly((prev) => !prev)}
@@ -601,6 +644,24 @@ function TalentPoolWorkspace() {
                             <span className="font-semibold text-[var(--hp-text-primary)]">
                               {cand.filename}
                             </span>
+                            {cand.profile_flag === "STARRED" && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-accent)]">
+                                <Star className="h-3 w-3" />
+                                <span>{isZh ? "星标" : "Starred"}</span>
+                              </span>
+                            )}
+                            {cand.profile_flag === "DO_NOT_HIRE" && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-danger-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-danger-fg)]">
+                                <Ban className="h-3 w-3" />
+                                <span>{isZh ? "勿录用" : "DNH"}</span>
+                              </span>
+                            )}
+                            {cand.cooldown_active && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hp-warn-bg)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-warn-fg)]">
+                                <Clock className="h-3 w-3" />
+                                <span>{isZh ? "冷却期" : "Cooldown"}</span>
+                              </span>
+                            )}
                             {cand.match_score !== undefined && (
                               <span className="rounded-full bg-[var(--hp-accent-soft)] px-2 py-0.5 text-[13px] font-medium text-[var(--hp-accent)]">
                                 {cand.match_score.toFixed(0)}% match

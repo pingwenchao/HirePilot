@@ -33,6 +33,12 @@ class TaskSummary(BaseModel):
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
     reviewer_notes: str | None = None
+    candidate_profile_id: UUID | None = None
+    profile_flag: str | None = None
+    cooldown_until: datetime | None = None
+    cooldown_active: bool = False
+    prior_applications_count: int = 0
+    cooldown_alert: str | None = None
     token_usage: int
     latency_ms: int
     error_message: str | None = None
@@ -96,6 +102,12 @@ class TaskDetailResponse(BaseModel):
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
     reviewer_notes: str | None = None
+    candidate_profile_id: UUID | None = None
+    profile_flag: str | None = None
+    cooldown_until: datetime | None = None
+    cooldown_active: bool = False
+    prior_applications_count: int = 0
+    cooldown_alert: str | None = None
     token_usage: int
     latency_ms: int
     error_message: str | None = None
@@ -250,6 +262,12 @@ class TalentPoolItem(BaseModel):
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
     reviewer_notes: str | None = None
+    candidate_profile_id: UUID | None = None
+    profile_flag: str | None = None
+    cooldown_until: datetime | None = None
+    cooldown_active: bool = False
+    prior_applications_count: int = 0
+    cooldown_alert: str | None = None
     skills: list[str] = []
     token_usage: int = 0
     latency_ms: int = 0
@@ -988,3 +1006,53 @@ class DebriefResponse(BaseModel):
     blind_masked: bool = False
     model_used: str = "deterministic-debrief"
     degraded: bool = False
+
+
+class CandidateProfileTimelineItem(BaseModel):
+    task_id: UUID
+    batch_id: UUID
+    job_title: str
+    job_family: str = "engineering"
+    filename: str
+    final_score: float | None = None
+    pipeline_stage: str = "NEW"
+    status: str
+    scorecard_count: int = 0
+    latest_verdict: str | None = None
+    created_at: datetime
+
+
+class CandidateProfileResponse(BaseModel):
+    id: UUID
+    canonical_name: str
+    status_flag: Literal["NORMAL", "STARRED", "DO_NOT_HIRE"] = "NORMAL"
+    cooldown_until: datetime | None = None
+    cooldown_active: bool = False
+    last_rejected_at: datetime | None = None
+    tags: list[str] = []
+    notes: str | None = None
+    blind_masked: bool = False
+    total_applications: int = 0
+    timeline: list[CandidateProfileTimelineItem] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+class CandidateProfileUpdateRequest(BaseModel):
+    status_flag: Literal["NORMAL", "STARRED", "DO_NOT_HIRE"] | None = None
+    tags: list[str] | None = Field(default=None, max_length=15)
+    notes: str | None = Field(default=None, max_length=4000)
+    cooldown_until: datetime | None = None
+    clear_cooldown: bool = False
+
+
+class CandidateProfileMergeRequest(BaseModel):
+    source_profile_id: UUID
+    target_profile_id: UUID
+
+
+class CandidateProfileMergeResponse(BaseModel):
+    target_profile_id: UUID
+    merged_task_count: int
+    status_flag: str
+    total_applications: int

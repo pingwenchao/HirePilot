@@ -265,6 +265,11 @@ class ShareLink(Base):
         ForeignKey("screening_batches.id", ondelete="CASCADE"),
         nullable=False,
     )
+    candidate_profile_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("candidate_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     task_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("resume_tasks.id", ondelete="CASCADE"),
@@ -362,11 +367,57 @@ class ScreeningBatch(Base):
     )
 
 
+class CandidateProfile(Base):
+    __tablename__ = "candidate_profiles"
+    __table_args__ = (
+        Index("idx_candidate_profiles_ws_email", "workspace_id", "email_hash"),
+        Index("idx_candidate_profiles_ws_phone", "workspace_id", "phone_hash"),
+        Index("idx_candidate_profiles_owner_email", "owner_id", "email_hash"),
+        Index("idx_candidate_profiles_owner_phone", "owner_id", "phone_hash"),
+        Index("idx_candidate_profiles_ws_status", "workspace_id", "status_flag"),
+        Index("idx_candidate_profiles_fingerprint", "identity_fingerprint"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        server_default=text("gen_random_uuid()"),
+    )
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    canonical_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    phone_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    identity_fingerprint: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    status_flag: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="NORMAL", server_default=text("'NORMAL'")
+    )
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tags_json: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class ResumeTask(Base):
     __tablename__ = "resume_tasks"
     __table_args__ = (
         Index("idx_resume_tasks_batch", "batch_id"),
         Index("idx_resume_tasks_sha256", "file_sha256"),
+        Index("idx_resume_tasks_profile", "candidate_profile_id"),
         Index("idx_resume_tasks_pipeline_stage", "pipeline_stage"),
         Index("idx_resume_tasks_status_updated", "status", "updated_at"),
         Index("idx_resume_tasks_batch_status", "batch_id", "status"),
@@ -390,6 +441,11 @@ class ResumeTask(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("screening_batches.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    candidate_profile_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("candidate_profiles.id", ondelete="SET NULL"),
+        nullable=True,
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)

@@ -82,6 +82,12 @@ export interface TaskSummary {
   model_tier_used: string | null;
   pipeline_stage: PipelineStage | string;
   reviewer_notes: string | null;
+  candidate_profile_id?: string | null;
+  profile_flag?: ProfileStatusFlag | string | null;
+  cooldown_until?: string | null;
+  cooldown_active?: boolean;
+  prior_applications_count?: number;
+  cooldown_alert?: string | null;
   token_usage: number;
   latency_ms: number;
   error_message: string | null;
@@ -101,6 +107,12 @@ export interface TalentPoolItem {
   model_tier_used: string | null;
   pipeline_stage: PipelineStage | string;
   reviewer_notes: string | null;
+  candidate_profile_id?: string | null;
+  profile_flag?: ProfileStatusFlag | string | null;
+  cooldown_until?: string | null;
+  cooldown_active?: boolean;
+  prior_applications_count?: number;
+  cooldown_alert?: string | null;
   skills: string[];
   token_usage: number;
   latency_ms: number;
@@ -969,6 +981,8 @@ export async function listTalentPoolPage(params?: {
   minScore?: number;
   pipelineStage?: string;
   flaggedOnly?: boolean;
+  profileFlag?: ProfileStatusFlag | "";
+  cooldownOnly?: boolean;
   limit?: number;
   offset?: number;
 }): Promise<{ items: TalentPoolItem[]; has_more: boolean }> {
@@ -979,6 +993,8 @@ export async function listTalentPoolPage(params?: {
   }
   if (params?.pipelineStage) qs.set("pipeline_stage", params.pipelineStage);
   if (params?.flaggedOnly) qs.set("flagged_only", "true");
+  if (params?.profileFlag) qs.set("profile_flag", params.profileFlag);
+  if (params?.cooldownOnly) qs.set("cooldown_only", "true");
   qs.set("limit", String(params?.limit ?? 50));
   if (params?.offset) qs.set("offset", String(params.offset));
 
@@ -2174,5 +2190,83 @@ export async function generateTaskDebrief(
     body: JSON.stringify({ locale }),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to generate hiring debrief");
+  return res.json();
+}
+
+export type ProfileStatusFlag = "NORMAL" | "STARRED" | "DO_NOT_HIRE";
+
+export interface CandidateProfileTimelineItem {
+  task_id: string;
+  batch_id: string;
+  job_title: string;
+  job_family: string;
+  filename: string;
+  final_score: number | null;
+  pipeline_stage: string;
+  status: string;
+  scorecard_count: number;
+  latest_verdict: string | null;
+  created_at: string;
+}
+
+export interface CandidateProfileDetail {
+  id: string;
+  canonical_name: string;
+  status_flag: ProfileStatusFlag;
+  cooldown_until: string | null;
+  cooldown_active: boolean;
+  last_rejected_at: string | null;
+  tags: string[];
+  notes: string | null;
+  blind_masked: boolean;
+  total_applications: number;
+  timeline: CandidateProfileTimelineItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getCandidateProfile(profileId: string): Promise<CandidateProfileDetail> {
+  const res = await apiFetch(`/api/v1/candidates/profiles/${encodeURIComponent(profileId)}`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load candidate profile");
+  return res.json();
+}
+
+export async function updateCandidateProfile(
+  profileId: string,
+  payload: {
+    status_flag?: ProfileStatusFlag;
+    tags?: string[];
+    notes?: string;
+    cooldown_until?: string | null;
+    clear_cooldown?: boolean;
+  }
+): Promise<CandidateProfileDetail> {
+  const res = await apiFetch(`/api/v1/candidates/profiles/${encodeURIComponent(profileId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update candidate profile");
+  return res.json();
+}
+
+export async function mergeCandidateProfiles(
+  sourceProfileId: string,
+  targetProfileId: string
+): Promise<{
+  target_profile_id: string;
+  merged_task_count: number;
+  status_flag: string;
+  total_applications: number;
+}> {
+  const res = await apiFetch("/api/v1/candidates/profiles/merge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      source_profile_id: sourceProfileId,
+      target_profile_id: targetProfileId,
+    }),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to merge candidate profiles");
   return res.json();
 }
