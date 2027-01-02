@@ -14,9 +14,15 @@ import {
 import { AuthGate } from "@/components/AuthGate";
 import { EvalLabPanel } from "@/components/EvalLabPanel";
 import { AnalyticsSkeleton } from "@/components/Skeletons";
-import { SystemMetricsResponse, getSystemMetrics, openAccountSettingsModal } from "@/lib/api";
+import {
+  RecruitingOpsResponse,
+  SystemMetricsResponse,
+  getRecruitingOps,
+  getSystemMetrics,
+  openAccountSettingsModal,
+} from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
+import { JOB_FAMILIES, PIPELINE_STAGES, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -29,13 +35,20 @@ export default function AnalyticsPage() {
 }
 
 function AnalyticsWorkspace() {
-  const { locale, t, formatPipelineStage, formatTier } = useI18n();
+  const { locale, t, formatPipelineStage, formatTier, formatJobFamily } = useI18n();
+  const isZh = locale === "zh";
   const { user } = useAuth();
   const { workspaceVersion } = useWorkspace();
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
-  const [activeTab, setActiveTab] = useState<"overview" | "eval_lab">("overview");
+  const [activeTab, setActiveTab] = useState<"recruiting_ops" | "ai_ops" | "eval_lab">(
+    "recruiting_ops"
+  );
+  const [opsDays, setOpsDays] = useState<"7" | "30" | "90" | "all">("30");
+  const [opsFamily, setOpsFamily] = useState<string>("all");
+  const [ops, setOps] = useState<RecruitingOpsResponse | null>(null);
+  const [opsLoading, setOpsLoading] = useState(true);
   const [metrics, setMetrics] = useState<SystemMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -62,12 +75,31 @@ function AnalyticsWorkspace() {
     if (prevWsVersionRef.current !== workspaceVersion) {
       prevWsVersionRef.current = workspaceVersion;
       setMetrics(null);
+      setOps(null);
     }
     loadMetrics();
     return () => {
       reqIdRef.current += 1;
     };
   }, [loadMetrics, workspaceVersion, user?.role, user?.quota?.plan]);
+
+  useEffect(() => {
+    let active = true;
+    setOpsLoading(true);
+    getRecruitingOps({ days: opsDays, jobFamily: opsFamily })
+      .then((res) => {
+        if (active) setOps(res);
+      })
+      .catch(() => {
+        if (active) setOps(null);
+      })
+      .finally(() => {
+        if (active) setOpsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [opsDays, opsFamily, workspaceVersion]);
 
   if (loading) {
     return <AnalyticsSkeleton />;
@@ -139,17 +171,28 @@ function AnalyticsWorkspace() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/80 p-1">
+        <div className="inline-flex flex-wrap rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-subtle)]/80 p-1">
           <button
             type="button"
-            onClick={() => setActiveTab("overview")}
+            onClick={() => setActiveTab("recruiting_ops")}
             className={`rounded-md px-3.5 py-1.5 text-[13px] font-medium transition ${
-              activeTab === "overview"
+              activeTab === "recruiting_ops"
                 ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
                 : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
             }`}
           >
-            {locale === "zh" ? "总览洞察" : "Overview"}
+            {isZh ? "招聘效能" : "Recruiting Ops"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("ai_ops")}
+            className={`rounded-md px-3.5 py-1.5 text-[13px] font-medium transition ${
+              activeTab === "ai_ops"
+                ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
+                : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+            }`}
+          >
+            {isZh ? "AI 引擎与成本" : "AI Ops & Cost"}
           </button>
           <button
             type="button"
@@ -160,12 +203,206 @@ function AnalyticsWorkspace() {
                 : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
             }`}
           >
-            {locale === "zh" ? "模型评测实验室" : "Eval Lab (A/B Arena)"}
+            {isZh ? "模型评测实验室" : "Eval Lab"}
           </button>
         </div>
       </div>
 
-      {activeTab === "eval_lab" ? (
+      {activeTab === "recruiting_ops" ? (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-lg bg-[var(--hp-bg-subtle)] p-1">
+              {(
+                [
+                  { id: "7", zh: "近 7 天", en: "7d" },
+                  { id: "30", zh: "近 30 天", en: "30d" },
+                  { id: "90", zh: "近 90 天", en: "90d" },
+                  { id: "all", zh: "全部", en: "All" },
+                ] as const
+              ).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setOpsDays(w.id)}
+                  className={`rounded-md px-3 py-1 text-[13px] font-medium transition ${
+                    opsDays === w.id
+                      ? "bg-[var(--hp-bg-surface)] text-[var(--hp-text-primary)] shadow-sm"
+                      : "text-[var(--hp-text-secondary)] hover:text-[var(--hp-text-primary)]"
+                  }`}
+                >
+                  {isZh ? w.zh : w.en}
+                </button>
+              ))}
+            </div>
+
+            <select
+              aria-label={isZh ? "岗位族筛选" : "Job Family"}
+              value={opsFamily}
+              onChange={(e) => setOpsFamily(e.target.value)}
+              className="h-9 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3 text-[13px] font-medium text-[var(--hp-text-primary)] outline-none"
+            >
+              <option value="all">{isZh ? "全部岗位族" : "All Job Families"}</option>
+              {JOB_FAMILIES.map((fam) => (
+                <option key={fam} value={fam}>
+                  {formatJobFamily(fam)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {opsLoading ? (
+            <AnalyticsSkeleton />
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                {(ops?.funnel || []).map((step) => (
+                  <div
+                    key={step.stage}
+                    className="rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-4 shadow-card-sm sm:p-5"
+                  >
+                    <div className="text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                      {formatPipelineStage(step.stage)}
+                    </div>
+                    <div className="tabular-nums mt-1.5 text-[28px] font-semibold leading-[1.2] text-[var(--hp-text-primary)]">
+                      {step.count}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[13px] text-[var(--hp-text-tertiary)]">
+                      {step.stage === "NEW"
+                        ? isZh
+                          ? "漏斗入口候选人"
+                          : "Total in funnel"
+                        : isZh
+                          ? `较上阶段转化 ${step.conversion_from_prev_pct.toFixed(1)}%`
+                          : `${step.conversion_from_prev_pct.toFixed(1)}% from prior`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Median Time-to-Stage */}
+              <div className="grid gap-3 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-card-sm sm:grid-cols-3">
+                <div>
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "新简历 → 初筛通过（中位）" : "New → Shortlisted (median)"}
+                  </div>
+                  <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {ops?.time_to_stage_days.new_to_shortlisted_median !== null &&
+                    ops?.time_to_stage_days.new_to_shortlisted_median !== undefined
+                      ? `${ops.time_to_stage_days.new_to_shortlisted_median} ${isZh ? "天" : "d"}`
+                      : "-"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "初筛通过 → 进入面试（中位）" : "Shortlisted → Interviewing (median)"}
+                  </div>
+                  <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {ops?.time_to_stage_days.shortlisted_to_interviewing_median !== null &&
+                    ops?.time_to_stage_days.shortlisted_to_interviewing_median !== undefined
+                      ? `${ops.time_to_stage_days.shortlisted_to_interviewing_median} ${isZh ? "天" : "d"}`
+                      : "-"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                    {isZh ? "面试 → Offer（中位）" : "Interviewing → Offer (median)"}
+                  </div>
+                  <div className="tabular-nums mt-1 text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                    {ops?.time_to_stage_days.interviewing_to_offer_median !== null &&
+                    ops?.time_to_stage_days.interviewing_to_offer_median !== undefined
+                      ? `${ops.time_to_stage_days.interviewing_to_offer_median} ${isZh ? "天" : "d"}`
+                      : "-"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Channel ROI Table */}
+              <div className="overflow-x-auto rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] shadow-card-sm">
+                <div className="border-b border-[var(--hp-border-subtle)] px-5 py-3.5 text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                  {isZh ? "渠道 ROI 对比" : "Source Channel ROI"}
+                </div>
+                <table className="w-full text-left text-[13px]">
+                  <thead className="border-b border-[var(--hp-border-subtle)] text-[var(--hp-text-tertiary)]">
+                    <tr>
+                      <th className="px-5 py-2.5 font-medium">{isZh ? "渠道" : "Channel"}</th>
+                      <th className="px-5 py-2.5 font-medium">{isZh ? "投递量" : "Candidates"}</th>
+                      <th className="px-5 py-2.5 font-medium">{isZh ? "S/A 占比" : "S/A Rate"}</th>
+                      <th className="px-5 py-2.5 font-medium">{isZh ? "进入面试" : "Interviews"}</th>
+                      <th className="px-5 py-2.5 font-medium">Offers</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--hp-border-subtle)]">
+                    {(ops?.channel_roi || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-6 text-center text-[var(--hp-text-secondary)]">
+                          {isZh ? "当前时间窗暂无渠道数据" : "No channel data in this window."}
+                        </td>
+                      </tr>
+                    ) : (
+                      (ops?.channel_roi || []).map((row) => (
+                        <tr key={row.channel}>
+                          <td className="px-5 py-3 font-medium text-[var(--hp-text-primary)]">
+                            {row.channel}
+                          </td>
+                          <td className="tabular-nums px-5 py-3 text-[var(--hp-text-secondary)]">
+                            {row.total}
+                          </td>
+                          <td className="tabular-nums px-5 py-3 font-semibold text-[var(--hp-accent)]">
+                            {row.s_a_rate.toFixed(1)}%
+                          </td>
+                          <td className="tabular-nums px-5 py-3 text-[var(--hp-text-secondary)]">
+                            {row.interview_count}
+                          </td>
+                          <td className="tabular-nums px-5 py-3 text-[var(--hp-success-fg)]">
+                            {row.offer_count}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Active Batch Health */}
+              <div className="space-y-3 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-card-sm">
+                <div className="text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                  {isZh ? "在招批次进度健康度" : "Active Batch Health"}
+                </div>
+                {(ops?.batch_health || []).length === 0 ? (
+                  <p className="text-[13px] text-[var(--hp-text-secondary)]">
+                    {isZh ? "暂无在招批次" : "No batches found."}
+                  </p>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {(ops?.batch_health || []).map((bh) => (
+                      <div
+                        key={bh.batch_id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[14px] font-semibold text-[var(--hp-text-primary)]">
+                            {bh.job_title}
+                          </div>
+                          <div className="text-[13px] text-[var(--hp-text-tertiary)]">
+                            {formatJobFamily(bh.job_family)} ·{" "}
+                            {isZh ? `已开放 ${bh.days_open} 天` : `${bh.days_open}d open`}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right text-[13px] tabular-nums text-[var(--hp-text-secondary)]">
+                          <div>{bh.total_files} {isZh ? "份" : "resumes"}</div>
+                          <div>
+                            {bh.shortlisted_count} {isZh ? "初筛" : "short."} · {bh.offer_count} offer
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      ) : activeTab === "eval_lab" ? (
         <EvalLabPanel />
       ) : (
         <>

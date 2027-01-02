@@ -32,6 +32,7 @@ class TaskSummary(BaseModel):
     inflation_flags: list[Any] | dict[str, Any] | None = None
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
+    source_channel: str = "manual_upload"
     reviewer_notes: str | None = None
     candidate_profile_id: UUID | None = None
     profile_flag: str | None = None
@@ -55,6 +56,10 @@ class BatchDetailResponse(BaseModel):
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
+    apply_slug: str | None = None
+    apply_enabled: bool = False
+    apply_expires_at: datetime | None = None
+    apply_max_submissions: int = 100
     blind_mode: bool = False
     blind_revealed: bool = False
     status: str
@@ -101,6 +106,7 @@ class TaskDetailResponse(BaseModel):
     interview_questions: list[Any] | dict[str, Any] | None = None
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
+    source_channel: str = "manual_upload"
     reviewer_notes: str | None = None
     candidate_profile_id: UUID | None = None
     profile_flag: str | None = None
@@ -126,6 +132,10 @@ class BatchListItem(BaseModel):
     job_title: str
     job_family: str = "engineering"
     billing_mode: str = "free"
+    apply_slug: str | None = None
+    apply_enabled: bool = False
+    apply_expires_at: datetime | None = None
+    apply_max_submissions: int = 100
     blind_mode: bool = False
     blind_revealed: bool = False
     status: str
@@ -261,6 +271,7 @@ class TalentPoolItem(BaseModel):
     inflation_flags: list[Any] | dict[str, Any] | None = None
     model_tier_used: str | None = None
     pipeline_stage: str = "NEW"
+    source_channel: str = "manual_upload"
     reviewer_notes: str | None = None
     candidate_profile_id: UUID | None = None
     profile_flag: str | None = None
@@ -403,6 +414,10 @@ class PublicShareBatchOut(BaseModel):
     jd_text: str
     rubric_json: dict[str, Any] | None = None
     billing_mode: str = "free"
+    apply_slug: str | None = None
+    apply_enabled: bool = False
+    apply_expires_at: datetime | None = None
+    apply_max_submissions: int = 100
     blind_mode: bool = False
     blind_revealed: bool = False
     status: str
@@ -1056,3 +1071,81 @@ class CandidateProfileMergeResponse(BaseModel):
     merged_task_count: int
     status_flag: str
     total_applications: int
+
+
+class ApplyPortalUpdateRequest(BaseModel):
+    apply_enabled: bool | None = None
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+    clear_expiry: bool = False
+    max_submissions: int | None = Field(default=None, ge=1, le=500)
+    regenerate_slug: bool = False
+
+
+class ApplyPortalConfigResponse(BaseModel):
+    batch_id: UUID
+    apply_slug: str
+    apply_path: str
+    apply_enabled: bool
+    apply_expires_at: datetime | None = None
+    apply_max_submissions: int
+    current_submissions: int
+
+
+class PublicApplyMetaResponse(BaseModel):
+    slug: str
+    job_title: str
+    job_family: str = "engineering"
+    jd_summary: str
+    is_open: bool
+    closed_reason: str | None = None
+    remaining_slots: int
+    expires_at: datetime | None = None
+
+
+class PublicApplySubmitResponse(BaseModel):
+    accepted: bool = True
+    submission_ref: str
+    job_title: str
+    source_channel: str
+    message: str
+
+
+class FunnelStagePoint(BaseModel):
+    stage: str
+    count: int
+    conversion_from_prev_pct: float
+
+
+class TimeToStageMetrics(BaseModel):
+    new_to_shortlisted_median: float | None = None
+    shortlisted_to_interviewing_median: float | None = None
+    interviewing_to_offer_median: float | None = None
+
+
+class ChannelRoiItem(BaseModel):
+    channel: str
+    total: int
+    s_a_count: int
+    s_a_rate: float
+    interview_count: int
+    offer_count: int
+
+
+class BatchHealthItem(BaseModel):
+    batch_id: UUID
+    job_title: str
+    job_family: str = "engineering"
+    total_files: int
+    shortlisted_count: int
+    offer_count: int
+    days_open: int
+
+
+class RecruitingOpsResponse(BaseModel):
+    window_days: int | None = None
+    job_family: str = "all"
+    total_candidates: int = 0
+    funnel: list[FunnelStagePoint] = []
+    time_to_stage_days: TimeToStageMetrics = Field(default_factory=TimeToStageMetrics)
+    channel_roi: list[ChannelRoiItem] = []
+    batch_health: list[BatchHealthItem] = []

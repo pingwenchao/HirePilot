@@ -331,6 +331,16 @@ class ScreeningBatch(Base):
     billing_mode: Mapped[str] = mapped_column(
         String(24), nullable=False, default="free", server_default=text("'free'")
     )
+    apply_slug: Mapped[str | None] = mapped_column(String(48), unique=True, nullable=True)
+    apply_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    apply_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    apply_max_submissions: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default=text("100")
+    )
     blind_mode: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
@@ -418,6 +428,7 @@ class ResumeTask(Base):
         Index("idx_resume_tasks_batch", "batch_id"),
         Index("idx_resume_tasks_sha256", "file_sha256"),
         Index("idx_resume_tasks_profile", "candidate_profile_id"),
+        Index("idx_resume_tasks_source_channel", "source_channel"),
         Index("idx_resume_tasks_pipeline_stage", "pipeline_stage"),
         Index("idx_resume_tasks_status_updated", "status", "updated_at"),
         Index("idx_resume_tasks_batch_status", "batch_id", "status"),
@@ -474,6 +485,18 @@ class ResumeTask(Base):
     model_tier_used: Mapped[str | None] = mapped_column(String(32), nullable=True)
     pipeline_stage: Mapped[str] = mapped_column(
         String(24), nullable=False, default="NEW", server_default=text("'NEW'")
+    )
+    source_channel: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="manual_upload",
+        server_default=text("'manual_upload'"),
+    )
+    stage_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    stage_history_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, nullable=True
     )
     reviewer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_usage: Mapped[int] = mapped_column(

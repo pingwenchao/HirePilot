@@ -25,6 +25,10 @@ export interface BatchListItem {
   job_title: string;
   job_family?: JobFamily | string;
   billing_mode?: string;
+  apply_slug?: string | null;
+  apply_enabled?: boolean;
+  apply_expires_at?: string | null;
+  apply_max_submissions?: number;
   blind_mode?: boolean;
   blind_revealed?: boolean;
   status: string;
@@ -81,6 +85,7 @@ export interface TaskSummary {
   inflation_flags: InflationFlag[] | null;
   model_tier_used: string | null;
   pipeline_stage: PipelineStage | string;
+  source_channel?: string;
   reviewer_notes: string | null;
   candidate_profile_id?: string | null;
   profile_flag?: ProfileStatusFlag | string | null;
@@ -106,6 +111,7 @@ export interface TalentPoolItem {
   inflation_flags: InflationFlag[] | null;
   model_tier_used: string | null;
   pipeline_stage: PipelineStage | string;
+  source_channel?: string;
   reviewer_notes: string | null;
   candidate_profile_id?: string | null;
   profile_flag?: ProfileStatusFlag | string | null;
@@ -128,6 +134,10 @@ export interface BatchDetail {
   jd_text: string;
   rubric_json: Record<string, unknown> | null;
   billing_mode?: string;
+  apply_slug?: string | null;
+  apply_enabled?: boolean;
+  apply_expires_at?: string | null;
+  apply_max_submissions?: number;
   blind_mode?: boolean;
   blind_revealed?: boolean;
   status: string;
@@ -910,13 +920,17 @@ export async function createBatch(
   files: File[],
   weights?: CustomWeights | null,
   blindMode?: boolean,
-  jobFamily?: JobFamily | string
+  jobFamily?: JobFamily | string,
+  sourceChannel?: SourceChannel | string
 ): Promise<BatchCreateResponse> {
   const form = new FormData();
   form.append("job_title", jobTitle);
   form.append("jd_text", jdText);
   if (jobFamily) {
     form.append("job_family", jobFamily);
+  }
+  if (sourceChannel) {
+    form.append("source_channel", sourceChannel);
   }
   if (weights) {
     form.append("weights_json", JSON.stringify(weights));
@@ -2268,5 +2282,129 @@ export async function mergeCandidateProfiles(
     }),
   });
   if (!res.ok) throw await buildApiError(res, "Failed to merge candidate profiles");
+  return res.json();
+}
+
+export type SourceChannel =
+  | "manual_upload"
+  | "boss"
+  | "liepin"
+  | "referral"
+  | "direct_apply"
+  | "agency"
+  | "linkedin";
+
+export interface ApplyPortalConfig {
+  batch_id: string;
+  apply_slug: string;
+  apply_path: string;
+  apply_enabled: boolean;
+  apply_expires_at: string | null;
+  apply_max_submissions: number;
+  current_submissions: number;
+}
+
+export interface PublicApplyMeta {
+  slug: string;
+  job_title: string;
+  job_family: string;
+  jd_summary: string;
+  is_open: boolean;
+  closed_reason: string | null;
+  remaining_slots: number;
+  expires_at: string | null;
+}
+
+export interface PublicApplySubmitResponse {
+  accepted: boolean;
+  submission_ref: string;
+  job_title: string;
+  source_channel: string;
+  message: string;
+}
+
+export async function updateBatchApplyPortal(
+  batchId: string,
+  payload: {
+    apply_enabled?: boolean;
+    expires_in_days?: number | null;
+    clear_expiry?: boolean;
+    max_submissions?: number;
+    regenerate_slug?: boolean;
+  }
+): Promise<ApplyPortalConfig> {
+  const res = await apiFetch(`/api/v1/batches/${encodeURIComponent(batchId)}/apply-portal`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await buildApiError(res, "Failed to update apply portal");
+  return res.json();
+}
+
+export async function getPublicApplyMeta(slug: string): Promise<PublicApplyMeta> {
+  const res = await apiFetch(
+    `/api/v1/public/apply/${encodeURIComponent(slug)}`,
+    {},
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw await buildApiError(res, "Apply portal unavailable");
+  return res.json();
+}
+
+export async function submitPublicApplication(
+  slug: string,
+  form: FormData
+): Promise<PublicApplySubmitResponse> {
+  const res = await apiFetch(
+    `/api/v1/public/apply/${encodeURIComponent(slug)}`,
+    { method: "POST", body: form },
+    { skipAuth: true, emitUnauthorized: false }
+  );
+  if (!res.ok) throw await buildApiError(res, "Failed to submit application");
+  return res.json();
+}
+
+export interface RecruitingOpsResponse {
+  window_days: number | null;
+  job_family: string;
+  total_candidates: number;
+  funnel: Array<{ stage: string; count: number; conversion_from_prev_pct: number }>;
+  time_to_stage_days: {
+    new_to_shortlisted_median: number | null;
+    shortlisted_to_interviewing_median: number | null;
+    interviewing_to_offer_median: number | null;
+  };
+  channel_roi: Array<{
+    channel: string;
+    total: number;
+    s_a_count: number;
+    s_a_rate: number;
+    interview_count: number;
+    offer_count: number;
+  }>;
+  batch_health: Array<{
+    batch_id: string;
+    job_title: string;
+    job_family: string;
+    total_files: number;
+    shortlisted_count: number;
+    offer_count: number;
+    days_open: number;
+  }>;
+}
+
+export async function getRecruitingOps(params?: {
+  days?: string;
+  jobFamily?: string;
+}): Promise<RecruitingOpsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.days) qs.set("days", params.days);
+  if (params?.jobFamily && params.jobFamily !== "all") {
+    qs.set("job_family", params.jobFamily);
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await apiFetch(`/api/v1/system/recruiting-ops${suffix}`);
+  if (!res.ok) throw await buildApiError(res, "Failed to load recruiting analytics");
   return res.json();
 }

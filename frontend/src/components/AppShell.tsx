@@ -64,7 +64,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isStandalonePublic =
     pathname.startsWith("/share") ||
     pathname.startsWith("/interview") ||
-    pathname.startsWith("/join");
+    pathname.startsWith("/join") ||
+    pathname.startsWith("/apply");
 
   useEffect(() => {
     setDrawerOpen(false);

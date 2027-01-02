@@ -96,12 +96,19 @@ from app.services.candidate_identity import (
 )
 from app.services.intake_copilot import run_intake_copilot_with_llm
 from app.services.pii_redactor import blind_candidate_label, redact_pii_text
+from app.services.recruiting_ops import append_stage_transition
 from app.services.storage import (
     StagedUpload,
     compute_sha256,
     move_staged_file,
     remove_uploaded_files,
     sanitize_filename,
+)
+from app.services.zip_intake import (
+    MAX_ZIP_TOTAL_BYTES,
+    ZipIntakeError,
+    extract_resumes_from_zip_bytes,
+    normalize_source_channel,
 )
 
 logger = logging.getLogger("hirepilot.api.batches")
@@ -564,6 +571,7 @@ async def _persist_and_enqueue_batch(
     initial_rubric: dict[str, Any] | None = None,
     blind_mode: bool = False,
     job_family: str | None = None,
+    source_channel: str = "manual_upload",
 ) -> BatchCreateResponse:
     quota = get_user_quota(owner, workspace)
     if len(staged_uploads) > quota["max_files_per_batch"]:
@@ -692,6 +700,7 @@ async def _persist_and_enqueue_batch(
                 file_sha256=file_sha256,
                 raw_text=raw_text,
                 parsed_sections=parsed_sections,
+                source_channel=normalize_source_channel(source_channel),
                 status="PENDING",
                 checkpoint_state=checkpoint_state,
             )
@@ -748,6 +757,7 @@ async def create_batch(
     weights_json: Annotated[str | None, Form()] = None,
     blind_mode: Annotated[bool, Form()] = False,
     job_family: Annotated[str | None, Form()] = None,
+    source_channel: Annotated[str | None, Form()] = None,
 ) -> BatchCreateResponse:
     require_scope_write(scope)
     initial_rubric = _parse_custom_weights(weights_json)
@@ -809,7 +819,8 @@ async def create_batch(
 
     staging_dir = Path(settings.upload_dir) / "_staging" / uuid4().hex
     staging_dir.mkdir(parents=True, exist_ok=True)
-    staged_uploads: list[StagedUpload] = []
+    staged_uploads: list[StagedUpload | tuple[str, bytes]] = []
+    norm_channel = normalize_source_channel(source_channel)
     try:
         for upload in files:
             raw_name = (upload.filename or "resume.pdf").strip()
@@ -824,10 +835,51 @@ async def create_batch(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Uploaded filename must not exceed 255 characters.",
                 )
-            staged = await _stream_and_validate_upload(
-                upload, filename, staging_dir, settings.max_upload_file_bytes
+            if filename.lower().endswith(".zip"):
+                zip_bytes = await upload.read(MAX_ZIP_TOTAL_BYTES + 1)
+                if len(zip_bytes) > MAX_ZIP_TOTAL_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="ZIP archive exceeds the 50 MB size limit.",
+                    )
+                try:
+                    zip_items = await asyncio.to_thread(
+                        extract_resumes_from_zip_bytes,
+                        zip_bytes,
+                        max_files=max(1, min(50, max_allowed_files)),
+                    )
+                except ZipIntakeError as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code,
+                        detail=str(exc),
+                    ) from exc
+                staged_uploads.extend(zip_items)
+            else:
+                staged = await _stream_and_validate_upload(
+                    upload, filename, staging_dir, settings.max_upload_file_bytes
+                )
+                staged_uploads.append(staged)
+
+        if len(staged_uploads) > settings.max_batch_files:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"At most {settings.max_batch_files} resumes may be uploaded per batch.",
             )
-            staged_uploads.append(staged)
+        if not pre_quota["byok_unlocked"] and pre_quota["free_resumes_limit"] is not None:
+            resumes_limit = int(pre_quota["free_resumes_limit"])
+            resumes_used = int(pre_quota["free_resumes_used"])
+            if resumes_used + len(staged_uploads) > resumes_limit:
+                raise build_quota_exceeded_exception(
+                    status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                    quota_type="free_resumes",
+                    used=resumes_used,
+                    limit=resumes_limit,
+                    requested=len(staged_uploads),
+                    message=(
+                        f"Free resume quota insufficient ({resumes_used}/{resumes_limit} used, "
+                        f"requested {len(staged_uploads)}). Connect your own API key to unlock unlimited screening."
+                    ),
+                )
 
         return await _persist_and_enqueue_batch(
             db,
@@ -839,6 +891,7 @@ async def create_batch(
             initial_rubric=initial_rubric,
             blind_mode=bool(blind_mode),
             job_family=job_family,
+            source_channel=norm_channel,
         )
     finally:
         await asyncio.to_thread(shutil.rmtree, staging_dir, True)
@@ -1133,7 +1186,14 @@ async def bulk_update_stage(
     )
     tasks = list(result.scalars().all())
     for task in tasks:
+        prev_stage = str(getattr(task, "pipeline_stage", "NEW") or "NEW")
         task.pipeline_stage = payload.pipeline_stage
+        append_stage_transition(
+            task,
+            from_stage=prev_stage,
+            to_stage=payload.pipeline_stage,
+            actor_id=current_user.id,
+        )
         if payload.pipeline_stage == "REJECTED":
             await mark_profile_rejected_cooldown(db, task=task, batch=batch)
     await db.commit()
@@ -1401,6 +1461,10 @@ async def get_batch(
         jd_text=batch.jd_text,
         rubric_json=batch.rubric_json,
         billing_mode=getattr(batch, "billing_mode", "free") or "free",
+        apply_slug=getattr(batch, "apply_slug", None),
+        apply_enabled=bool(getattr(batch, "apply_enabled", False)),
+        apply_expires_at=getattr(batch, "apply_expires_at", None),
+        apply_max_submissions=int(getattr(batch, "apply_max_submissions", 100) or 100),
         blind_mode=is_blind,
         blind_revealed=is_revealed,
         status=batch.status,

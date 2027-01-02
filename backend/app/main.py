@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, status
+from fastapi import Depends, FastAPI, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
@@ -14,6 +14,8 @@ from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.apply import public_router as public_apply_router
+from app.api.apply import router as apply_router
 from app.api.auth import router as auth_router
 from app.api.batches import router as batches_router
 from app.api.benchmarks import router as benchmarks_router
@@ -42,7 +44,8 @@ from app.db.redis_client import check_redis_health, close_redis, get_redis
 from app.db.session import check_postgres_health, close_engine, get_db
 from app.logging_utils import configure_logging, request_id_ctx
 from app.queue.streams import WORKER_HEARTBEAT_REDIS_KEY
-from app.schemas import BatchAnalyticsPoint, SystemMetricsResponse
+from app.schemas import BatchAnalyticsPoint, RecruitingOpsResponse, SystemMetricsResponse
+from app.services.recruiting_ops import compute_recruiting_ops
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
@@ -175,6 +178,8 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
 
     app.include_router(auth_router)
+    app.include_router(apply_router)
+    app.include_router(public_apply_router)
     app.include_router(batches_router)
     app.include_router(benchmarks_router)
     app.include_router(candidates_router)
@@ -188,6 +193,15 @@ def create_app() -> FastAPI:
     app.include_router(public_interviews_router)
     app.include_router(workspaces_router)
     app.include_router(public_invites_router)
+
+    @app.get("/api/v1/system/recruiting-ops", response_model=RecruitingOpsResponse, tags=["system"])
+    async def recruiting_ops_metrics(
+        scope: Annotated[ActiveScope, Depends(get_active_scope)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+        days: Annotated[str, Query()] = "30",
+        job_family: Annotated[str, Query()] = "all",
+    ) -> RecruitingOpsResponse:
+        return await compute_recruiting_ops(db, scope, days=days, job_family=job_family)
 
     @app.get("/api/v1/system/metrics", response_model=SystemMetricsResponse, tags=["system"])
     async def system_metrics(

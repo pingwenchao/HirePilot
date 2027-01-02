@@ -10,10 +10,13 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   FileText,
   GripVertical,
   Kanban,
+  Link2,
   Loader2,
   Radar,
   RefreshCw,
@@ -44,6 +47,7 @@ import {
   getResourceToken,
   retryFailedBatch,
   revealBatchIdentities,
+  updateBatchApplyPortal,
   updateTaskStage,
 } from "@/lib/api";
 import { PIPELINE_STAGES, useI18n } from "@/lib/i18n";
@@ -159,6 +163,10 @@ function BatchDetailWorkspace() {
   const [showRadar, setShowRadar] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showBriefModal, setShowBriefModal] = useState(false);
+  const [showApplyModal, setShowApplyModal] = useState(false);
+  const [applySaving, setApplySaving] = useState(false);
+  const [applyMaxInput, setApplyMaxInput] = useState(100);
+  const [applyDaysInput, setApplyDaysInput] = useState(14);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
 
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
@@ -709,6 +717,17 @@ function BatchDetailWorkspace() {
               >
                 <FileText className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
                 <span>{locale === "zh" ? "高管简报" : "Executive Brief"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setApplyMaxInput(batch.apply_max_submissions || 100);
+                  setShowApplyModal(true);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] px-3.5 text-[13px] font-medium leading-[1.4] text-[var(--hp-text-primary)] shadow-card-sm transition hover:bg-[var(--hp-bg-subtle)]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[var(--hp-text-tertiary)]" />
+                <span>{locale === "zh" ? "投递链接" : "Apply Portal"}</span>
               </button>
               <button
                 type="button"
@@ -1571,6 +1590,157 @@ function BatchDetailWorkspace() {
         jobTitle={batch.job_title}
         onClose={() => setShowBriefModal(false)}
       />
+
+      {showApplyModal && (
+        <div
+          onClick={() => setShowApplyModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-surface)] p-5 shadow-2xl"
+          >
+            <div className="space-y-1">
+              <h3 className="text-[18px] font-semibold text-[var(--hp-text-primary)]">
+                {locale === "zh" ? "对外投递链接" : "Public Apply Portal"}
+              </h3>
+              <p className="text-[13px] text-[var(--hp-text-secondary)]">
+                {locale === "zh"
+                  ? "候选人或猎头可直接免登录上传简历，自动进入当前批次评估。"
+                  : "Let candidates or agencies submit resumes directly into this batch."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                  {locale === "zh" ? "有效期（天）" : "Expiry (days)"}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={applyDaysInput}
+                  onChange={(e) => setApplyDaysInput(Number(e.target.value) || 14)}
+                  className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[13px] font-medium text-[var(--hp-text-secondary)]">
+                  {locale === "zh" ? "最大投递上限" : "Max submissions"}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={applyMaxInput}
+                  onChange={(e) => setApplyMaxInput(Number(e.target.value) || 100)}
+                  className="h-9 w-full rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 text-[13px] text-[var(--hp-text-primary)] outline-none"
+                />
+              </div>
+            </div>
+
+            {batch.apply_slug && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-3 py-2 text-[13px]">
+                <span className="truncate text-[var(--hp-text-primary)]">
+                  {`/apply/${batch.apply_slug}`}
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url = `${window.location.origin}/apply/${batch.apply_slug}`;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        toast.success(locale === "zh" ? "投递链接已复制" : "Apply link copied");
+                      } catch {
+                        toast.info(url);
+                      }
+                    }}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--hp-bg-subtle)]"
+                    aria-label={locale === "zh" ? "复制链接" : "Copy link"}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <a
+                    href={`/apply/${batch.apply_slug}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--hp-bg-subtle)]"
+                    aria-label={locale === "zh" ? "打开页面" : "Open portal"}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={applySaving}
+                onClick={async () => {
+                  setApplySaving(true);
+                  try {
+                    const nextState = !batch.apply_enabled;
+                    const cfg = await updateBatchApplyPortal(batch.id, {
+                      apply_enabled: nextState,
+                      expires_in_days: applyDaysInput,
+                      max_submissions: applyMaxInput,
+                    });
+                    setBatch((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            apply_slug: cfg.apply_slug,
+                            apply_enabled: cfg.apply_enabled,
+                            apply_expires_at: cfg.apply_expires_at,
+                            apply_max_submissions: cfg.apply_max_submissions,
+                          }
+                        : prev
+                    );
+                    toast.success(
+                      nextState
+                        ? locale === "zh"
+                          ? "已开启对外投递页"
+                          : "Apply portal enabled"
+                        : locale === "zh"
+                          ? "已关闭对外投递页"
+                          : "Apply portal disabled"
+                    );
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to update portal");
+                  } finally {
+                    setApplySaving(false);
+                  }
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--hp-action-bg)] px-4 text-[13px] font-medium text-[var(--hp-action-fg)] disabled:opacity-50"
+              >
+                {applySaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {batch.apply_enabled
+                    ? locale === "zh"
+                      ? "暂停投递"
+                      : "Disable Portal"
+                    : locale === "zh"
+                      ? "生成并开启"
+                      : "Enable Portal"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowApplyModal(false)}
+                className="inline-flex h-9 items-center rounded-lg border border-[var(--hp-border-subtle)] px-3.5 text-[13px] font-medium text-[var(--hp-text-primary)] hover:bg-[var(--hp-bg-subtle)]"
+              >
+                {t.closeBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

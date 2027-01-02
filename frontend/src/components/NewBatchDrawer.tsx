@@ -23,6 +23,7 @@ import {
   IntakeCopilotResponse,
   JobFamily,
   JobTemplateItem,
+  SourceChannel,
   createBatch,
   createBatchFromTalentPool,
   createJobTemplate,
@@ -39,7 +40,7 @@ import { useAuth } from "@/lib/auth";
 import { JD_PRESETS, JOB_FAMILIES, JdPresetKey, Locale, useI18n } from "@/lib/i18n";
 import { useWorkspace } from "@/lib/workspace";
 
-const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".zip"];
 const PRESET_KEYS: JdPresetKey[] = [...JOB_FAMILIES];
 const DEFAULT_WEIGHTS: CustomWeights = {
   experience: 30,
@@ -119,6 +120,7 @@ export function NewBatchDrawer({
   const [weightsModified, setWeightsModified] = useState(false);
   const [weights, setWeights] = useState<CustomWeights>(DEFAULT_WEIGHTS);
   const [blindMode, setBlindMode] = useState(false);
+  const [sourceChannel, setSourceChannel] = useState<SourceChannel>("manual_upload");
 
   const [inputMode, setInputMode] = useState<"files" | "paste" | "pool">("files");
   const [poolQuery, setPoolQuery] = useState("");
@@ -463,7 +465,8 @@ export function NewBatchDrawer({
         uploadFiles,
         normalized,
         blindMode,
-        selectedPreset as JobFamily
+        selectedPreset as JobFamily,
+        sourceChannel
       );
       if (hasDormantSelected) {
         try {
@@ -1101,6 +1104,20 @@ export function NewBatchDrawer({
               <span className="text-[14px] leading-[1.4] font-semibold text-[var(--hp-text-primary)]">
                 {t.sectionCandidateInput}
               </span>
+              <select
+                aria-label={locale === "zh" ? "来源渠道" : "Source Channel"}
+                value={sourceChannel}
+                onChange={(e) => setSourceChannel(e.target.value as SourceChannel)}
+                className="h-8 rounded-lg border border-[var(--hp-border-subtle)] bg-[var(--hp-bg-canvas)] px-2.5 text-[13px] font-medium text-[var(--hp-text-primary)] outline-none"
+              >
+                <option value="manual_upload">{locale === "zh" ? "手动上传" : "Manual Upload"}</option>
+                <option value="boss">{locale === "zh" ? "BOSS 直聘" : "BOSS"}</option>
+                <option value="liepin">{locale === "zh" ? "猎聘" : "Liepin"}</option>
+                <option value="referral">{locale === "zh" ? "内部推荐" : "Referral"}</option>
+                <option value="direct_apply">{locale === "zh" ? "官网直投" : "Direct Apply"}</option>
+                <option value="agency">{locale === "zh" ? "猎头推荐" : "Agency"}</option>
+                <option value="linkedin">LinkedIn</option>
+              </select>
               <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5 dark:bg-[#111113]">
                 <button
                   type="button"
@@ -1244,13 +1261,15 @@ export function NewBatchDrawer({
                     {t.dropzonePrimary}
                   </p>
                   <p className="mt-1 text-[13px] leading-[1.4] text-[var(--hp-text-secondary)]">
-                    {t.dropzoneSecondary}
+                    {locale === "zh"
+                      ? "支持 PDF / DOCX / TXT / MD 或包含多份简历的 .ZIP 压缩包（安全解压上限 50 份）"
+                      : "Supports PDF, DOCX, TXT, MD or batch .ZIP archives (safe limit: 50 files)"}
                   </p>
                   <input
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.txt,.md"
+                    accept=".pdf,.docx,.txt,.md,.zip"
                     className="hidden"
                     onChange={(e) => {
                       mergeSelectedFiles(e.target.files);

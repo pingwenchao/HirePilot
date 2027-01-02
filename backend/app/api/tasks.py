@@ -79,6 +79,7 @@ from app.services.recommendation_report import (
     build_deterministic_recommendation_report,
     generate_recommendation_report_with_llm,
 )
+from app.services.recruiting_ops import append_stage_transition
 from app.services.storage import sanitize_filename
 
 logger = logging.getLogger("hirepilot.api.tasks")
@@ -215,6 +216,7 @@ async def list_talent_pool(
                 inflation_flags=task.inflation_flags,
                 model_tier_used=task.model_tier_used,
                 pipeline_stage=getattr(task, "pipeline_stage", "NEW") or "NEW",
+                source_channel=str(getattr(task, "source_channel", "manual_upload") or "manual_upload"),
                 reviewer_notes=getattr(task, "reviewer_notes", None),
                 candidate_profile_id=pm.get("candidate_profile_id"),
                 profile_flag=pm.get("profile_flag"),
@@ -263,7 +265,14 @@ async def update_task_stage(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid pipeline_stage '{payload.pipeline_stage}'.",
             )
+        prev_stage = str(getattr(task, "pipeline_stage", "NEW") or "NEW")
         task.pipeline_stage = payload.pipeline_stage
+        append_stage_transition(
+            task,
+            from_stage=prev_stage,
+            to_stage=payload.pipeline_stage,
+            actor_id=current_user.id,
+        )
         if payload.pipeline_stage == "REJECTED":
             await mark_profile_rejected_cooldown(db, task=task, batch=batch)
 
